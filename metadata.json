@@ -1,0 +1,6 @@
+{
+  "name": "幽冥迴廊 — 3D 多人鬼抓人",
+  "description": "第一人稱 3D 多人聯機鬼抓人遊戲，包含聽音鬼、凝視鬼與穿牆狂暴鬼三種系統操控鬼魂、隨機障礙物地圖、戰術道具與四人開房連線對戰。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
