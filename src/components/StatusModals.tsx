@@ -27,6 +27,8 @@ export function PauseModal({ roomCode, onResume, onLeave }: PauseModalProps) {
           <div>· 鬼 A（聽音鬼）：停止移動或按住 C 潛行即可躲避追蹤</div>
           <div>· 鬼 B（凝視鬼）：利用建築遮擋視線滿 3 秒脫離追擊</div>
           <div>· 鬼 C（穿牆狂暴鬼）：狂暴化紅時無法穿牆，善用轉角與道具</div>
+          <div>· 地形機關（F 鍵）：封門鐵閘、鎮邪火盆、鎮魂銅鑼可阻擋或緩速鬼魂</div>
+          <div>· 陷害道具：嫁禍陰鈴、移形換位、縛足鬼陣、迷魂瘴氣可陷害隊友</div>
         </div>
 
         <div className="flex flex-col gap-2.5">
@@ -152,6 +154,7 @@ export function ResultModal({
               </span>
               <span className="font-mono-num text-[#b8ae99]">
                 {p.alive ? `存活 · 餘 ${p.lives} 命` : '已淘汰'} · 被抓 {p.timesCaught} 次
+                {p.sabotagedCount > 0 ? ` · 陷害 ${p.sabotagedCount} 次` : ''}
               </span>
             </div>
           ))}

@@ -6,19 +6,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameAudio } from './game/audio';
 import { NetClient, type NetConnectionStatus } from './game/netClient';
-import { ThreeGameEngine } from './game/ThreeEngine';
+import { ThreeGameEngine, type NearbyInteractableInfo } from './game/ThreeEngine';
 import type {
   DecoyBell,
   GameMatchState,
   GhostConfig,
   GhostState,
-  MapItem,
+  InteractableKind,
+  InteractableProp,
   Obstacle,
   PlayerState,
   RoomInfo,
   RoomSummary,
   ServerMessage,
   SimEvent,
+  TrapHazard,
 } from './shared/types';
 import { GameHud } from './components/GameHud';
 import { ITEM_META } from './components/ItemIcons';
@@ -56,11 +58,14 @@ export default function App() {
 
   // Active match HUD state
   const [timeRemaining, setTimeRemaining] = useState(300);
+  const timeRemainingRef = useRef(300);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [ghosts, setGhosts] = useState<GhostState[]>([]);
-  const [items, setItems] = useState<MapItem[]>([]);
   const [decoys, setDecoys] = useState<DecoyBell[]>([]);
+  const [traps, setTraps] = useState<TrapHazard[]>([]);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
+  const [interactables, setInteractables] = useState<InteractableProp[]>([]);
+  const [nearbyProp, setNearbyProp] = useState<NearbyInteractableInfo | null>(null);
   const [localPose, setLocalPose] = useState({ x: 0, z: 14, yaw: 0 });
   const [nearestDangerDist, setNearestDangerDist] = useState(999);
   const [anyBerserk, setAnyBerserk] = useState(false);
@@ -118,7 +123,89 @@ export default function App() {
           }
           if (ev.itemType === 'flash' && ev.x !== undefined && ev.z !== undefined) {
             engineRef.current?.spawnBurst(ev.x, 1.4, ev.z, 0xc084fc, 24);
+          } else if (ev.itemType === 'mist_bomb' && ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 1.2, ev.z, 0xa855f7, 22);
           }
+        } else if (ev.kind === 'item_dropped' && ev.playerId === myId && ev.itemType) {
+          audioRef.current?.playDropItem();
+          showBanner(`已捨棄道具：${ITEM_META[ev.itemType].name}`, 'info', 2000);
+        } else if (ev.kind === 'sabotage_curse') {
+          if (ev.targetPlayerId === myId) {
+            audioRef.current?.playSabotageHit();
+            engineRef.current?.addCameraTrauma(0.5);
+            showBanner(
+              `陷害警告：「${ev.playerName ?? '隊友'}」對你施放『嫁禍陰鈴』！7 秒內強制發聲引鬼！`,
+              'danger',
+              4200,
+            );
+          } else if (ev.playerId === myId) {
+            showBanner(`嫁禍成功！「${ev.targetPlayerName ?? '隊友'}」正持續發出巨響！`, 'info', 3000);
+          }
+          if (ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 1.2, ev.z, 0xf43f5e, 18);
+          }
+        } else if (ev.kind === 'sabotage_swap') {
+          if (ev.targetPlayerId === myId) {
+            audioRef.current?.playSabotageHit();
+            engineRef.current?.addCameraTrauma(0.75);
+            showBanner(
+              `陷害警告：「${ev.playerName ?? '隊友'}」發動『移形換位符』將你換到他的位置！`,
+              'danger',
+              4200,
+            );
+          } else if (ev.playerId === myId) {
+            engineRef.current?.addCameraTrauma(0.35);
+            showBanner(
+              ev.targetPlayerName
+                ? `換位成功！已與「${ev.targetPlayerName}」互換位置並獲得短暫護盾！`
+                : '空間瞬移成功！已傳送至安全區域！',
+              'info',
+              3200,
+            );
+          }
+          if (ev.fromX !== undefined && ev.fromZ !== undefined) {
+            engineRef.current?.spawnBurst(ev.fromX, 1.1, ev.fromZ, 0x22d3ee, 18);
+          }
+          if (ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 1.1, ev.z, 0xfbbf24, 18);
+          }
+        } else if (ev.kind === 'trap_triggered') {
+          if (ev.targetPlayerId === myId) {
+            audioRef.current?.playSabotageHit();
+            engineRef.current?.addCameraTrauma(0.65);
+            showBanner(
+              `踩中「${ev.playerName ?? '隊友'}」的『縛足鬼陣』！移速劇減且尖嘯引鬼！`,
+              'danger',
+              4000,
+            );
+          } else if (ev.playerId === myId) {
+            showBanner(`陷阱觸發！「${ev.targetPlayerName ?? '隊友'}」踩中你的縛足鬼陣！`, 'info', 3200);
+          }
+          if (ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 0.8, ev.z, 0xfb923c, 22);
+          }
+        } else if (ev.kind === 'mist_blinded') {
+          if (ev.targetPlayerId === myId) {
+            audioRef.current?.playSabotageHit();
+            engineRef.current?.addCameraTrauma(0.35);
+            showBanner('踏入『迷魂瘴氣』！視野遮蔽且雷達失效！', 'danger', 3200);
+          }
+        } else if (ev.kind === 'prop_activated' && ev.propKind) {
+          audioRef.current?.playPropActivate(ev.propKind);
+          const colorMap: Record<InteractableKind, number> = {
+            barricade: 0xf59e0b,
+            brazier: 0xf97316,
+            ward_gong: 0xfbbf24,
+          };
+          if (ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 1.4, ev.z, colorMap[ev.propKind], 20);
+          }
+          const labelMap: Record<InteractableKind, string> = {
+            barricade: `${ev.playerName ?? '探險者'} 落下『封門鐵閘』阻擋通道！`,
+            brazier: `${ev.playerName ?? '探險者'} 點燃『鎮邪火盆』灼傷並緩速鬼魂！`,
+            ward_gong: `${ev.playerName ?? '探險者'} 敲響『鎮魂銅鑼』震暈並緩速周圍鬼魂！`,
+          };
+          showBanner(labelMap[ev.propKind], 'info', 3000);
         } else if (ev.kind === 'ghost_c_berserk') {
           audioRef.current?.playBerserkAlert();
           engineRef.current?.addCameraTrauma(0.45);
@@ -151,6 +238,7 @@ export default function App() {
             showBanner(`${ev.playerName ?? '隊友'} 已被淘汰！`, 'danger', 3200);
           }
         } else if (ev.kind === 'match_end' && ev.outcome) {
+          audioRef.current?.stopMusic();
           audioRef.current?.playMatchEnd(ev.outcome === 'victory');
           setFrozenResult({
             outcome: ev.outcome,
@@ -210,6 +298,7 @@ export default function App() {
       }
 
       if (msg.type === 'room_left') {
+        audioRef.current?.stopMusic();
         roomRef.current = null;
         setRoom(null);
         setFrozenResult(null);
@@ -223,28 +312,50 @@ export default function App() {
         matchGhostConfigRef.current = st.ghostConfig;
         setFrozenResult(null);
         setObstacles(st.obstacles);
+        setInteractables(st.interactables ?? []);
+        setNearbyProp(null);
+        timeRemainingRef.current = st.timeRemaining;
         setTimeRemaining(st.timeRemaining);
         setPlayers(st.players);
         setGhosts(st.ghosts);
-        setItems(st.items);
         setDecoys(st.decoys);
+        setTraps(st.traps ?? []);
         if (playerIdRef.current) {
           engineRef.current?.loadMatchState(st, playerIdRef.current);
         }
+        audioRef.current?.startMusic();
         syncScreen('playing');
         // Blur focused button so WASD/Space never triggers clicks
         (document.activeElement as HTMLElement | null)?.blur?.();
-        showBanner('遊戲開始！存活 5 分鐘即獲勝，注意三種鬼的特性！', 'info', 4000);
+        showBanner('遊戲開始！存活 5 分鐘 · 按 F 啟動機關拖延鬼魂！', 'info', 4200);
         return;
       }
 
       if (msg.type === 'state_snapshot') {
+        timeRemainingRef.current = msg.timeRemaining;
         setTimeRemaining(msg.timeRemaining);
         setPlayers(msg.players);
         setGhosts(msg.ghosts);
-        setItems(msg.items);
         setDecoys(msg.decoys);
-        engineRef.current?.applySnapshot(msg.players, msg.ghosts, msg.items, msg.decoys);
+        setTraps(msg.traps ?? []);
+        if (msg.interactableStates) {
+          const map = new Map(msg.interactableStates.map((s) => [s.id, s]));
+          setInteractables((prev) =>
+            prev.map((p) => {
+              const s = map.get(p.id);
+              return s ? { ...p, activeTimer: s.activeTimer, cooldownTimer: s.cooldownTimer } : p;
+            }),
+          );
+        }
+        engineRef.current?.applySnapshot(
+          msg.players,
+          msg.ghosts,
+          msg.items,
+          msg.decoys,
+          msg.traps ?? [],
+          msg.mistClouds ?? [],
+          msg.interactableStates,
+        );
         if (msg.events.length > 0) {
           handleSimEvents(msg.events, msg.players, msg.elapsed);
         }
@@ -304,21 +415,35 @@ export default function App() {
     const mount = canvasMountRef.current;
     if (mount) {
       const engine = new ThreeGameEngine(mount, {
-        onSendInput: (inp) => netRef.current?.sendInput(inp),
+        onSendInput: (inp) => netRef.current?.sendInput(inp) ?? 0,
+        onInteract: () => {
+          audioRef.current?.unlock();
+          netRef.current?.interact();
+        },
         onPointerLockChange: (locked) => setPointerLocked(locked),
         onUseItemShortcut: (slot) => {
           audioRef.current?.unlock();
           netRef.current?.useItem(slot);
         },
+        onDropItemShortcut: (slot) => {
+          audioRef.current?.unlock();
+          netRef.current?.dropItem(slot);
+        },
         onTogglePause: () => togglePause(),
         onToggleMute: () => toggleMute(),
         onFootstep: (sprinting) => audioRef.current?.playFootstep(sprinting),
-        onProximityUpdate: (dist, berserk, lx, lz, lyaw) => {
+        onProximityUpdate: (dist, berserk, lx, lz, lyaw, prop) => {
           setNearestDangerDist(dist);
           setAnyBerserk(berserk);
           setLocalPose({ x: lx, z: lz, yaw: lyaw });
+          setNearbyProp(prop);
+          const intensity = dist < 18 ? Math.max(0, Math.min(1, (18 - dist) / 14)) : 0;
+          audioRef.current?.setMusicTension(intensity, berserk, timeRemainingRef.current);
           if (dist < 18) {
-            audioRef.current?.playHeartbeat((18 - dist) / 14);
+            audioRef.current?.playHeartbeat(intensity);
+          }
+          if (dist < 8.5) {
+            audioRef.current?.playGhostStinger();
           }
         },
       });
@@ -328,6 +453,8 @@ export default function App() {
     return () => {
       engineRef.current?.dispose();
       engineRef.current = null;
+      audio.dispose();
+      audioRef.current = null;
       net.dispose();
       netRef.current = null;
       if (alertTimerRef.current !== null) clearTimeout(alertTimerRef.current);
@@ -417,6 +544,7 @@ export default function App() {
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onRefreshRooms={() => netRef.current?.requestRoomList()}
+          onReconnectNow={() => netRef.current?.reconnectNow()}
           onUpdateConfig={(cfg) => netRef.current?.updateConfig(cfg)}
           onStartMatch={handleStartMatch}
           onLeaveRoom={handleLeaveRoom}
@@ -430,9 +558,12 @@ export default function App() {
           localPlayer={localPlayer}
           players={players}
           ghosts={ghosts}
-          items={items}
           decoys={decoys}
+          traps={traps}
           obstacles={obstacles}
+          interactables={interactables}
+          nearbyProp={nearbyProp}
+          connectionStatus={connectionStatus}
           localPose={localPose}
           nearestDangerDist={nearestDangerDist}
           anyBerserk={anyBerserk}
@@ -443,6 +574,15 @@ export default function App() {
             audioRef.current?.unlock();
             netRef.current?.useItem(slot);
           }}
+          onDropItem={(slot) => {
+            audioRef.current?.unlock();
+            netRef.current?.dropItem(slot);
+          }}
+          onInteract={() => {
+            audioRef.current?.unlock();
+            netRef.current?.interact();
+          }}
+          onReconnectNow={() => netRef.current?.reconnectNow()}
           onToggleMute={toggleMute}
           onTogglePause={togglePause}
           onRequestLock={() => engineRef.current?.requestPointerLock()}

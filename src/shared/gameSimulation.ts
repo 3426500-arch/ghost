@@ -4,8 +4,10 @@ import {
   GHOST_SPAWN_ANCHORS,
   PLAYER_RADIUS,
   PLAYER_SPAWN_ZONES,
+  buildEffectiveObstacles,
   createRng,
   findRandomClearPoint,
+  generateMapInteractables,
   generateMapObstacles,
   hasLineOfSight,
   resolveCircleObstacles,
@@ -15,12 +17,16 @@ import type {
   GhostConfig,
   GhostState,
   GhostType,
+  InteractableProp,
   ItemType,
   MapItem,
+  Obstacle,
   PlayerInput,
   PlayerState,
   SimEvent,
 } from './types';
+
+export const FIXED_SIM_DT = 1 / 30; // 30Hz authoritative tick & client prediction step
 
 export const MATCH_DURATION_SECONDS = 300; // 5 minutes
 export const PLAYER_MAX_LIVES = 2;
@@ -33,6 +39,7 @@ export const PLAYER_WALK_SPEED = 5.8;
 export const PLAYER_SPRINT_SPEED = 8.9;
 export const PLAYER_CROUCH_SPEED = 3.2;
 export const PLAYER_SPEED_BOOST_MULT = 1.5;
+export const PLAYER_SLOW_MULT = 0.45;
 
 // Ghost A (聽音鬼) constants
 export const GHOST_A_SPEED = 6.7;
@@ -60,8 +67,42 @@ export const STEALTH_ITEM_DURATION = 7.0;
 export const FLASH_ITEM_RADIUS = 15.0;
 export const FLASH_STUN_DURATION = 4.0;
 export const DECOY_BELL_DURATION = 8.0;
+export const CURSE_BELL_DURATION = 7.0;
+export const SWAP_SHIELD_DURATION = 1.8;
+export const SNARE_TRAP_DURATION = 35.0;
+export const SNARE_TRAP_ARM_DELAY = 1.0;
+export const SNARE_TRAP_TRIGGER_RADIUS = 1.65;
+export const SNARE_TRAP_SLOW_DURATION = 4.5;
+export const SNARE_TRAP_GHOST_STUN = 2.5;
+export const MIST_CLOUD_DURATION = 8.5;
+export const MIST_CLOUD_RADIUS = 7.5;
+export const MIST_BLIND_DURATION = 4.5;
 
-const ITEM_POOL: ItemType[] = ['speed', 'stealth', 'flash', 'decoy'];
+// Interactive terrain prop constants
+export const INTERACT_RADIUS = 3.5;
+export const BARRICADE_ACTIVE_DURATION = 6.5;
+export const BARRICADE_COOLDOWN = 20.5;
+export const BRAZIER_ACTIVE_DURATION = 6.0;
+export const BRAZIER_COOLDOWN = 20.0;
+export const BRAZIER_RADIUS = 5.0;
+export const BRAZIER_SEAR_STUN = 1.6;
+export const GONG_ACTIVE_DURATION = 3.5;
+export const GONG_COOLDOWN = 18.0;
+export const GONG_STUN_RADIUS = 11.5;
+export const GONG_STUN_DURATION = 2.2;
+export const GONG_SLOW_DURATION = 4.5;
+export const GHOST_SLOW_MULT = 0.45;
+
+const ITEM_POOL: ItemType[] = [
+  'speed',
+  'stealth',
+  'flash',
+  'decoy',
+  'curse_bell',
+  'swap_talisman',
+  'snare_trap',
+  'mist_bomb',
+];
 
 export function sanitizeGhostConfig(cfg?: Partial<GhostConfig>): GhostConfig {
   const clamp = (v: unknown, def: number) => {
@@ -85,6 +126,7 @@ export function createMatchState(params: {
   const rng = createRng(params.seed);
   const ghostConfig = sanitizeGhostConfig(params.ghostConfig);
   const obstacles = generateMapObstacles(params.seed);
+  const interactables = generateMapInteractables(params.seed);
 
   const players: PlayerState[] = params.players.map((p, idx) => {
     const spawn = PLAYER_SPAWN_ZONES[idx % PLAYER_SPAWN_ZONES.length];
@@ -108,9 +150,15 @@ export function createMatchState(params: {
       speedBoostTimer: 0,
       stealthTimer: 0,
       respawnInvulnTimer: 2.0,
+      cursedTimer: 0,
+      slowTimer: 0,
+      blindTimer: 0,
       inventory: [],
       itemsUsed: 0,
       timesCaught: 0,
+      sabotagedCount: 0,
+      lastInputSeq: 0,
+      teleportSeq: 0,
     };
   });
 
@@ -134,6 +182,7 @@ export function createMatchState(params: {
       targetId: null,
       catchCooldown: 0,
       stunTimer: 0,
+      slowTimer: 0,
       scanTimer: 0,
       lostSightTimer: 0,
       lastKnownX: clearPos.x,
@@ -149,12 +198,12 @@ export function createMatchState(params: {
     };
   });
 
-  // Spawn 16 tactical items distributed across the 120x120m arena
+  // Spawn 20 mystery tactical & sabotage items distributed across the 120x120m arena
   const items: MapItem[] = [];
   const itemAvoid: Array<{ x: number; z: number; minDist: number }> = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 20; i++) {
     const pos = findRandomClearPoint(obstacles, rng, 0.7, itemAvoid);
-    itemAvoid.push({ x: pos.x, z: pos.z, minDist: 10.0 });
+    itemAvoid.push({ x: pos.x, z: pos.z, minDist: 9.0 });
     items.push({
       id: `item_${i}`,
       type: ITEM_POOL[i % ITEM_POOL.length],
@@ -174,10 +223,13 @@ export function createMatchState(params: {
     elapsed: 0,
     ghostConfig,
     obstacles,
+    interactables,
     players,
     ghosts,
     items,
     decoys: [],
+    traps: [],
+    mistClouds: [],
   };
 }
 
@@ -263,8 +315,16 @@ export function canGhostBSeePlayer(
   ghost: GhostState,
   player: PlayerState,
   obstacles: GameMatchState['obstacles'],
+  mistClouds: GameMatchState['mistClouds'] = [],
 ): boolean {
   if (!player.alive || player.stealthTimer > 0) return false;
+  // Miasma mist cloud hides players inside it from Ghost B's sight
+  for (let i = 0; i < mistClouds.length; i++) {
+    const mc = mistClouds[i];
+    if (Math.hypot(player.x - mc.x, player.z - mc.z) <= mc.radius) {
+      return false;
+    }
+  }
   const dx = player.x - ghost.x;
   const dz = player.z - ghost.z;
   const dist = Math.hypot(dx, dz);
@@ -275,6 +335,47 @@ export function canGhostBSeePlayer(
     if (diff > GHOST_B_HALF_FOV) return false;
   }
   return hasLineOfSight(ghost.x, ghost.z, player.x, player.z, obstacles);
+}
+
+/** Find nearest other alive player for sabotage items */
+function findNearestOtherAlivePlayer(state: GameMatchState, caster: PlayerState): PlayerState | null {
+  let nearest: PlayerState | null = null;
+  let bestDist = Infinity;
+  for (const p of state.players) {
+    if (!p.alive || p.id === caster.id) continue;
+    const d = Math.hypot(p.x - caster.x, p.z - caster.z);
+    if (d < bestDist) {
+      bestDist = d;
+      nearest = p;
+    }
+  }
+  return nearest;
+}
+
+/** Discard an item from a player's inventory slot */
+export function dropPlayerItem(
+  state: GameMatchState,
+  playerId: string,
+  slotIndex: number,
+  now = Date.now(),
+): SimEvent[] {
+  const events: SimEvent[] = [];
+  if (state.phase !== 'playing') return events;
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || !player.alive) return events;
+  if (slotIndex < 0 || slotIndex >= player.inventory.length) return events;
+
+  const itemType = player.inventory.splice(slotIndex, 1)[0];
+  events.push({
+    kind: 'item_dropped',
+    playerId: player.id,
+    playerName: player.name,
+    itemType,
+    x: player.x,
+    z: player.z,
+    timestamp: now,
+  });
+  return events;
 }
 
 /** Activate an item from a player's inventory slot */
@@ -295,8 +396,10 @@ export function activatePlayerItem(
 
   if (itemType === 'speed') {
     player.speedBoostTimer = SPEED_ITEM_DURATION;
+    player.stamina = Math.min(100, player.stamina + 40);
   } else if (itemType === 'stealth') {
     player.stealthTimer = STEALTH_ITEM_DURATION;
+    player.cursedTimer = 0; // Stealth talisman cleanses acoustic curse
     player.makingNoise = false;
   } else if (itemType === 'flash') {
     for (const ghost of state.ghosts) {
@@ -323,6 +426,122 @@ export function activatePlayerItem(
       remaining: DECOY_BELL_DURATION,
       ownerId: player.id,
     });
+  } else if (itemType === 'curse_bell') {
+    const victim = findNearestOtherAlivePlayer(state, player);
+    if (victim) {
+      victim.cursedTimer = CURSE_BELL_DURATION;
+      victim.stealthTimer = 0;
+      victim.makingNoise = true;
+      player.sabotagedCount += 1;
+      events.push({
+        kind: 'sabotage_curse',
+        playerId: player.id,
+        playerName: player.name,
+        targetPlayerId: victim.id,
+        targetPlayerName: victim.name,
+        x: victim.x,
+        z: victim.z,
+        timestamp: now,
+      });
+    } else {
+      // Solo fallback: throw an acoustic distraction bell away from player
+      const farPos = findRandomClearPoint(state.obstacles, Math.random, 0.7, [
+        { x: player.x, z: player.z, minDist: 18 },
+      ]);
+      state.decoys.push({
+        id: `decoy_${now}_${Math.floor(Math.random() * 1000)}`,
+        x: farPos.x,
+        z: farPos.z,
+        remaining: DECOY_BELL_DURATION + 2,
+        ownerId: player.id,
+      });
+    }
+  } else if (itemType === 'swap_talisman') {
+    const victim = findNearestOtherAlivePlayer(state, player);
+    if (victim) {
+      const oldX = player.x;
+      const oldZ = player.z;
+      const newX = victim.x;
+      const newZ = victim.z;
+      player.x = newX;
+      player.z = newZ;
+      victim.x = oldX;
+      victim.z = oldZ;
+      player.teleportSeq += 1;
+      victim.teleportSeq += 1;
+      player.respawnInvulnTimer = Math.max(player.respawnInvulnTimer, SWAP_SHIELD_DURATION);
+      player.sabotagedCount += 1;
+      events.push({
+        kind: 'sabotage_swap',
+        playerId: player.id,
+        playerName: player.name,
+        targetPlayerId: victim.id,
+        targetPlayerName: victim.name,
+        fromX: oldX,
+        fromZ: oldZ,
+        x: newX,
+        z: newZ,
+        timestamp: now,
+      });
+    } else {
+      // Solo fallback: emergency teleport to a distant safe point
+      const oldX = player.x;
+      const oldZ = player.z;
+      const avoid = [
+        { x: oldX, z: oldZ, minDist: 16 },
+        ...state.ghosts.map((g) => ({ x: g.x, z: g.z, minDist: 18 })),
+      ];
+      const tp = findRandomClearPoint(state.obstacles, Math.random, PLAYER_RADIUS, avoid);
+      player.x = tp.x;
+      player.z = tp.z;
+      player.teleportSeq += 1;
+      player.respawnInvulnTimer = Math.max(player.respawnInvulnTimer, SWAP_SHIELD_DURATION);
+      events.push({
+        kind: 'sabotage_swap',
+        playerId: player.id,
+        playerName: player.name,
+        fromX: oldX,
+        fromZ: oldZ,
+        x: tp.x,
+        z: tp.z,
+        timestamp: now,
+      });
+    }
+  } else if (itemType === 'snare_trap') {
+    state.traps.push({
+      id: `trap_${now}_${Math.floor(Math.random() * 1000)}`,
+      x: player.x,
+      z: player.z,
+      ownerId: player.id,
+      remaining: SNARE_TRAP_DURATION,
+      armDelay: SNARE_TRAP_ARM_DELAY,
+    });
+  } else if (itemType === 'mist_bomb') {
+    state.mistClouds.push({
+      id: `mist_${now}_${Math.floor(Math.random() * 1000)}`,
+      x: player.x,
+      z: player.z,
+      ownerId: player.id,
+      radius: MIST_CLOUD_RADIUS,
+      remaining: MIST_CLOUD_DURATION,
+    });
+    for (const other of state.players) {
+      if (!other.alive || other.id === player.id) continue;
+      if (Math.hypot(other.x - player.x, other.z - player.z) <= MIST_CLOUD_RADIUS) {
+        other.blindTimer = Math.max(other.blindTimer, MIST_BLIND_DURATION);
+        player.sabotagedCount += 1;
+        events.push({
+          kind: 'mist_blinded',
+          playerId: player.id,
+          playerName: player.name,
+          targetPlayerId: other.id,
+          targetPlayerName: other.name,
+          x: other.x,
+          z: other.z,
+          timestamp: now,
+        });
+      }
+    }
   }
 
   events.push({
@@ -338,6 +557,175 @@ export function activatePlayerItem(
   return events;
 }
 
+/** Trigger the nearest ready interactive terrain prop (barricade, brazier, ward_gong) */
+export function activateInteractableProp(
+  state: GameMatchState,
+  playerId: string,
+  now = Date.now(),
+): SimEvent[] {
+  const events: SimEvent[] = [];
+  if (state.phase !== 'playing') return events;
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || !player.alive) return events;
+
+  let nearest: InteractableProp | null = null;
+  let bestDist = INTERACT_RADIUS;
+  for (const prop of state.interactables) {
+    if (prop.activeTimer > 0 || prop.cooldownTimer > 0) continue;
+    const d = Math.hypot(prop.x - player.x, prop.z - player.z);
+    if (d <= bestDist) {
+      bestDist = d;
+      nearest = prop;
+    }
+  }
+  if (!nearest) return events;
+
+  if (nearest.kind === 'barricade') {
+    nearest.activeTimer = BARRICADE_ACTIVE_DURATION;
+    nearest.cooldownTimer = BARRICADE_COOLDOWN;
+    const eff = buildEffectiveObstacles(state.obstacles, state.interactables);
+    // Push any overlapping players & non-phasing ghosts smoothly clear of the slammed gate
+    for (const p of state.players) {
+      if (!p.alive) continue;
+      const pushed = resolveCircleObstacles(p.x, p.z, PLAYER_RADIUS, eff, false);
+      if (Math.hypot(pushed.x - p.x, pushed.z - p.z) > 0.05) {
+        p.x = pushed.x;
+        p.z = pushed.z;
+        p.teleportSeq += 1;
+      }
+    }
+    for (const g of state.ghosts) {
+      if (g.type === 'C' && !g.berserk) continue;
+      const pushed = resolveCircleObstacles(g.x, g.z, GHOST_RADIUS, eff, false);
+      g.x = pushed.x;
+      g.z = pushed.z;
+    }
+  } else if (nearest.kind === 'brazier') {
+    nearest.activeTimer = BRAZIER_ACTIVE_DURATION;
+    nearest.cooldownTimer = BRAZIER_COOLDOWN;
+    nearest.stunCharges = 2;
+  } else if (nearest.kind === 'ward_gong') {
+    nearest.activeTimer = GONG_ACTIVE_DURATION;
+    nearest.cooldownTimer = GONG_COOLDOWN;
+    // Booming resonance stuns & slows nearby ghosts, and lures Ghost A briefly
+    for (const g of state.ghosts) {
+      if (Math.hypot(g.x - nearest.x, g.z - nearest.z) <= GONG_STUN_RADIUS) {
+        g.stunTimer = Math.max(g.stunTimer, GONG_STUN_DURATION);
+        g.slowTimer = Math.max(g.slowTimer, GONG_SLOW_DURATION);
+        g.state = 'stunned';
+        events.push({
+          kind: 'ghost_stunned',
+          ghostId: g.id,
+          ghostType: g.type,
+          playerId: player.id,
+          x: g.x,
+          z: g.z,
+          timestamp: now,
+        });
+      }
+    }
+    state.decoys.push({
+      id: `gong_decoy_${now}_${Math.floor(Math.random() * 1000)}`,
+      x: nearest.x,
+      z: nearest.z,
+      remaining: 4.0,
+      ownerId: player.id,
+    });
+  }
+
+  events.push({
+    kind: 'prop_activated',
+    playerId: player.id,
+    playerName: player.name,
+    propKind: nearest.kind,
+    x: nearest.x,
+    z: nearest.z,
+    timestamp: now,
+  });
+
+  return events;
+}
+
+/** Shared deterministic player motion & stamina step (used by both server & client prediction) */
+export function stepSinglePlayerMotion(
+  player: Pick<
+    PlayerState,
+    | 'x'
+    | 'z'
+    | 'yaw'
+    | 'pitch'
+    | 'stamina'
+    | 'speedBoostTimer'
+    | 'slowTimer'
+    | 'stealthTimer'
+    | 'cursedTimer'
+    | 'isMoving'
+    | 'isSprinting'
+    | 'isCrouching'
+    | 'makingNoise'
+  >,
+  inp: PlayerInput | undefined,
+  dt: number,
+  effectiveObstacles: Obstacle[],
+): void {
+  const moveFwd = inp ? Math.max(-1, Math.min(1, inp.moveForward)) : 0;
+  const moveRight = inp ? Math.max(-1, Math.min(1, inp.moveRight)) : 0;
+  if (inp) {
+    player.yaw = inp.yaw;
+    player.pitch = Math.max(-Math.PI * 0.46, Math.min(Math.PI * 0.46, inp.pitch));
+  }
+
+  const inputMag = Math.hypot(moveFwd, moveRight);
+  const wantsMove = inputMag > 0.05;
+  const isCrouching = Boolean(inp?.crouch);
+  const wantsSprint =
+    Boolean(inp?.sprint) && !isCrouching && player.slowTimer <= 0 && wantsMove && player.stamina > 3;
+
+  if (wantsSprint && player.speedBoostTimer <= 0) {
+    player.stamina = Math.max(0, player.stamina - 24 * dt);
+  } else {
+    player.stamina = Math.min(100, player.stamina + (wantsMove ? 11 : 20) * dt);
+  }
+
+  let speed = PLAYER_WALK_SPEED;
+  if (isCrouching) speed = PLAYER_CROUCH_SPEED;
+  else if (wantsSprint) speed = PLAYER_SPRINT_SPEED;
+  if (player.speedBoostTimer > 0) speed *= PLAYER_SPEED_BOOST_MULT;
+  if (player.slowTimer > 0) speed *= PLAYER_SLOW_MULT;
+
+  const prevX = player.x;
+  const prevZ = player.z;
+
+  if (wantsMove) {
+    const nf = moveFwd / inputMag;
+    const nr = moveRight / inputMag;
+    const sinY = Math.sin(player.yaw);
+    const cosY = Math.cos(player.yaw);
+    const vx = (-sinY * nf + cosY * nr) * speed;
+    const vz = (-cosY * nf - sinY * nr) * speed;
+
+    const next = resolveCircleObstacles(
+      player.x + vx * dt,
+      player.z + vz * dt,
+      PLAYER_RADIUS,
+      effectiveObstacles,
+      false,
+    );
+    player.x = next.x;
+    player.z = next.z;
+  }
+
+  const movedDist = Math.hypot(player.x - prevX, player.z - prevZ);
+  player.isMoving = movedDist > 0.004;
+  player.isSprinting = wantsSprint && player.isMoving;
+  player.isCrouching = isCrouching;
+  if (player.cursedTimer > 0) {
+    player.stealthTimer = 0;
+  }
+  player.makingNoise =
+    player.cursedTimer > 0 || (player.isMoving && !player.isCrouching && player.stealthTimer <= 0);
+}
+
 /** Advance the entire authoritative match simulation by dt seconds */
 export function stepMatchSimulation(
   state: GameMatchState,
@@ -345,6 +733,7 @@ export function stepMatchSimulation(
   dt: number,
   rng: () => number = Math.random,
   now = Date.now(),
+  skipMotionPlayerIds?: Set<string>,
 ): SimEvent[] {
   const events: SimEvent[] = [];
   if (state.phase !== 'playing') return events;
@@ -353,11 +742,129 @@ export function stepMatchSimulation(
   state.elapsed += clampedDt;
   state.timeRemaining = Math.max(0, state.timeRemaining - clampedDt);
 
-  // 1. Update active Decoy Bells
+  const interactables = state.interactables ?? [];
+  for (const prop of interactables) {
+    if (prop.activeTimer > 0) prop.activeTimer = Math.max(0, prop.activeTimer - clampedDt);
+    if (prop.cooldownTimer > 0) prop.cooldownTimer = Math.max(0, prop.cooldownTimer - clampedDt);
+
+    // Active consecrated brazier slows & sears ghosts inside its flame radius
+    if (prop.kind === 'brazier' && prop.activeTimer > 0) {
+      for (const g of state.ghosts) {
+        if (g.catchCooldown > 0) continue;
+        const d = Math.hypot(g.x - prop.x, g.z - prop.z);
+        if (d <= BRAZIER_RADIUS) {
+          g.slowTimer = Math.max(g.slowTimer, 1.4);
+          if (prop.stunCharges > 0 && g.stunTimer <= 0 && d <= BRAZIER_RADIUS * 0.72) {
+            prop.stunCharges -= 1;
+            g.stunTimer = Math.max(g.stunTimer, BRAZIER_SEAR_STUN);
+            g.state = 'stunned';
+            events.push({
+              kind: 'ghost_stunned',
+              ghostId: g.id,
+              ghostType: g.type,
+              x: g.x,
+              z: g.z,
+              timestamp: now,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const effectiveObstacles = buildEffectiveObstacles(state.obstacles, interactables);
+
+  // 1. Update active Decoy Bells, Traps & Mist Clouds
   for (let i = state.decoys.length - 1; i >= 0; i--) {
     state.decoys[i].remaining -= clampedDt;
     if (state.decoys[i].remaining <= 0) {
       state.decoys.splice(i, 1);
+    }
+  }
+  for (let i = state.mistClouds.length - 1; i >= 0; i--) {
+    const mc = state.mistClouds[i];
+    mc.remaining -= clampedDt;
+    if (mc.remaining <= 0) {
+      state.mistClouds.splice(i, 1);
+      continue;
+    }
+    for (const p of state.players) {
+      if (!p.alive || p.id === mc.ownerId) continue;
+      if (Math.hypot(p.x - mc.x, p.z - mc.z) <= mc.radius) {
+        const wasBlind = p.blindTimer > 0.2;
+        p.blindTimer = Math.max(p.blindTimer, 2.2);
+        if (!wasBlind) {
+          events.push({
+            kind: 'mist_blinded',
+            playerId: mc.ownerId,
+            targetPlayerId: p.id,
+            targetPlayerName: p.name,
+            x: p.x,
+            z: p.z,
+            timestamp: now,
+          });
+        }
+      }
+    }
+  }
+  for (let i = state.traps.length - 1; i >= 0; i--) {
+    const trap = state.traps[i];
+    trap.remaining -= clampedDt;
+    if (trap.armDelay > 0) trap.armDelay = Math.max(0, trap.armDelay - clampedDt);
+    if (trap.remaining <= 0) {
+      state.traps.splice(i, 1);
+      continue;
+    }
+    if (trap.armDelay > 0) continue;
+
+    let triggered = false;
+    // Check rival players stepping on trap
+    for (const p of state.players) {
+      if (!p.alive || p.id === trap.ownerId) continue;
+      if (Math.hypot(p.x - trap.x, p.z - trap.z) <= SNARE_TRAP_TRIGGER_RADIUS) {
+        p.slowTimer = Math.max(p.slowTimer, SNARE_TRAP_SLOW_DURATION);
+        p.cursedTimer = Math.max(p.cursedTimer, 3.5);
+        p.stealthTimer = 0;
+        p.makingNoise = true;
+        const owner = state.players.find((pl) => pl.id === trap.ownerId);
+        if (owner) owner.sabotagedCount += 1;
+        events.push({
+          kind: 'trap_triggered',
+          playerId: trap.ownerId,
+          playerName: owner?.name,
+          targetPlayerId: p.id,
+          targetPlayerName: p.name,
+          x: trap.x,
+          z: trap.z,
+          timestamp: now,
+        });
+        triggered = true;
+        break;
+      }
+    }
+    if (!triggered) {
+      // Ghosts can also trigger trap if no rival stepped on it
+      for (const g of state.ghosts) {
+        if (g.catchCooldown > 0 || g.stunTimer > 0) continue;
+        if (Math.hypot(g.x - trap.x, g.z - trap.z) <= SNARE_TRAP_TRIGGER_RADIUS) {
+          g.stunTimer = Math.max(g.stunTimer, SNARE_TRAP_GHOST_STUN);
+          g.state = 'stunned';
+          events.push({
+            kind: 'ghost_stunned',
+            ghostId: g.id,
+            ghostType: g.type,
+            playerId: trap.ownerId,
+            x: g.x,
+            z: g.z,
+            timestamp: now,
+          });
+          triggered = true;
+          break;
+        }
+      }
+    }
+    if (triggered) {
+      state.traps.splice(i, 1);
     }
   }
 
@@ -368,6 +875,9 @@ export function stepMatchSimulation(
     if (player.respawnInvulnTimer > 0) {
       player.respawnInvulnTimer = Math.max(0, player.respawnInvulnTimer - clampedDt);
     }
+    if (player.cursedTimer > 0) player.cursedTimer = Math.max(0, player.cursedTimer - clampedDt);
+    if (player.slowTimer > 0) player.slowTimer = Math.max(0, player.slowTimer - clampedDt);
+    if (player.blindTimer > 0) player.blindTimer = Math.max(0, player.blindTimer - clampedDt);
 
     if (!player.alive) {
       player.isMoving = false;
@@ -377,59 +887,9 @@ export function stepMatchSimulation(
       continue;
     }
 
-    const inp = inputs[player.id];
-    const moveFwd = inp ? Math.max(-1, Math.min(1, inp.moveForward)) : 0;
-    const moveRight = inp ? Math.max(-1, Math.min(1, inp.moveRight)) : 0;
-    if (inp) {
-      player.yaw = inp.yaw;
-      player.pitch = Math.max(-Math.PI * 0.46, Math.min(Math.PI * 0.46, inp.pitch));
+    if (!skipMotionPlayerIds?.has(player.id)) {
+      stepSinglePlayerMotion(player, inputs[player.id], clampedDt, effectiveObstacles);
     }
-
-    const inputMag = Math.hypot(moveFwd, moveRight);
-    const wantsMove = inputMag > 0.05;
-    const isCrouching = Boolean(inp?.crouch);
-    const wantsSprint = Boolean(inp?.sprint) && !isCrouching && wantsMove && player.stamina > 3;
-
-    if (wantsSprint && player.speedBoostTimer <= 0) {
-      player.stamina = Math.max(0, player.stamina - 24 * clampedDt);
-    } else {
-      player.stamina = Math.min(100, player.stamina + (wantsMove ? 11 : 20) * clampedDt);
-    }
-
-    let speed = PLAYER_WALK_SPEED;
-    if (isCrouching) speed = PLAYER_CROUCH_SPEED;
-    else if (wantsSprint) speed = PLAYER_SPRINT_SPEED;
-    if (player.speedBoostTimer > 0) speed *= PLAYER_SPEED_BOOST_MULT;
-
-    const prevX = player.x;
-    const prevZ = player.z;
-
-    if (wantsMove) {
-      const nf = moveFwd / inputMag;
-      const nr = moveRight / inputMag;
-      // Camera forward in Three.js with yaw = 0 faces -Z: forward = (-sin(yaw), -cos(yaw)), right = (cos(yaw), -sin(yaw))
-      const sinY = Math.sin(player.yaw);
-      const cosY = Math.cos(player.yaw);
-      const vx = (-sinY * nf + cosY * nr) * speed;
-      const vz = (-cosY * nf - sinY * nr) * speed;
-
-      const next = resolveCircleObstacles(
-        player.x + vx * clampedDt,
-        player.z + vz * clampedDt,
-        PLAYER_RADIUS,
-        state.obstacles,
-        false,
-      );
-      player.x = next.x;
-      player.z = next.z;
-    }
-
-    const movedDist = Math.hypot(player.x - prevX, player.z - prevZ);
-    player.isMoving = movedDist > 0.005;
-    player.isSprinting = wantsSprint && player.isMoving;
-    player.isCrouching = isCrouching;
-    // Footstep sound is emitted whenever moving, NOT crouching, and NOT stealthed
-    player.makingNoise = player.isMoving && !player.isCrouching && player.stealthTimer <= 0;
 
     // 3. Item pickup check
     if (player.inventory.length < 3) {
@@ -473,6 +933,10 @@ export function stepMatchSimulation(
   const alivePlayers = state.players.filter((p) => p.alive);
 
   for (const ghost of state.ghosts) {
+    if (ghost.slowTimer > 0) {
+      ghost.slowTimer = Math.max(0, ghost.slowTimer - clampedDt);
+    }
+
     // Handle catch 5-second cooldown first
     if (ghost.catchCooldown > 0) {
       ghost.catchCooldown = Math.max(0, ghost.catchCooldown - clampedDt);
@@ -480,7 +944,7 @@ export function stepMatchSimulation(
       continue;
     }
 
-    // Handle Soul Flash stun
+    // Handle Soul Flash / trap / gong stun
     if (ghost.stunTimer > 0) {
       ghost.stunTimer = Math.max(0, ghost.stunTimer - clampedDt);
       ghost.state = 'stunned';
@@ -488,11 +952,11 @@ export function stepMatchSimulation(
     }
 
     if (ghost.type === 'A') {
-      updateGhostA(ghost, alivePlayers, state, clampedDt);
+      updateGhostA(ghost, alivePlayers, state, clampedDt, effectiveObstacles);
     } else if (ghost.type === 'B') {
-      updateGhostB(ghost, alivePlayers, state, clampedDt, rng);
+      updateGhostB(ghost, alivePlayers, state, clampedDt, rng, effectiveObstacles);
     } else {
-      updateGhostC(ghost, alivePlayers, state, clampedDt, rng, events, now);
+      updateGhostC(ghost, alivePlayers, state, clampedDt, rng, events, now, effectiveObstacles);
     }
 
     // 6. Catch detection (Ghost C can ONLY catch when berserk!)
@@ -519,9 +983,10 @@ export function stepMatchSimulation(
               { x: player.x, z: player.z, minDist: 18.0 },
               ...state.ghosts.map((g) => ({ x: g.x, z: g.z, minDist: 20.0 })),
             ];
-            const respawnPos = findRandomClearPoint(state.obstacles, rng, PLAYER_RADIUS, avoid);
+            const respawnPos = findRandomClearPoint(effectiveObstacles, rng, PLAYER_RADIUS, avoid);
             player.x = respawnPos.x;
             player.z = respawnPos.z;
+            player.teleportSeq += 1;
             player.stamina = 100;
             player.respawnInvulnTimer = PLAYER_RESPAWN_INVULN;
             events.push({
@@ -579,6 +1044,7 @@ function updateGhostA(
   alivePlayers: PlayerState[],
   state: GameMatchState,
   dt: number,
+  effectiveObstacles: Obstacle[],
 ): void {
   const audiblePlayers = alivePlayers.filter((p) => p.makingNoise);
   const hasAnySound = audiblePlayers.length > 0 || state.decoys.length > 0;
@@ -647,7 +1113,8 @@ function updateGhostA(
 
   if (tx !== null && tz !== null) {
     ghost.state = 'chasing';
-    moveGhostWithObstacles(ghost, tx, tz, GHOST_A_SPEED, dt, state.obstacles, false);
+    const spd = GHOST_A_SPEED * (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1);
+    moveGhostWithObstacles(ghost, tx, tz, spd, dt, effectiveObstacles, false);
   } else {
     ghost.state = 'listening';
   }
@@ -663,12 +1130,14 @@ function updateGhostB(
   state: GameMatchState,
   dt: number,
   rng: () => number,
+  effectiveObstacles: Obstacle[],
 ): void {
+  const slowMult = ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1;
   // Check visible players
   let nearestVisible: PlayerState | null = null;
   let nearestVisDist = Infinity;
   for (const p of alivePlayers) {
-    if (canGhostBSeePlayer(ghost, p, state.obstacles)) {
+    if (canGhostBSeePlayer(ghost, p, effectiveObstacles, state.mistClouds)) {
       const d = Math.hypot(p.x - ghost.x, p.z - ghost.z);
       if (d < nearestVisDist) {
         nearestVisDist = d;
@@ -684,7 +1153,7 @@ function updateGhostB(
       ghost.lostSightTimer = 0;
       ghost.state = 'wandering';
     } else {
-      const seesTarget = canGhostBSeePlayer(ghost, target, state.obstacles);
+      const seesTarget = canGhostBSeePlayer(ghost, target, effectiveObstacles, state.mistClouds);
       if (seesTarget) {
         ghost.lostSightTimer = 0;
         ghost.lastKnownX = target.x;
@@ -702,7 +1171,7 @@ function updateGhostB(
           ghost.targetId = null;
           ghost.lostSightTimer = 0;
           ghost.state = 'wandering';
-          const wp = findRandomClearPoint(state.obstacles, rng, GHOST_RADIUS);
+          const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS);
           ghost.waypointX = wp.x;
           ghost.waypointZ = wp.z;
         }
@@ -715,7 +1184,7 @@ function updateGhostB(
         const distToDest = Math.hypot(destX - ghost.x, destZ - ghost.z);
         const chaseX = distToDest < 1.2 ? target.x : destX;
         const chaseZ = distToDest < 1.2 ? target.z : destZ;
-        moveGhostWithObstacles(ghost, chaseX, chaseZ, GHOST_B_CHASE_SPEED, dt, state.obstacles, false);
+        moveGhostWithObstacles(ghost, chaseX, chaseZ, GHOST_B_CHASE_SPEED * slowMult, dt, effectiveObstacles, false);
         return;
       }
     }
@@ -729,9 +1198,9 @@ function updateGhostB(
       ghost,
       nearestVisible.x,
       nearestVisible.z,
-      GHOST_B_CHASE_SPEED,
+      GHOST_B_CHASE_SPEED * slowMult,
       dt,
-      state.obstacles,
+      effectiveObstacles,
       false,
     );
     return;
@@ -747,13 +1216,13 @@ function updateGhostB(
     ghost.lastCheckZ = ghost.z;
     ghost.stuckTimer = 0;
     if (moved < 1.0) {
-      const wp = findRandomClearPoint(state.obstacles, rng, GHOST_RADIUS);
+      const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS);
       ghost.waypointX = wp.x;
       ghost.waypointZ = wp.z;
     }
   }
   if (distToWp < 2.2) {
-    const wp = findRandomClearPoint(state.obstacles, rng, GHOST_RADIUS);
+    const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS);
     ghost.waypointX = wp.x;
     ghost.waypointZ = wp.z;
   }
@@ -761,9 +1230,9 @@ function updateGhostB(
     ghost,
     ghost.waypointX,
     ghost.waypointZ,
-    GHOST_B_WANDER_SPEED,
+    GHOST_B_WANDER_SPEED * slowMult,
     dt,
-    state.obstacles,
+    effectiveObstacles,
     false,
   );
 }
@@ -781,7 +1250,9 @@ function updateGhostC(
   rng: () => number,
   events: SimEvent[],
   now: number,
+  effectiveObstacles: Obstacle[],
 ): void {
+  const slowMult = ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1;
   if (ghost.berserk) {
     ghost.berserkTimer -= dt;
     if (ghost.berserkTimer <= 0) {
@@ -811,9 +1282,9 @@ function updateGhostC(
           ghost,
           lockedTarget.x,
           lockedTarget.z,
-          GHOST_C_BERSERK_SPEED,
+          GHOST_C_BERSERK_SPEED * slowMult,
           dt,
-          state.obstacles,
+          effectiveObstacles,
           false, // CANNOT pass through walls during berserk!
         );
       } else {
@@ -822,9 +1293,9 @@ function updateGhostC(
           ghost,
           ghost.waypointX,
           ghost.waypointZ,
-          GHOST_C_BERSERK_SPEED,
+          GHOST_C_BERSERK_SPEED * slowMult,
           dt,
-          state.obstacles,
+          effectiveObstacles,
           false,
         );
       }
@@ -843,14 +1314,16 @@ function updateGhostC(
 
     // Roll for Berserk (if at least 1 alive player exists)
     if (alivePlayers.length > 0 && rng() < GHOST_C_BERSERK_CHANCE) {
-      // Lock onto nearest alive player
-      let nearest = alivePlayers[0];
+      // Lock onto nearest cursed player if any exist, otherwise nearest alive player
+      const cursedPool = alivePlayers.filter((p) => p.cursedTimer > 0);
+      const pool = cursedPool.length > 0 ? cursedPool : alivePlayers;
+      let nearest = pool[0];
       let bestDist = Math.hypot(nearest.x - ghost.x, nearest.z - ghost.z);
-      for (let i = 1; i < alivePlayers.length; i++) {
-        const d = Math.hypot(alivePlayers[i].x - ghost.x, alivePlayers[i].z - ghost.z);
+      for (let i = 1; i < pool.length; i++) {
+        const d = Math.hypot(pool[i].x - ghost.x, pool[i].z - ghost.z);
         if (d < bestDist) {
           bestDist = d;
-          nearest = alivePlayers[i];
+          nearest = pool[i];
         }
       }
       ghost.berserk = true;
@@ -858,7 +1331,7 @@ function updateGhostC(
       ghost.targetId = nearest.id;
       ghost.state = 'berserk';
       // Push out of any obstacle immediately since berserk Ghost C cannot phase through walls
-      const pushed = resolveCircleObstacles(ghost.x, ghost.z, GHOST_RADIUS, state.obstacles, false);
+      const pushed = resolveCircleObstacles(ghost.x, ghost.z, GHOST_RADIUS, effectiveObstacles, false);
       ghost.x = pushed.x;
       ghost.z = pushed.z;
 
@@ -881,9 +1354,9 @@ function updateGhostC(
     ghost,
     ghost.waypointX,
     ghost.waypointZ,
-    GHOST_C_DRIFT_SPEED,
+    GHOST_C_DRIFT_SPEED * slowMult,
     dt,
-    state.obstacles,
+    effectiveObstacles,
     true, // CAN pass through walls in normal state!
   );
 }

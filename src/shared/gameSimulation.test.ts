@@ -1,15 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FIXED_SIM_DT,
   GHOST_A_SCAN_INTERVAL,
   GHOST_B_LOST_SIGHT_TIMEOUT,
   GHOST_C_BERSERK_DURATION,
   GHOST_C_DECISION_INTERVAL,
   GHOST_CATCH_COOLDOWN,
   MATCH_DURATION_SECONDS,
+  activateInteractableProp,
   activatePlayerItem,
+  canGhostBSeePlayer,
   createMatchState,
+  dropPlayerItem,
   stepMatchSimulation,
+  stepSinglePlayerMotion,
 } from './gameSimulation';
 import { PLAYER_SPAWN_ZONES, isPositionClear } from './mapGen';
 import type { PlayerInput } from './types';
@@ -281,3 +286,130 @@ test('5-minute timer expiration triggers victory and Flash item stuns nearby gho
   assert.equal(state.phase, 'victory');
   assert.ok(winEv.some((e) => e.kind === 'match_end' && e.outcome === 'victory'));
 });
+
+test('Sabotage items (curse_bell, swap_talisman, snare_trap, mist_bomb) and dropPlayerItem work deterministically', () => {
+  const state = createMatchState({
+    seed: 606,
+    ghostConfig: { countA: 0, countB: 1, countC: 0 },
+    players: [
+      { id: 'p1', name: 'P1', colorIndex: 0 },
+      { id: 'p2', name: 'P2', colorIndex: 1 },
+    ],
+  });
+  state.obstacles = [];
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  const ghostB = state.ghosts[0];
+  p1.x = 0;
+  p1.z = 0;
+  p2.x = 6;
+  p2.z = 0;
+  p2.stealthTimer = 5.0;
+
+  // 1. curse_bell curses p2, cancels stealth, and forces makingNoise
+  p1.inventory.push('curse_bell');
+  const curseEv = activatePlayerItem(state, 'p1', 0);
+  assert.ok(curseEv.some((e) => e.kind === 'sabotage_curse' && e.targetPlayerId === 'p2'));
+  assert.ok(p2.cursedTimer > 6.0);
+  assert.equal(p2.stealthTimer, 0);
+  stepMatchSimulation(state, { p1: idleInput(), p2: idleInput() }, 0.1);
+  assert.equal(p2.makingNoise, true);
+
+  // 2. swap_talisman swaps p1 and p2 positions
+  p1.inventory.push('swap_talisman');
+  const p1OldX = p1.x;
+  const p2OldX = p2.x;
+  const swapEv = activatePlayerItem(state, 'p1', 0);
+  assert.ok(swapEv.some((e) => e.kind === 'sabotage_swap'));
+  assert.equal(p1.x, p2OldX);
+  assert.equal(p2.x, p1OldX);
+
+  // 3. snare_trap arms and slows rival player when stepped on
+  p1.inventory.push('snare_trap');
+  activatePlayerItem(state, 'p1', 0);
+  assert.equal(state.traps.length, 1);
+  // Advance past armDelay (1.0s)
+  for (let i = 0; i < 12; i++) {
+    stepMatchSimulation(state, { p1: idleInput(), p2: idleInput() }, 0.1);
+  }
+  p2.x = p1.x;
+  p2.z = p1.z;
+  const trapEv = stepMatchSimulation(state, { p1: idleInput(), p2: idleInput() }, 0.1);
+  assert.ok(trapEv.some((e) => e.kind === 'trap_triggered' && e.targetPlayerId === 'p2'));
+  assert.ok(p2.slowTimer > 3.5);
+  assert.equal(state.traps.length, 0);
+
+  // 4. mist_bomb blinds nearby rival & shields from Ghost B vision
+  p2.x = p1.x + 2;
+  p2.z = p1.z;
+  p1.inventory.push('mist_bomb');
+  activatePlayerItem(state, 'p1', 0);
+  assert.equal(state.mistClouds.length, 1);
+  assert.ok(p2.blindTimer > 3.5);
+  ghostB.x = p1.x + 10;
+  ghostB.z = p1.z;
+  ghostB.yaw = Math.atan2(p1.x - ghostB.x, p1.z - ghostB.z);
+  assert.equal(canGhostBSeePlayer(ghostB, p1, state.obstacles, state.mistClouds), false);
+
+  // 5. dropPlayerItem removes slot
+  p1.inventory.push('speed', 'flash');
+  const dropEv = dropPlayerItem(state, 'p1', 0);
+  assert.ok(dropEv.some((e) => e.kind === 'item_dropped' && e.itemType === 'speed'));
+  assert.deepEqual(p1.inventory, ['flash']);
+});
+
+test('Interactive terrain props (barricade, brazier, ward_gong) delay/block ghosts and stepSinglePlayerMotion matches server', () => {
+  const state = createMatchState({
+    seed: 707,
+    ghostConfig: { countA: 1, countB: 0, countC: 0 },
+    players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
+  });
+  const p1 = state.players[0];
+  const ghost = state.ghosts[0];
+  p1.respawnInvulnTimer = 0;
+
+  assert.equal(state.interactables.length, 12);
+
+  // 1. Ward gong stuns & slows nearby ghost
+  const gong = state.interactables.find((pr) => pr.kind === 'ward_gong')!;
+  p1.x = gong.x;
+  p1.z = gong.z + 1.5;
+  ghost.x = gong.x + 5.0;
+  ghost.z = gong.z;
+  const gongEv = activateInteractableProp(state, 'p1');
+  assert.ok(gongEv.some((e) => e.kind === 'prop_activated' && e.propKind === 'ward_gong'));
+  assert.ok(ghost.stunTimer > 1.5);
+  assert.ok(ghost.slowTimer > 3.5);
+
+  // 2. Brazier slows and sears ghost passing near it
+  ghost.stunTimer = 0;
+  ghost.slowTimer = 0;
+  const brazier = state.interactables.find((pr) => pr.kind === 'brazier')!;
+  p1.x = brazier.x;
+  p1.z = brazier.z + 1.5;
+  activateInteractableProp(state, 'p1');
+  assert.ok(brazier.activeTimer > 0);
+  ghost.x = brazier.x + 2.0;
+  ghost.z = brazier.z;
+  stepMatchSimulation(state, { p1: idleInput() }, FIXED_SIM_DT);
+  assert.ok(ghost.slowTimer > 0, 'Active brazier should slow ghost');
+  assert.ok(ghost.stunTimer > 0, 'Active brazier should sear-stun ghost with remaining charge');
+
+  // 3. Barricade blocks ghost when closed
+  const gate = state.interactables.find((pr) => pr.kind === 'barricade')!;
+  p1.x = gate.x;
+  p1.z = gate.z + 2.0;
+  activateInteractableProp(state, 'p1');
+  assert.ok(gate.activeTimer > 0);
+
+  // 4. Shared stepSinglePlayerMotion reproduces identical motion on client & server
+  const clone = { ...p1, x: 0, z: 20, stamina: 100 };
+  const serverTarget = { ...p1, x: 0, z: 20, stamina: 100 };
+  const sprintFwd: PlayerInput = { moveForward: 1, moveRight: 0, yaw: 0, pitch: 0, sprint: true, crouch: false };
+  stepSinglePlayerMotion(clone, sprintFwd, FIXED_SIM_DT, state.obstacles);
+  stepSinglePlayerMotion(serverTarget, sprintFwd, FIXED_SIM_DT, state.obstacles);
+  assert.equal(clone.x, serverTarget.x);
+  assert.equal(clone.z, serverTarget.z);
+  assert.equal(clone.stamina, serverTarget.stamina);
+});
+

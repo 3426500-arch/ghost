@@ -9,7 +9,15 @@ export type GhostBehaviorState =
   | 'cooldown'
   | 'stunned';
 
-export type ItemType = 'speed' | 'stealth' | 'flash' | 'decoy';
+export type ItemType =
+  | 'speed'
+  | 'stealth'
+  | 'flash'
+  | 'decoy'
+  | 'curse_bell'
+  | 'swap_talisman'
+  | 'snare_trap'
+  | 'mist_bomb';
 
 export type ObstacleKind =
   | 'ruin_wall'
@@ -18,7 +26,12 @@ export type ObstacleKind =
   | 'crates'
   | 'shrine'
   | 'arch_pillar'
-  | 'bell_tower_pillar';
+  | 'bell_tower_pillar'
+  | 'statue'
+  | 'well'
+  | 'gravestone_cluster';
+
+export type InteractableKind = 'barricade' | 'brazier' | 'ward_gong';
 
 export interface Obstacle {
   id: string;
@@ -29,6 +42,25 @@ export interface Obstacle {
   h: number; // height along Y
   kind: ObstacleKind;
   variant: number;
+}
+
+export interface InteractableProp {
+  id: string;
+  kind: InteractableKind;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  yaw: number;
+  activeTimer: number;   // > 0 while active (gate closed / brazier burning / gong ringing)
+  cooldownTimer: number; // > 0 until reusable
+  stunCharges: number;   // brazier sear stun charges remaining in current burn
+}
+
+export interface InteractableStateSync {
+  id: string;
+  activeTimer: number;
+  cooldownTimer: number;
 }
 
 export interface GhostConfig {
@@ -66,9 +98,15 @@ export interface PlayerState {
   speedBoostTimer: number;  // seconds
   stealthTimer: number;     // seconds
   respawnInvulnTimer: number; // seconds
+  cursedTimer: number;      // seconds: forced noise & reveals to ghosts
+  slowTimer: number;        // seconds: trapped (-55% speed, no sprint)
+  blindTimer: number;       // seconds: blinded by miasma mist
   inventory: ItemType[];    // max 3 items
   itemsUsed: number;
   timesCaught: number;
+  sabotagedCount: number;
+  lastInputSeq: number;     // last processed client input seq for reconciliation
+  teleportSeq: number;      // incremented on server-initiated respawn/swap teleports
 }
 
 export interface GhostState {
@@ -79,9 +117,10 @@ export interface GhostState {
   yaw: number;
   state: GhostBehaviorState;
   targetId: string | null;
-  // Shared cooldown/stun
+  // Shared cooldown/stun/slow
   catchCooldown: number;    // 5.0s after catching a player
-  stunTimer: number;        // stunned by flash ward
+  stunTimer: number;        // stunned by flash ward / trap / gong
+  slowTimer: number;        // slowed by terrain props (oil brazier / gong)
   // Ghost A specific
   scanTimer: number;        // 5.0s nearest-moving-player detection cycle
   // Ghost B specific
@@ -117,25 +156,54 @@ export interface DecoyBell {
   ownerId: string;
 }
 
+export interface TrapHazard {
+  id: string;
+  x: number;
+  z: number;
+  ownerId: string;
+  remaining: number;
+  armDelay: number;
+}
+
+export interface MistCloud {
+  id: string;
+  x: number;
+  z: number;
+  ownerId: string;
+  radius: number;
+  remaining: number;
+}
+
 export type SimEventKind =
   | 'caught'
   | 'eliminated'
   | 'pickup'
   | 'item_used'
+  | 'item_dropped'
+  | 'prop_activated'
   | 'ghost_c_berserk'
   | 'ghost_c_calm'
   | 'ghost_stunned'
+  | 'sabotage_curse'
+  | 'sabotage_swap'
+  | 'trap_triggered'
+  | 'mist_blinded'
   | 'match_end';
 
 export interface SimEvent {
   kind: SimEventKind;
   playerId?: string;
   playerName?: string;
+  targetPlayerId?: string;
+  targetPlayerName?: string;
   ghostId?: string;
   ghostType?: GhostType;
   itemType?: ItemType;
+  propKind?: InteractableKind;
   x?: number;
   z?: number;
+  fromX?: number;
+  fromZ?: number;
   livesRemaining?: number;
   outcome?: 'victory' | 'defeat';
   timestamp: number;
@@ -152,10 +220,13 @@ export interface GameMatchState {
   elapsed: number;
   ghostConfig: GhostConfig;
   obstacles: Obstacle[];
+  interactables: InteractableProp[];
   players: PlayerState[];
   ghosts: GhostState[];
   items: MapItem[];
   decoys: DecoyBell[];
+  traps: TrapHazard[];
+  mistClouds: MistCloud[];
 }
 
 export interface RoomSummary {
@@ -195,8 +266,10 @@ export type ClientMessage =
   | { type: 'update_config'; ghostConfig: GhostConfig }
   | { type: 'start_match' }
   | { type: 'restart_match' }
-  | { type: 'player_input'; input: PlayerInput; seq: number; clientX?: number; clientZ?: number }
+  | { type: 'player_input'; input: PlayerInput; seq: number }
   | { type: 'use_item'; slotIndex: number }
+  | { type: 'drop_item'; slotIndex: number }
+  | { type: 'interact' }
   | { type: 'ping'; t: number };
 
 export type ServerMessage =
@@ -215,6 +288,9 @@ export type ServerMessage =
       ghosts: GhostState[];
       items: MapItem[];
       decoys: DecoyBell[];
+      traps: TrapHazard[];
+      mistClouds: MistCloud[];
+      interactableStates: InteractableStateSync[];
       events: SimEvent[];
     }
   | { type: 'error'; message: string }

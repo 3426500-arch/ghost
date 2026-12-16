@@ -33,21 +33,50 @@ export class NetClient {
   private playerName = '探險者';
   private reconnectAttempt = 0;
   private reconnectTimer: number | null = null;
+  private connectWatchdogTimer: number | null = null;
   private pingTimer: number | null = null;
+  private lastRecvAt = 0;
   private destroyed = false;
   private status: NetConnectionStatus = 'connecting';
   private rttMs = 0;
   private inputSeq = 0;
   private pendingQueue: ClientMessage[] = [];
 
+  private onBrowserOnline = () => {
+    if (!this.destroyed && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+      this.reconnectNow();
+    }
+  };
+
   constructor(callbacks: NetClientCallbacks) {
     this.callbacks = callbacks;
     this.sessionToken = getOrCreateSessionToken();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.onBrowserOnline);
+    }
   }
 
   public connect(initialName?: string): void {
     if (initialName) this.playerName = initialName;
     this.destroyed = false;
+    this.openSocket();
+  }
+
+  public reconnectNow(): void {
+    if (this.destroyed) return;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws && this.ws.readyState !== WebSocket.CLOSED) {
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore
+      }
+      this.ws = null;
+    }
+    this.reconnectAttempt = 0;
     this.openSocket();
   }
 
@@ -58,6 +87,13 @@ export class NetClient {
   private updateStatus(status: NetConnectionStatus): void {
     this.status = status;
     this.callbacks.onStatusChange(status, this.rttMs);
+  }
+
+  private clearWatchdog(): void {
+    if (this.connectWatchdogTimer !== null) {
+      clearTimeout(this.connectWatchdogTimer);
+      this.connectWatchdogTimer = null;
+    }
   }
 
   private openSocket(): void {
@@ -73,13 +109,29 @@ export class NetClient {
     try {
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
+      this.lastRecvAt = performance.now();
+
+      this.clearWatchdog();
+      this.connectWatchdogTimer = window.setTimeout(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.CONNECTING) {
+          try {
+            ws.close();
+          } catch {
+            // Ignore
+          }
+          if (this.ws === ws) this.ws = null;
+          this.scheduleReconnect();
+        }
+      }, 7000);
 
       ws.onopen = () => {
-        if (this.destroyed) {
+        this.clearWatchdog();
+        if (this.destroyed || this.ws !== ws) {
           ws.close();
           return;
         }
         this.reconnectAttempt = 0;
+        this.lastRecvAt = performance.now();
         this.updateStatus('connected');
         this.rawSend({
           type: 'hello',
@@ -99,6 +151,7 @@ export class NetClient {
       };
 
       ws.onmessage = (event) => {
+        this.lastRecvAt = performance.now();
         try {
           const msg = JSON.parse(String(event.data)) as ServerMessage;
           if (msg.type === 'pong') {
@@ -116,10 +169,13 @@ export class NetClient {
       };
 
       ws.onclose = () => {
-        this.stopHeartbeat();
-        if (this.ws === ws) this.ws = null;
-        if (!this.destroyed) {
-          this.scheduleReconnect();
+        this.clearWatchdog();
+        if (this.ws === ws) {
+          this.stopHeartbeat();
+          this.ws = null;
+          if (!this.destroyed) {
+            this.scheduleReconnect();
+          }
         }
       };
 
@@ -134,10 +190,18 @@ export class NetClient {
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.pingTimer = window.setInterval(() => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.rawSend({ type: 'ping', t: performance.now() });
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (performance.now() - this.lastRecvAt > 18_000) {
+        // Stale connection detected; force clean reconnect
+        try {
+          this.ws.close();
+        } catch {
+          // Ignore
+        }
+        return;
       }
-    }, 5000);
+      this.rawSend({ type: 'ping', t: performance.now() });
+    }, 4500);
   }
 
   private stopHeartbeat(): void {
@@ -150,8 +214,8 @@ export class NetClient {
   private scheduleReconnect(): void {
     if (this.destroyed || this.reconnectTimer !== null) return;
     this.reconnectAttempt += 1;
-    this.updateStatus('reconnecting');
-    const delay = Math.min(8000, 600 * Math.pow(1.5, this.reconnectAttempt - 1));
+    this.updateStatus(this.reconnectAttempt >= 4 ? 'offline' : 'reconnecting');
+    const delay = Math.min(6000, 500 * Math.pow(1.45, this.reconnectAttempt - 1));
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       this.openSocket();
@@ -168,15 +232,21 @@ export class NetClient {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
     } else if (msg.type !== 'player_input' && msg.type !== 'ping') {
-      // Queue critical commands until socket connects
+      // Queue critical commands cleanly without duplicates
+      if (
+        (msg.type === 'create_room' || msg.type === 'join_room' || msg.type === 'list_rooms') &&
+        this.pendingQueue.some((m) => m.type === msg.type)
+      ) {
+        this.pendingQueue = this.pendingQueue.filter((m) => m.type !== msg.type);
+      }
       if (this.pendingQueue.length < 8) {
         this.pendingQueue.push(msg);
       }
     }
   }
 
-  public sendInput(input: PlayerInput): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+  public sendInput(input: PlayerInput): number {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return 0;
     this.inputSeq += 1;
     this.ws.send(
       JSON.stringify({
@@ -185,6 +255,7 @@ export class NetClient {
         seq: this.inputSeq,
       } satisfies ClientMessage),
     );
+    return this.inputSeq;
   }
 
   public createRoom(name: string, ghostConfig?: GhostConfig): void {
@@ -221,9 +292,21 @@ export class NetClient {
     this.send({ type: 'use_item', slotIndex });
   }
 
+  public dropItem(slotIndex: number): void {
+    this.send({ type: 'drop_item', slotIndex });
+  }
+
+  public interact(): void {
+    this.send({ type: 'interact' });
+  }
+
   public dispose(): void {
     this.destroyed = true;
+    this.clearWatchdog();
     this.stopHeartbeat();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onBrowserOnline);
+    }
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

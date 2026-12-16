@@ -20,6 +20,7 @@ interface TitleLobbyOverlayProps {
   onCreateRoom: (ghostConfig: GhostConfig) => void;
   onJoinRoom: (code: string) => void;
   onRefreshRooms: () => void;
+  onReconnectNow: () => void;
   onUpdateConfig: (cfg: GhostConfig) => void;
   onStartMatch: () => void;
   onLeaveRoom: () => void;
@@ -40,6 +41,7 @@ export function TitleLobbyOverlay({
   onCreateRoom,
   onJoinRoom,
   onRefreshRooms,
+  onReconnectNow,
   onUpdateConfig,
   onStartMatch,
   onLeaveRoom,
@@ -111,7 +113,7 @@ export function TitleLobbyOverlay({
           <div className="w-full max-w-[520px] pointer-events-auto space-y-5">
             <div>
               <TitleEmblemSvg />
-              <div className="mt-2 flex items-center gap-3 text-xs text-[#b8ae99]">
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#b8ae99]">
                 <span>存活 5 分鐘獲勝</span>
                 <span aria-hidden="true">·</span>
                 <span>最多 4 人連線</span>
@@ -119,6 +121,15 @@ export function TitleLobbyOverlay({
                 <span>2 條命隨機復活</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-num text-[#d8ccb8]">{connLabel}</span>
+                {connectionStatus !== 'connected' && (
+                  <button
+                    type="button"
+                    onClick={onReconnectNow}
+                    className="px-2 py-0.5 text-[11px] font-semibold bg-[#e5a446]/20 hover:bg-[#e5a446]/35 text-[#fbbf24] border border-[#e5a446]/45 rounded cursor-pointer"
+                  >
+                    立即重連
+                  </button>
+                )}
               </div>
             </div>
 
@@ -478,7 +489,9 @@ export function TitleLobbyOverlay({
         <span aria-hidden="true">·</span>
         <span>C / Ctrl 靜音潛行（防鬼A）</span>
         <span aria-hidden="true">·</span>
-        <span>E / 1-3 使用道具</span>
+        <span>F 互動地形機關</span>
+        <span aria-hidden="true">·</span>
+        <span>E / 1-3 使用道具（Q 捨棄）</span>
         <span aria-hidden="true">·</span>
         <span>P 暫停</span>
       </div>

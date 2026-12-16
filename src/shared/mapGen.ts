@@ -1,4 +1,4 @@
-import type { Obstacle, ObstacleKind } from './types';
+import type { InteractableProp, Obstacle, ObstacleKind } from './types';
 
 export const ARENA_HALF = 60; // 120m x 120m courtyard
 export const PLAYABLE_HALF = 57.8; // Inside the thick perimeter fortress walls
@@ -144,6 +144,20 @@ export function generateMapObstacles(seed: number): Obstacle[] {
     for (const gp of GHOST_SPAWN_ANCHORS) {
       if (Math.hypot(x - gp.x, z - gp.z) < Math.max(w, d) * 0.5 + 4.0) return false;
     }
+    // Keep interactive terrain prop zones clear (>= 3.6m)
+    const propZones: Point2D[] = [
+      { x: -17.5, z: -17.5 },
+      { x: 17.5, z: -17.5 },
+      { x: 17.5, z: 17.5 },
+      { x: -17.5, z: 17.5 },
+      { x: -22, z: 4 },
+      { x: 22, z: -4 },
+      { x: 4, z: 22 },
+      { x: -4, z: -22 },
+    ];
+    for (const pz of propZones) {
+      if (Math.hypot(x - pz.x, z - pz.z) < Math.max(w, d) * 0.5 + 3.6) return false;
+    }
     // Keep guaranteed corridor width >= 3.4m between all obstacles
     for (const existing of obstacles) {
       if (aabbOverlap(x, z, w, d, existing.x, existing.z, existing.w, existing.d, 3.4)) {
@@ -153,11 +167,11 @@ export function generateMapObstacles(seed: number): Obstacle[] {
     return true;
   };
 
-  const targetRandomCount = 56;
+  const targetRandomCount = 62;
   let attempts = 0;
   let placed = 0;
 
-  while (placed < targetRandomCount && attempts < 1200) {
+  while (placed < targetRandomCount && attempts < 1400) {
     attempts++;
     const x = (rng() * 2 - 1) * (PLAYABLE_HALF - 6);
     const z = (rng() * 2 - 1) * (PLAYABLE_HALF - 6);
@@ -168,30 +182,45 @@ export function generateMapObstacles(seed: number): Obstacle[] {
     let d: number;
     let h: number;
 
-    if (roll < 0.34) {
+    if (roll < 0.22) {
       kind = 'ruin_wall';
       const horizontal = rng() < 0.5;
-      const len = 5.0 + rng() * 6.5;
+      const len = 4.6 + rng() * 5.8;
       w = horizontal ? len : 1.5;
       d = horizontal ? 1.5 : len;
-      h = 3.2 + rng() * 1.4;
-    } else if (roll < 0.58) {
+      h = 3.0 + rng() * 1.3;
+    } else if (roll < 0.40) {
       kind = 'hedge';
       const horizontal = rng() < 0.5;
-      const len = 4.5 + rng() * 5.5;
+      const len = 4.2 + rng() * 5.0;
       w = horizontal ? len : 1.9;
       d = horizontal ? 1.9 : len;
-      h = 2.8 + rng() * 0.7;
-    } else if (roll < 0.78) {
+      h = 2.6 + rng() * 0.7;
+    } else if (roll < 0.56) {
       kind = 'crates';
-      w = 2.6 + rng() * 1.6;
-      d = 2.4 + rng() * 1.4;
-      h = 2.2 + rng() * 0.8;
-    } else if (roll < 0.92) {
+      w = 2.5 + rng() * 1.4;
+      d = 2.3 + rng() * 1.3;
+      h = 2.1 + rng() * 0.8;
+    } else if (roll < 0.69) {
+      kind = 'gravestone_cluster';
+      w = 3.2 + rng() * 1.2;
+      d = 2.6 + rng() * 1.0;
+      h = 2.2 + rng() * 0.6;
+    } else if (roll < 0.80) {
+      kind = 'statue';
+      w = 2.4;
+      d = 2.4;
+      h = 3.8 + rng() * 0.8;
+    } else if (roll < 0.89) {
+      kind = 'well';
+      w = 2.6;
+      d = 2.6;
+      h = 3.2;
+    } else if (roll < 0.95) {
       kind = 'pillar';
       w = 2.1;
       d = 2.1;
-      h = 4.8 + rng() * 2.2;
+      h = 4.8 + rng() * 2.0;
     } else {
       kind = 'shrine';
       w = 3.2;
@@ -212,6 +241,119 @@ export function generateMapObstacles(seed: number): Obstacle[] {
   }
 
   return obstacles;
+}
+
+/** Generate interactive terrain props (4 archway barricades, 4 oil braziers, 4 ward gongs) */
+export function generateMapInteractables(_seed: number): InteractableProp[] {
+  const props: InteractableProp[] = [];
+  let idx = 0;
+
+  // 1. 4 Quadrant Archway Barricade Gates (open by default; press F to slam shut for 6.5s)
+  const quadCenters: Point2D[] = [
+    { x: -28, z: -28 },
+    { x: 28, z: -28 },
+    { x: 28, z: 28 },
+    { x: -28, z: 28 },
+  ];
+  quadCenters.forEach((qc, q) => {
+    const horiz = q % 2 === 0;
+    props.push({
+      id: `prop_${idx++}`,
+      kind: 'barricade',
+      x: qc.x,
+      z: qc.z,
+      w: horiz ? 5.6 : 1.3,
+      d: horiz ? 1.3 : 5.6,
+      yaw: horiz ? 0 : Math.PI / 2,
+      activeTimer: 0,
+      cooldownTimer: 0,
+      stunCharges: 0,
+    });
+  });
+
+  // 2. 4 Diagonal Consecrated Oil Braziers (press F to erupt slowing/searing holy fire)
+  const braziers: Point2D[] = [
+    { x: -17.5, z: -17.5 },
+    { x: 17.5, z: -17.5 },
+    { x: 17.5, z: 17.5 },
+    { x: -17.5, z: 17.5 },
+  ];
+  braziers.forEach((b, i) => {
+    props.push({
+      id: `prop_${idx++}`,
+      kind: 'brazier',
+      x: b.x,
+      z: b.z,
+      w: 1.4,
+      d: 1.4,
+      yaw: (i * Math.PI) / 4,
+      activeTimer: 0,
+      cooldownTimer: 0,
+      stunCharges: 0,
+    });
+  });
+
+  // 3. 4 Cardinal Bronze Ward Gongs (press F to shockwave-stun & slow nearby ghosts)
+  const gongs: Array<{ x: number; z: number; yaw: number }> = [
+    { x: -22, z: 4, yaw: Math.PI / 2 },
+    { x: 22, z: -4, yaw: -Math.PI / 2 },
+    { x: 4, z: 22, yaw: 0 },
+    { x: -4, z: -22, yaw: Math.PI },
+  ];
+  gongs.forEach((g) => {
+    props.push({
+      id: `prop_${idx++}`,
+      kind: 'ward_gong',
+      x: g.x,
+      z: g.z,
+      w: 1.5,
+      d: 1.1,
+      yaw: g.yaw,
+      activeTimer: 0,
+      cooldownTimer: 0,
+      stunCharges: 0,
+    });
+  });
+
+  return props;
+}
+
+/** Combine static obstacles with active closed barricades and fixed prop pedestals */
+export function buildEffectiveObstacles(
+  obstacles: Obstacle[],
+  interactables: InteractableProp[] = [],
+): Obstacle[] {
+  if (interactables.length === 0) return obstacles;
+  const combined = obstacles.slice();
+  for (let i = 0; i < interactables.length; i++) {
+    const p = interactables[i];
+    if (p.kind === 'barricade') {
+      if (p.activeTimer > 0) {
+        combined.push({
+          id: p.id,
+          x: p.x,
+          z: p.z,
+          w: p.w,
+          d: p.d,
+          h: 3.2,
+          kind: 'crates',
+          variant: 0,
+        });
+      }
+    } else {
+      combined.push({
+        id: p.id,
+        x: p.x,
+        z: p.z,
+        w: p.w,
+        d: p.d,
+        h: 2.4,
+        kind: 'pillar',
+        variant: 0,
+      });
+    }
+  }
+  return combined;
 }
 
 /** Resolve circle-vs-AABB and outer boundary collisions, returning clamped position */

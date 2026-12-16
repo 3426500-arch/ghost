@@ -4,11 +4,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  FIXED_SIM_DT,
+  activateInteractableProp,
   activatePlayerItem,
   createMatchState,
+  dropPlayerItem,
   sanitizeGhostConfig,
   stepMatchSimulation,
+  stepSinglePlayerMotion,
 } from './src/shared/gameSimulation';
+import { buildEffectiveObstacles } from './src/shared/mapGen';
 import type {
   ClientMessage,
   GameMatchState,
@@ -26,7 +31,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_PLAYERS_PER_ROOM = 4;
-const TICK_RATE_HZ = 20;
+const TICK_RATE_HZ = 30;
 const TICK_MS = 1000 / TICK_RATE_HZ;
 const DISCONNECT_GRACE_MS = 35_000;
 
@@ -38,6 +43,11 @@ interface ConnectedClient {
   roomCode: string | null;
   lastSeen: number;
   disconnectTimer: NodeJS.Timeout | null;
+}
+
+interface QueuedInput {
+  seq: number;
+  input: PlayerInput;
 }
 
 interface RoomMember {
@@ -55,6 +65,8 @@ interface GameRoom {
   members: RoomMember[];
   match: GameMatchState | null;
   inputs: Record<string, PlayerInput>;
+  inputQueues: Record<string, QueuedInput[]>;
+  missedInputTicks: Record<string, number>;
   pendingEvents: SimEvent[];
   lastTickTime: number;
   createdAt: number;
@@ -180,6 +192,8 @@ function removeClientFromRoom(client: ConnectedClient, notifyClient = true): voi
 
   room.members = room.members.filter((m) => m.id !== client.id);
   delete room.inputs[client.id];
+  delete room.inputQueues[client.id];
+  delete room.missedInputTicks[client.id];
 
   if (room.match) {
     const p = room.match.players.find((pl) => pl.id === client.id);
@@ -246,6 +260,8 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       ],
       match: null,
       inputs: {},
+      inputQueues: {},
+      missedInputTicks: {},
       pendingEvents: [],
       lastTickTime: Date.now(),
       createdAt: Date.now(),
@@ -332,6 +348,8 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
 
     room.seed = Math.floor(Math.random() * 1_000_000) + 1;
     room.inputs = {};
+    room.inputQueues = {};
+    room.missedInputTicks = {};
     room.pendingEvents = [];
     room.match = createMatchState({
       seed: room.seed,
@@ -354,7 +372,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (!client.roomCode) return;
     const room = rooms.get(client.roomCode);
     if (!room || !room.match || room.match.phase !== 'playing') return;
-    room.inputs[client.id] = {
+    const cleanInput: PlayerInput = {
       moveForward: Number.isFinite(msg.input.moveForward) ? msg.input.moveForward : 0,
       moveRight: Number.isFinite(msg.input.moveRight) ? msg.input.moveRight : 0,
       yaw: Number.isFinite(msg.input.yaw) ? msg.input.yaw : 0,
@@ -362,6 +380,12 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       sprint: Boolean(msg.input.sprint),
       crouch: Boolean(msg.input.crouch),
     };
+    room.inputs[client.id] = cleanInput;
+    const seq = typeof msg.seq === 'number' && Number.isFinite(msg.seq) ? Math.floor(msg.seq) : 0;
+    const queue = (room.inputQueues[client.id] ??= []);
+    if (queue.length < 10) {
+      queue.push({ seq, input: cleanInput });
+    }
     return;
   }
 
@@ -373,10 +397,32 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (ev.length > 0) {
       room.pendingEvents.push(...ev);
     }
+    return;
+  }
+
+  if (msg.type === 'drop_item') {
+    if (!client.roomCode) return;
+    const room = rooms.get(client.roomCode);
+    if (!room || !room.match || room.match.phase !== 'playing') return;
+    const ev = dropPlayerItem(room.match, client.id, msg.slotIndex, Date.now());
+    if (ev.length > 0) {
+      room.pendingEvents.push(...ev);
+    }
+    return;
+  }
+
+  if (msg.type === 'interact') {
+    if (!client.roomCode) return;
+    const room = rooms.get(client.roomCode);
+    if (!room || !room.match || room.match.phase !== 'playing') return;
+    const ev = activateInteractableProp(room.match, client.id, Date.now());
+    if (ev.length > 0) {
+      room.pendingEvents.push(...ev);
+    }
   }
 }
 
-// 20Hz authoritative simulation tick loop across all active rooms
+// 30Hz authoritative simulation tick loop across all active rooms
 setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
@@ -384,7 +430,32 @@ setInterval(() => {
     const dt = Math.min((now - room.lastTickTime) / 1000, 0.1);
     room.lastTickTime = now;
 
-    const events = stepMatchSimulation(room.match, room.inputs, dt, Math.random, now);
+    // Drain queued fixed-step player inputs so client prediction matches server step-for-step
+    const effectiveObstacles = buildEffectiveObstacles(room.match.obstacles, room.match.interactables);
+    const steppedByQueue = new Set<string>();
+    for (const player of room.match.players) {
+      if (!player.alive) continue;
+      const queue = room.inputQueues[player.id];
+      const missed = room.missedInputTicks[player.id] ?? 0;
+      if (queue && queue.length > 0) {
+        const stepsToRun = Math.min(queue.length, Math.max(1, Math.min(3, 1 + missed + (queue.length > 4 ? 1 : 0))));
+        for (let s = 0; s < stepsToRun; s++) {
+          const item = queue.shift()!;
+          stepSinglePlayerMotion(player, item.input, FIXED_SIM_DT, effectiveObstacles);
+          player.lastInputSeq = item.seq;
+        }
+        room.missedInputTicks[player.id] = 0;
+        steppedByQueue.add(player.id);
+      } else {
+        room.missedInputTicks[player.id] = missed + 1;
+        // Wait up to 2 ticks (~66ms) for jittery packets before fallback motion
+        if (missed < 2) {
+          steppedByQueue.add(player.id);
+        }
+      }
+    }
+
+    const events = stepMatchSimulation(room.match, room.inputs, dt, Math.random, now, steppedByQueue);
     const allEvents = room.pendingEvents.length > 0 ? [...room.pendingEvents, ...events] : events;
     room.pendingEvents = [];
 
@@ -397,6 +468,13 @@ setInterval(() => {
       ghosts: room.match.ghosts,
       items: room.match.items,
       decoys: room.match.decoys,
+      traps: room.match.traps,
+      mistClouds: room.match.mistClouds,
+      interactableStates: room.match.interactables.map((p) => ({
+        id: p.id,
+        activeTimer: p.activeTimer,
+        cooldownTimer: p.cooldownTimer,
+      })),
       events: allEvents,
     });
 
@@ -422,10 +500,35 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
+  const aliveSockets = new WeakMap<WebSocket, boolean>();
+
+  // Keepalive ping/pong sweep every 15s to keep proxy tunnels alive & prune dead connections
+  const heartbeatInterval = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (aliveSockets.get(ws) === false) {
+        ws.terminate();
+        continue;
+      }
+      aliveSockets.set(ws, false);
+      try {
+        ws.ping();
+      } catch {
+        // Ignore
+      }
+    }
+  }, 15_000);
+  wss.on('close', () => clearInterval(heartbeatInterval));
+
   wss.on('connection', (ws) => {
     let boundClient: ConnectedClient | null = null;
+    aliveSockets.set(ws, true);
+    ws.on('pong', () => {
+      aliveSockets.set(ws, true);
+      if (boundClient) boundClient.lastSeen = Date.now();
+    });
 
     ws.on('message', (data) => {
+      aliveSockets.set(ws, true);
       const raw = data.toString();
       if (!boundClient) {
         try {
@@ -441,7 +544,15 @@ async function startServer() {
                 clearTimeout(existing.disconnectTimer);
                 existing.disconnectTimer = null;
               }
+              const oldWs = existing.ws;
               existing.ws = ws;
+              if (oldWs && oldWs !== ws) {
+                try {
+                  oldWs.close();
+                } catch {
+                  // Ignore
+                }
+              }
               existing.lastSeen = Date.now();
               if (parsed.name) existing.name = sanitizeName(parsed.name);
               boundClient = existing;
@@ -496,9 +607,9 @@ async function startServer() {
     ws.on('close', () => {
       if (!boundClient) return;
       const client = boundClient;
-      if (client.ws === ws) {
-        client.ws = null;
-      }
+      // Guard against stale socket close events after a newer socket already reconnected!
+      if (client.ws !== ws) return;
+      client.ws = null;
       if (client.roomCode) {
         const room = rooms.get(client.roomCode);
         if (room) {
@@ -511,6 +622,7 @@ async function startServer() {
           broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
         }
       }
+      if (client.disconnectTimer) clearTimeout(client.disconnectTimer);
       // Grace period so transient mobile/network drops reconnect seamlessly
       client.disconnectTimer = setTimeout(() => {
         if (!client.ws) {

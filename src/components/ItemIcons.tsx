@@ -1,10 +1,41 @@
 import type { GhostType, ItemType } from '../shared/types';
 
-export const ITEM_META: Record<ItemType, { name: string; clue: string; accent: string }> = {
-  speed: { name: '疾風符', clue: '加速 6 秒', accent: '#fbbf24' },
-  stealth: { name: '隱匿符', clue: '隱身靜音 7 秒', accent: '#38bdf8' },
-  flash: { name: '鎮魂閃光', clue: '定身周圍鬼 4 秒', accent: '#c084fc' },
-  decoy: { name: '誘餌銅鈴', clue: '聲波引誘鬼 A 8 秒', accent: '#34d399' },
+export const ITEM_META: Record<
+  ItemType,
+  { name: string; clue: string; category: string; accent: string; isSabotage?: boolean }
+> = {
+  speed: { name: '疾風符', clue: '加速 6 秒 +40%體力', category: '增益', accent: '#fbbf24' },
+  stealth: { name: '隱匿符', clue: '隱身靜音 7 秒 · 解咒', category: '潛行', accent: '#38bdf8' },
+  flash: { name: '鎮魂閃光', clue: '震懾周圍鬼 4 秒', category: '反制', accent: '#c084fc' },
+  decoy: { name: '誘餌銅鈴', clue: '聲波引誘鬼 A 8 秒', category: '干擾', accent: '#34d399' },
+  curse_bell: {
+    name: '嫁禍陰鈴',
+    clue: '使最近隊友發聲 7 秒',
+    category: '陷害',
+    accent: '#f43f5e',
+    isSabotage: true,
+  },
+  swap_talisman: {
+    name: '移形換位符',
+    clue: '與最近隊友互換位置',
+    category: '陷害',
+    accent: '#22d3ee',
+    isSabotage: true,
+  },
+  snare_trap: {
+    name: '縛足鬼陣',
+    clue: '踩中者緩速尖嘯 4.5s',
+    category: '陷阱',
+    accent: '#fb923c',
+    isSabotage: true,
+  },
+  mist_bomb: {
+    name: '迷魂瘴氣彈',
+    clue: '致盲他人 · 遮蔽鬼 B',
+    category: '陷害',
+    accent: '#a855f7',
+    isSabotage: true,
+  },
 };
 
 export const GHOST_META: Record<
@@ -138,16 +169,67 @@ export function ItemSvgIcon({ type, className = 'w-6 h-6' }: { type: ItemType; c
       </svg>
     );
   }
+  if (type === 'decoy') {
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+        <path
+          d="M12 3a5.5 5.5 0 0 0-5.5 5.5v4.3L4.8 16h14.4l-1.7-3.2V8.5A5.5 5.5 0 0 0 12 3z"
+          fill="#34d399"
+          stroke="#0a241b"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <circle cx="12" cy="18.6" r="2" fill="#a7f3d0" />
+      </svg>
+    );
+  }
+  if (type === 'curse_bell') {
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+        <path
+          d="M12 3a5.2 5.2 0 0 0-5.2 5.2v4.1L5 15.8h14l-1.8-3.5V8.2A5.2 5.2 0 0 0 12 3z"
+          fill="#f43f5e"
+          stroke="#3b0712"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <path d="M4 7c-1.2 1.8-1.2 4.2 0 6M20 7c1.2 1.8 1.2 4.2 0 6" stroke="#fda4af" strokeWidth="1.6" strokeLinecap="round" fill="none" />
+        <circle cx="12" cy="18.8" r="1.9" fill="#fecdd3" />
+      </svg>
+    );
+  }
+  if (type === 'swap_talisman') {
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+        <path
+          d="M7 7h11l-3-3M17 17H6l3 3"
+          stroke="#22d3ee"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
+        />
+        <rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="#a5f3fc" />
+      </svg>
+    );
+  }
+  if (type === 'snare_trap') {
+    return (
+      <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+        <circle cx="12" cy="12" r="7.5" fill="none" stroke="#fb923c" strokeWidth="1.8" strokeDasharray="3 2" />
+        <polygon points="12,4 14,9 12,11 10,9" fill="#fed7aa" />
+        <polygon points="12,20 14,15 12,13 10,15" fill="#fed7aa" />
+        <polygon points="4,12 9,10 11,12 9,14" fill="#fb923c" />
+        <polygon points="20,12 15,10 13,12 15,14" fill="#fb923c" />
+      </svg>
+    );
+  }
+  // mist_bomb
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <path
-        d="M12 3a5.5 5.5 0 0 0-5.5 5.5v4.3L4.8 16h14.4l-1.7-3.2V8.5A5.5 5.5 0 0 0 12 3z"
-        fill="#34d399"
-        stroke="#0a241b"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="18.6" r="2" fill="#a7f3d0" />
+      <rect x="9.5" y="3" width="5" height="3.2" rx="1" fill="#e9d5ff" />
+      <circle cx="12" cy="13.5" r="7" fill="#a855f7" stroke="#2e1065" strokeWidth="1.5" />
+      <path d="M8.5 13c1.2-1.5 2.5-1.5 3.5 0s2.3 1.5 3.5 0" stroke="#f3e8ff" strokeWidth="1.6" fill="none" strokeLinecap="round" />
     </svg>
   );
 }
