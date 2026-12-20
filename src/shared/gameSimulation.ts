@@ -9,6 +9,8 @@ import {
   findRandomClearPoint,
   generateMapInteractables,
   generateMapObstacles,
+  getElevationAt,
+  getFloorIndex,
   hasLineOfSight,
   resolveCircleObstacles,
 } from './mapGen';
@@ -104,15 +106,25 @@ const ITEM_POOL: ItemType[] = [
   'mist_bomb',
 ];
 
-export function sanitizeGhostConfig(cfg?: Partial<GhostConfig>): GhostConfig {
+export const MAX_AI_GHOST_PER_TYPE = 6;
+export const GHOST_PLAYER_A_SPEED = 7.2;
+export const GHOST_PLAYER_B_SPEED = 6.9;
+export const GHOST_PLAYER_C_DRIFT_SPEED = 5.4;
+export const GHOST_PLAYER_C_BERSERK_SPEED = 8.4;
+export const GHOST_C_ABILITY_COOLDOWN = 12.0;
+
+export function sanitizeGhostConfig(
+  cfg?: Partial<GhostConfig>,
+  allowZeroAi = false,
+): GhostConfig {
   const clamp = (v: unknown, def: number) => {
     const n = typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : def;
-    return Math.max(0, Math.min(4, n));
+    return Math.max(0, Math.min(MAX_AI_GHOST_PER_TYPE, n));
   };
   let countA = clamp(cfg?.countA, 1);
   let countB = clamp(cfg?.countB, 1);
   let countC = clamp(cfg?.countC, 1);
-  if (countA + countB + countC === 0) {
+  if (!allowZeroAi && countA + countB + countC === 0) {
     countA = 1;
   }
   return { countA, countB, countC };
@@ -122,9 +134,12 @@ export function createMatchState(params: {
   seed: number;
   ghostConfig: GhostConfig;
   players: Array<{ id: string; name: string; colorIndex: number }>;
+  ghostPlayers?: Array<{ id: string; name: string; type: GhostType }>;
+  isSolo?: boolean;
 }): GameMatchState {
   const rng = createRng(params.seed);
-  const ghostConfig = sanitizeGhostConfig(params.ghostConfig);
+  const ghostPlayers = params.ghostPlayers ?? [];
+  const ghostConfig = sanitizeGhostConfig(params.ghostConfig, ghostPlayers.length > 0);
   const obstacles = generateMapObstacles(params.seed);
   const interactables = generateMapInteractables(params.seed);
 
@@ -135,6 +150,7 @@ export function createMatchState(params: {
       name: p.name,
       colorIndex: p.colorIndex,
       x: spawn.x,
+      y: 0,
       z: spawn.z,
       yaw: spawn.yaw,
       pitch: 0,
@@ -168,14 +184,59 @@ export function createMatchState(params: {
     ...Array<GhostType>(ghostConfig.countC).fill('C'),
   ];
 
-  const ghosts: GhostState[] = ghostTypes.map((type, idx) => {
-    const anchor = GHOST_SPAWN_ANCHORS[idx % GHOST_SPAWN_ANCHORS.length];
+  const ghosts: GhostState[] = [];
+  let ghostSpawnIdx = 0;
+
+  // Player-controlled ghosts (optional in multiplayer)
+  for (const gp of ghostPlayers) {
+    const anchor = GHOST_SPAWN_ANCHORS[ghostSpawnIdx % GHOST_SPAWN_ANCHORS.length];
+    ghostSpawnIdx += 1;
     const clearPos = resolveCircleObstacles(anchor.x, anchor.z, GHOST_RADIUS, obstacles, false);
+    ghosts.push({
+      id: `ghost_p_${gp.id}`,
+      type: gp.type,
+      x: clearPos.x,
+      y: 0,
+      z: clearPos.z,
+      yaw: Math.atan2(clearPos.x, clearPos.z), // facing inward toward plaza
+      state: gp.type === 'A' ? 'listening' : gp.type === 'B' ? 'chasing' : 'phase_wander',
+      targetId: null,
+      catchCooldown: 0,
+      stunTimer: 0,
+      slowTimer: 0,
+      scanTimer: 0,
+      lostSightTimer: 0,
+      lastKnownX: clearPos.x,
+      lastKnownZ: clearPos.z,
+      berserk: false,
+      berserkTimer: 0,
+      decisionTimer: GHOST_C_DECISION_INTERVAL,
+      waypointX: 0,
+      waypointZ: 0,
+      stuckTimer: 0,
+      lastCheckX: clearPos.x,
+      lastCheckZ: clearPos.z,
+      controllerId: gp.id,
+      controllerName: gp.name,
+      pitch: 0,
+      lastInputSeq: 0,
+      teleportSeq: 0,
+      abilityCooldown: 0,
+      caughtCount: 0,
+    });
+  }
+
+  // AI system-controlled ghosts
+  ghostTypes.forEach((type, idx) => {
+    const anchor = GHOST_SPAWN_ANCHORS[ghostSpawnIdx % GHOST_SPAWN_ANCHORS.length];
+    ghostSpawnIdx += 1;
+    const clearPos = resolveCircleObstacles(anchor.x, anchor.z, GHOST_RADIUS, obstacles, false, 0);
     const wp = findRandomClearPoint(obstacles, rng, GHOST_RADIUS);
-    return {
+    ghosts.push({
       id: `ghost_${type}_${idx}`,
       type,
       x: clearPos.x,
+      y: 0,
       z: clearPos.z,
       yaw: Math.atan2(-clearPos.x, -clearPos.z),
       state: type === 'A' ? 'listening' : type === 'B' ? 'wandering' : 'phase_wander',
@@ -195,15 +256,18 @@ export function createMatchState(params: {
       stuckTimer: 0,
       lastCheckX: clearPos.x,
       lastCheckZ: clearPos.z,
-    };
+      controllerId: null,
+      controllerName: null,
+      caughtCount: 0,
+    });
   });
 
-  // Spawn 20 mystery tactical & sabotage items distributed across the 120x120m arena
+  // Spawn 32 mystery tactical & sabotage items distributed across the larger 240x240m factory/warehouse
   const items: MapItem[] = [];
   const itemAvoid: Array<{ x: number; z: number; minDist: number }> = [];
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 32; i++) {
     const pos = findRandomClearPoint(obstacles, rng, 0.7, itemAvoid);
-    itemAvoid.push({ x: pos.x, z: pos.z, minDist: 9.0 });
+    itemAvoid.push({ x: pos.x, z: pos.z, minDist: 12.0 });
     items.push({
       id: `item_${i}`,
       type: ITEM_POOL[i % ITEM_POOL.length],
@@ -230,6 +294,7 @@ export function createMatchState(params: {
     decoys: [],
     traps: [],
     mistClouds: [],
+    isSolo: Boolean(params.isSolo),
   };
 }
 
@@ -334,7 +399,14 @@ export function canGhostBSeePlayer(
     const diff = Math.abs(normalizeAngle(angleToPlayer - ghost.yaw));
     if (diff > GHOST_B_HALF_FOV) return false;
   }
-  return hasLineOfSight(ghost.x, ghost.z, player.x, player.z, obstacles);
+  return hasLineOfSight(
+    ghost.x,
+    ghost.z,
+    player.x,
+    player.z,
+    obstacles,
+    getFloorIndex(ghost.y ?? 0),
+  );
 }
 
 /** Find nearest other alive player for sabotage items */
@@ -651,6 +723,7 @@ export function stepSinglePlayerMotion(
   player: Pick<
     PlayerState,
     | 'x'
+    | 'y'
     | 'z'
     | 'yaw'
     | 'pitch'
@@ -695,6 +768,7 @@ export function stepSinglePlayerMotion(
 
   const prevX = player.x;
   const prevZ = player.z;
+  const prevY = player.y ?? 0;
 
   if (wantsMove) {
     const nf = moveFwd / inputMag;
@@ -710,9 +784,13 @@ export function stepSinglePlayerMotion(
       PLAYER_RADIUS,
       effectiveObstacles,
       false,
+      prevY,
     );
     player.x = next.x;
     player.z = next.z;
+    player.y = getElevationAt(player.x, player.z, prevY);
+  } else {
+    player.y = getElevationAt(player.x, player.z, prevY);
   }
 
   const movedDist = Math.hypot(player.x - prevX, player.z - prevZ);
@@ -724,6 +802,104 @@ export function stepSinglePlayerMotion(
   }
   player.makingNoise =
     player.cursedTimer > 0 || (player.isMoving && !player.isCrouching && player.stealthTimer <= 0);
+}
+
+/** Shared deterministic motion step for player-controlled ghosts (multiplayer ghost role) */
+export function stepSingleGhostMotion(
+  ghost: Pick<
+    GhostState,
+    'type' | 'x' | 'y' | 'z' | 'yaw' | 'pitch' | 'berserk' | 'catchCooldown' | 'stunTimer' | 'slowTimer' | 'state'
+  >,
+  inp: PlayerInput | undefined,
+  dt: number,
+  effectiveObstacles: Obstacle[],
+): void {
+  if (inp) {
+    ghost.yaw = inp.yaw;
+    ghost.pitch = Math.max(-Math.PI * 0.46, Math.min(Math.PI * 0.46, inp.pitch));
+  }
+  if (ghost.catchCooldown > 0) {
+    ghost.state = 'cooldown';
+    return;
+  }
+  if (ghost.stunTimer > 0) {
+    ghost.state = 'stunned';
+    return;
+  }
+
+  const moveFwd = inp ? Math.max(-1, Math.min(1, inp.moveForward)) : 0;
+  const moveRight = inp ? Math.max(-1, Math.min(1, inp.moveRight)) : 0;
+  const inputMag = Math.hypot(moveFwd, moveRight);
+  const canPhase = ghost.type === 'C' && !ghost.berserk;
+
+  let baseSpeed = GHOST_PLAYER_A_SPEED;
+  if (ghost.type === 'B') baseSpeed = GHOST_PLAYER_B_SPEED;
+  else if (ghost.type === 'C') baseSpeed = ghost.berserk ? GHOST_PLAYER_C_BERSERK_SPEED : GHOST_PLAYER_C_DRIFT_SPEED;
+
+  if (ghost.slowTimer > 0) baseSpeed *= GHOST_SLOW_MULT;
+
+  if (ghost.type === 'C') {
+    ghost.state = ghost.berserk ? 'berserk' : 'phase_wander';
+  } else {
+    ghost.state = inputMag > 0.05 ? 'chasing' : ghost.type === 'A' ? 'listening' : 'wandering';
+  }
+
+  const prevY = ghost.y ?? 0;
+  if (inputMag > 0.05) {
+    const nf = moveFwd / inputMag;
+    const nr = moveRight / inputMag;
+    const sinY = Math.sin(ghost.yaw);
+    const cosY = Math.cos(ghost.yaw);
+    const vx = (-sinY * nf + cosY * nr) * baseSpeed;
+    const vz = (-cosY * nf - sinY * nr) * baseSpeed;
+    const next = resolveCircleObstacles(
+      ghost.x + vx * dt,
+      ghost.z + vz * dt,
+      GHOST_RADIUS,
+      effectiveObstacles,
+      canPhase,
+      prevY,
+    );
+    ghost.x = next.x;
+    ghost.z = next.z;
+    ghost.y = getElevationAt(ghost.x, ghost.z, prevY);
+  }
+}
+
+/** Trigger player-controlled ghost special ability (Ghost C manual berserk frenzy) */
+export function activateGhostAbility(
+  state: GameMatchState,
+  controllerId: string,
+  now = Date.now(),
+): SimEvent[] {
+  const events: SimEvent[] = [];
+  if (state.phase !== 'playing') return events;
+  const ghost = state.ghosts.find((g) => g.controllerId === controllerId);
+  if (!ghost) return events;
+  if (ghost.type !== 'C') return events;
+  if (ghost.berserk || ghost.catchCooldown > 0 || ghost.stunTimer > 0) return events;
+  if ((ghost.abilityCooldown ?? 0) > 0) return events;
+
+  const effectiveObstacles = buildEffectiveObstacles(state.obstacles, state.interactables ?? []);
+  ghost.berserk = true;
+  ghost.berserkTimer = GHOST_C_BERSERK_DURATION;
+  ghost.abilityCooldown = GHOST_C_BERSERK_DURATION + GHOST_C_ABILITY_COOLDOWN;
+  ghost.state = 'berserk';
+  const pushed = resolveCircleObstacles(ghost.x, ghost.z, GHOST_RADIUS, effectiveObstacles, false);
+  ghost.x = pushed.x;
+  ghost.z = pushed.z;
+  ghost.teleportSeq = (ghost.teleportSeq ?? 0) + 1;
+
+  events.push({
+    kind: 'ghost_c_berserk',
+    ghostId: ghost.id,
+    ghostType: 'C',
+    playerName: ghost.controllerName ?? '玩家鬼魂',
+    x: ghost.x,
+    z: ghost.z,
+    timestamp: now,
+  });
+  return events;
 }
 
 /** Advance the entire authoritative match simulation by dt seconds */
@@ -936,6 +1112,9 @@ export function stepMatchSimulation(
     if (ghost.slowTimer > 0) {
       ghost.slowTimer = Math.max(0, ghost.slowTimer - clampedDt);
     }
+    if ((ghost.abilityCooldown ?? 0) > 0) {
+      ghost.abilityCooldown = Math.max(0, (ghost.abilityCooldown ?? 0) - clampedDt);
+    }
 
     // Handle catch 5-second cooldown first
     if (ghost.catchCooldown > 0) {
@@ -951,7 +1130,28 @@ export function stepMatchSimulation(
       continue;
     }
 
-    if (ghost.type === 'A') {
+    if (ghost.controllerId) {
+      // Player-controlled ghost
+      if (ghost.type === 'C' && ghost.berserk) {
+        ghost.berserkTimer -= clampedDt;
+        if (ghost.berserkTimer <= 0) {
+          ghost.berserk = false;
+          ghost.berserkTimer = 0;
+          ghost.state = 'phase_wander';
+          events.push({
+            kind: 'ghost_c_calm',
+            ghostId: ghost.id,
+            ghostType: 'C',
+            x: ghost.x,
+            z: ghost.z,
+            timestamp: now,
+          });
+        }
+      }
+      if (!skipMotionPlayerIds?.has(ghost.controllerId)) {
+        stepSingleGhostMotion(ghost, inputs[ghost.controllerId], clampedDt, effectiveObstacles);
+      }
+    } else if (ghost.type === 'A') {
       updateGhostA(ghost, alivePlayers, state, clampedDt, effectiveObstacles);
     } else if (ghost.type === 'B') {
       updateGhostB(ghost, alivePlayers, state, clampedDt, rng, effectiveObstacles);
@@ -968,11 +1168,14 @@ export function stepMatchSimulation(
     if (canCatchNow) {
       for (const player of alivePlayers) {
         if (!player.alive || player.respawnInvulnTimer > 0) continue;
+        const dy = Math.abs((player.y ?? 0) - (ghost.y ?? 0));
+        if (dy > 2.6) continue;
         const dist = Math.hypot(player.x - ghost.x, player.z - ghost.z);
         if (dist <= GHOST_CATCH_DISTANCE) {
           // Catch!
           player.lives = Math.max(0, player.lives - 1);
           player.timesCaught += 1;
+          ghost.caughtCount = (ghost.caughtCount ?? 0) + 1;
           ghost.catchCooldown = GHOST_CATCH_COOLDOWN; // 5.0 seconds pause!
           ghost.state = 'cooldown';
           ghost.targetId = null;
@@ -980,11 +1183,12 @@ export function stepMatchSimulation(
           if (player.lives > 0) {
             // Respawn at a random distant safe location (never in place!)
             const avoid: Array<{ x: number; z: number; minDist: number }> = [
-              { x: player.x, z: player.z, minDist: 18.0 },
-              ...state.ghosts.map((g) => ({ x: g.x, z: g.z, minDist: 20.0 })),
+              { x: player.x, z: player.z, minDist: 22.0 },
+              ...state.ghosts.map((g) => ({ x: g.x, z: g.z, minDist: 24.0 })),
             ];
             const respawnPos = findRandomClearPoint(effectiveObstacles, rng, PLAYER_RADIUS, avoid);
             player.x = respawnPos.x;
+            player.y = 0;
             player.z = respawnPos.z;
             player.teleportSeq += 1;
             player.stamina = 100;

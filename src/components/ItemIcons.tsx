@@ -65,41 +65,240 @@ export const GHOST_META: Record<
 export function TitleEmblemSvg() {
   return (
     <svg
-      viewBox="0 0 440 96"
-      className="w-full max-w-[440px] h-auto"
+      viewBox="0 0 470 132"
+      className="w-full max-w-[470px] h-auto overflow-visible"
       role="img"
-      aria-label="幽冥迴廊 3D 鬼抓人"
+      aria-label="尋跡異度 — 古鐘初響人何在？殘火杳冥我去來"
     >
-      {/* Torii / Sanctuary Gate Silhouette Crest */}
-      <g stroke="#e5a446" strokeWidth="1.6" fill="none" opacity="0.85">
-        <path d="M12 20 L62 20 M18 28 L56 28 M24 20 L24 72 M50 20 L50 72" />
-        <path d="M16 14 Q37 22 58 14" strokeWidth="2.2" />
-        <circle cx="37" cy="46" r="7" fill="#e5a446" fillOpacity="0.18" />
-        <path d="M37 35 L37 42 M37 50 L37 64" />
+      <defs>
+        <filter id="eerie-ink-erode" x="-8%" y="-12%" width="116%" height="128%">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency="0.065 0.14"
+            numOctaves="2"
+            seed="7"
+            result="noise"
+          />
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="noise"
+            scale="2.1"
+            xChannelSelector="R"
+            yChannelSelector="G"
+            result="distorted"
+          />
+          <feDropShadow
+            dx="0"
+            dy="2"
+            stdDeviation="3.2"
+            floodColor="#5e0c14"
+            floodOpacity="0.92"
+          />
+        </filter>
+        <filter id="subtitle-mist" x="-6%" y="-20%" width="112%" height="150%">
+          <feDropShadow
+            dx="0"
+            dy="1"
+            stdDeviation="2.6"
+            floodColor="#000000"
+            floodOpacity="0.95"
+          />
+        </filter>
+        <linearGradient id="boneAshGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#efe6d5" />
+          <stop offset="56%" stopColor="#cfc1a8" />
+          <stop offset="100%" stopColor="#7a4c44" />
+        </linearGradient>
+        <linearGradient id="bloodDivider" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#7f1d1d" stopOpacity="0.95" />
+          <stop offset="45%" stopColor="#d4b895" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#7f1d1d" stopOpacity="0" />
+        </linearGradient>
+        <radialGradient id="sealAura" cx="50%" cy="50%" r="55%">
+          <stop offset="0%" stopColor="#88131d" stopOpacity="0.65" />
+          <stop offset="100%" stopColor="#140407" stopOpacity="0.92" />
+        </radialGradient>
+      </defs>
+
+      {/* Left Weathered Crimson Funeral Seal & Cracked Bell Crest */}
+      <g transform="translate(8, 12)">
+        <path
+          d="M6 8 L50 5 L53 68 L30 82 L4 66 Z"
+          fill="url(#sealAura)"
+          stroke="#9e2a2f"
+          strokeWidth="1.6"
+          strokeOpacity="0.88"
+        />
+        <path
+          d="M11 13 L45 11 L47 62 L29 73 L10 61 Z"
+          fill="none"
+          stroke="#e3c8a4"
+          strokeOpacity="0.32"
+          strokeWidth="0.9"
+          strokeDasharray="4 2.5"
+        />
+        {/* Hanging bell silhouette with hairline crack */}
+        <path
+          d="M28 19 C21 19 18 28 17 41 L13 51 L43 51 L39 41 C38 28 35 19 28 19 Z"
+          fill="#1b0d0e"
+          stroke="#c99e67"
+          strokeWidth="1.4"
+        />
+        <path
+          d="M27 24 L25 32 L30 38 L27 48"
+          stroke="#e11d48"
+          strokeWidth="1.4"
+          fill="none"
+          strokeLinecap="round"
+        />
+        <circle cx="28" cy="54" r="2.6" fill="#d97706" />
+        {/* Faint dripping blood thread */}
+        <path
+          d="M28 73 L28 91"
+          stroke="#88131d"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          opacity="0.72"
+        />
+        <circle cx="28" cy="94" r="1.8" fill="#9f1239" opacity="0.8" />
       </g>
+
+      {/* Main Title: Distressed Eerie Calligraphy */}
       <text
         x="76"
-        y="50"
-        fill="#f5efe2"
-        fontSize="40"
-        fontWeight="900"
-        fontFamily="'Noto Serif TC', Georgia, serif"
-        letterSpacing="4"
+        y="74"
+        fill="url(#boneAshGrad)"
+        fontSize="68"
+        fontWeight="400"
+        fontFamily="'Liu Jian Mao Cao', 'Zhi Mang Xing', 'Ma Shan Zheng', 'Noto Serif TC', serif"
+        letterSpacing="12"
+        filter="url(#eerie-ink-erode)"
       >
-        幽冥迴廊
+        尋跡異度
       </text>
-      <line x1="78" y1="62" x2="424" y2="62" stroke="#e5a446" strokeOpacity="0.4" strokeWidth="1" />
+
+      {/* Hairline Fracture & Blood Drip Divider */}
+      <line x1="78" y1="88" x2="452" y2="88" stroke="url(#bloodDivider)" strokeWidth="1.6" />
+      <path d="M138 88 L138 97 M294 88 L294 94 M388 88 L388 92" stroke="#7f1d1d" strokeWidth="1.3" strokeLinecap="round" opacity="0.75" />
+
+      {/* Haunting Subtitle */}
       <text
-        x="78"
-        y="80"
-        fill="#c7bda8"
-        fontSize="13"
-        fontWeight="500"
-        fontFamily="'Plus Jakarta Sans', 'Noto Sans TC', sans-serif"
-        letterSpacing="2"
+        x="80"
+        y="116"
+        fill="#d6c5ad"
+        fontSize="19.5"
+        fontWeight="400"
+        fontFamily="'Ma Shan Zheng', 'Noto Serif TC', Georgia, serif"
+        letterSpacing="3.8"
+        filter="url(#subtitle-mist)"
+        opacity="0.94"
       >
-        PHANTOM CORRIDOR · 3D 多人鬼抓人
+        古鐘初響人何在？殘火杳冥我去來
       </text>
+    </svg>
+  );
+}
+
+/** Richly shaded weathered spirit-lantern emblem for 單人模擬 */
+export function SoloLanternIcon({ className = 'w-7 h-7' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 36" className={className} fill="none" aria-hidden="true">
+      <defs>
+        <radialGradient id="soloFlameCore" cx="50%" cy="54%" r="50%">
+          <stop offset="0%" stopColor="#fff3d1" />
+          <stop offset="42%" stopColor="#f59e0b" stopOpacity="0.92" />
+          <stop offset="100%" stopColor="#7c2d12" stopOpacity="0.1" />
+        </radialGradient>
+        <linearGradient id="soloPaperBody" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#4c3120" />
+          <stop offset="50%" stopColor="#26140c" />
+          <stop offset="100%" stopColor="#120906" />
+        </linearGradient>
+      </defs>
+      {/* Ambient halo */}
+      <circle cx="18" cy="19" r="13" fill="url(#soloFlameCore)" opacity="0.5" />
+      {/* Iron hanger & curved eave */}
+      <path d="M18 2v4.5" stroke="#8a7456" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M10.5 11 Q18 5.2 25.5 11 Z" fill="#231c18" stroke="#c89e5a" strokeWidth="1.2" />
+      {/* Shaded octagonal lantern body */}
+      <path
+        d="M11.5 11.4 H24.5 L26.4 19 L24.5 26.2 H11.5 L9.6 19 Z"
+        fill="url(#soloPaperBody)"
+        stroke="#b58344"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      {/* Tattered inner flame glow */}
+      <ellipse cx="18" cy="19" rx="5.2" ry="6.2" fill="url(#soloFlameCore)" opacity="0.88" />
+      <path
+        d="M18 13.6 C20.4 16.5 20.8 19.2 19.7 21.1 C19.1 22.1 18.5 22.5 18 22.5 C17.5 22.5 16.9 22.1 16.3 21.1 C15.2 19.2 15.6 16.5 18 13.6 Z"
+        fill="#fde68a"
+      />
+      {/* Iron cage ribs & blood crack */}
+      <path d="M14.2 11.5 L13.4 26 M21.8 11.5 L22.6 26" stroke="#26140c" strokeWidth="1.15" />
+      <path d="M10.2 17 L13.8 19.6 L12.4 23" stroke="#991b1b" strokeWidth="0.95" opacity="0.85" />
+      {/* Base cap & ragged paper talisman */}
+      <rect x="11.2" y="25.8" width="13.6" height="2.6" rx="0.8" fill="#1e1511" stroke="#8a7456" strokeWidth="1" />
+      <path d="M16.5 28.4 L19.5 28.4 L19.1 34 L18 32.8 L16.9 34 Z" fill="#a88c6d" opacity="0.85" />
+      <path d="M18 29.4 L18 32.2" stroke="#7f1d1d" strokeWidth="1" />
+    </svg>
+  );
+}
+
+/** Twin cracked funeral/opera masks bound by a crimson spirit cord for 多人模擬 */
+export function MultiMasksIcon({ className = 'w-7 h-7' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 36" className={className} fill="none" aria-hidden="true">
+      <defs>
+        <radialGradient id="multiAura" cx="55%" cy="48%" r="55%">
+          <stop offset="0%" stopColor="#9f1239" stopOpacity="0.45" />
+          <stop offset="100%" stopColor="#12060a" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="maskBone" x1="0" y1="0" x2="0.8" y2="1">
+          <stop offset="0%" stopColor="#e5d6be" />
+          <stop offset="65%" stopColor="#b09e84" />
+          <stop offset="100%" stopColor="#5e4c41" />
+        </linearGradient>
+        <linearGradient id="maskShadow" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#4c202a" />
+          <stop offset="100%" stopColor="#17090e" />
+        </linearGradient>
+      </defs>
+      <circle cx="19" cy="18" r="14" fill="url(#multiAura)" />
+      {/* Back crying spirit mask */}
+      <path
+        d="M21 7.2 C25.6 7.2 28.8 11 28.8 16 C28.8 21.4 25.4 25.8 21 25.8 C18.8 25.8 17 24.8 15.8 23.2 L16.2 9.4 C17.6 8 19.2 7.2 21 7.2 Z"
+        fill="url(#maskShadow)"
+        stroke="#9f1239"
+        strokeWidth="1.25"
+      />
+      <ellipse cx="23.5" cy="15.2" rx="2.1" ry="1.3" fill="#090306" />
+      <path d="M23.6 16.5 L23.4 22.8" stroke="#be123c" strokeWidth="1.3" strokeLinecap="round" opacity="0.85" />
+      <path d="M20.5 21.2 C22 20.1 24 20.1 25.4 21.2" stroke="#fda4af" strokeWidth="1.1" strokeLinecap="round" />
+
+      {/* Front cracked porcelain survivor mask */}
+      <path
+        d="M14.2 8.4 C18.9 8.4 21.8 12.1 21.8 17.2 C21.8 22.5 18.6 26.8 14.2 26.8 C9.8 26.8 6.6 22.5 6.6 17.2 C6.6 12.1 9.5 8.4 14.2 8.4 Z"
+        fill="url(#maskBone)"
+        stroke="#3b271c"
+        strokeWidth="1.2"
+      />
+      {/* Forehead crimson talisman mark */}
+      <path d="M14.2 10.6 V14.2 M12.2 12 H16.2" stroke="#88131d" strokeWidth="1.35" strokeLinecap="round" />
+      {/* Hollow dark eye sockets */}
+      <ellipse cx="10.8" cy="16.8" rx="2" ry="1.5" fill="#12090a" transform="rotate(-10 10.8 16.8)" />
+      <ellipse cx="17.6" cy="16.8" rx="2" ry="1.5" fill="#12090a" transform="rotate(10 17.6 16.8)" />
+      {/* Cracks & blood tear */}
+      <path d="M17.8 18.3 L18.9 21.2 L17.4 24.4" stroke="#7f1d1d" strokeWidth="1.05" strokeLinecap="round" />
+      <path d="M11.6 22.2 H16.8" stroke="#2c1714" strokeWidth="1.4" strokeLinecap="round" />
+      {/* Linking frayed crimson ritual thread */}
+      <path
+        d="M9.5 26.8 C13 31.8 23 31.8 26.5 25.4"
+        stroke="#be123c"
+        strokeWidth="1.45"
+        strokeDasharray="2.5 1.8"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }

@@ -2,6 +2,7 @@ import type {
   ClientMessage,
   GhostConfig,
   PlayerInput,
+  PlayerRole,
   ServerMessage,
 } from '../shared/types';
 
@@ -30,6 +31,7 @@ export class NetClient {
   private ws: WebSocket | null = null;
   private callbacks: NetClientCallbacks;
   private sessionToken: string;
+  private playerUid: string | undefined;
   private playerName = '探險者';
   private reconnectAttempt = 0;
   private reconnectTimer: number | null = null;
@@ -56,8 +58,9 @@ export class NetClient {
     }
   }
 
-  public connect(initialName?: string): void {
+  public connect(initialName?: string, initialUid?: string): void {
     if (initialName) this.playerName = initialName;
+    if (initialUid) this.playerUid = initialUid;
     this.destroyed = false;
     this.openSocket();
   }
@@ -137,6 +140,7 @@ export class NetClient {
           type: 'hello',
           sessionToken: this.sessionToken,
           name: this.playerName,
+          uid: this.playerUid,
         });
 
         // Flush buffered non-input messages
@@ -159,8 +163,9 @@ export class NetClient {
             this.callbacks.onStatusChange(this.status, this.rttMs);
             return;
           }
-          if (msg.type === 'welcome' && msg.sessionToken) {
-            this.sessionToken = msg.sessionToken;
+          if (msg.type === 'welcome') {
+            if (msg.sessionToken) this.sessionToken = msg.sessionToken;
+            if (msg.uid) this.playerUid = msg.uid;
           }
           this.callbacks.onMessage(msg);
         } catch {
@@ -278,6 +283,27 @@ export class NetClient {
 
   public updateConfig(ghostConfig: GhostConfig): void {
     this.send({ type: 'update_config', ghostConfig });
+  }
+
+  public updateName(name: string): void {
+    this.playerName = name;
+    this.send({ type: 'update_name', name });
+  }
+
+  public queryFriends(uids: string[]): void {
+    this.send({ type: 'query_friends', uids });
+  }
+
+  public addFriend(targetUid: string): void {
+    this.send({ type: 'add_friend', targetUid });
+  }
+
+  public inviteFriend(targetUid: string, roomCode: string): void {
+    this.send({ type: 'invite_friend', targetUid, roomCode });
+  }
+
+  public setRole(role: PlayerRole): void {
+    this.send({ type: 'set_role', role });
   }
 
   public startMatch(): void {

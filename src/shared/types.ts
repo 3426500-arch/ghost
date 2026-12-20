@@ -1,5 +1,7 @@
 export type GhostType = 'A' | 'B' | 'C';
 
+export type PlayerRole = 'human' | 'ghost_A' | 'ghost_B' | 'ghost_C';
+
 export type GhostBehaviorState =
   | 'listening'
   | 'chasing'
@@ -33,6 +35,28 @@ export type ObstacleKind =
 
 export type InteractableKind = 'barricade' | 'brazier' | 'ward_gong';
 
+export interface ElevatedDeck {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  y: number; // floor surface elevation (e.g. 5.4m)
+  label?: string;
+}
+
+export interface RampZone {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  axis: 'x' | 'z';
+  dir: 1 | -1; // direction along axis that ascends from yLow -> yHigh
+  yLow: number;
+  yHigh: number;
+}
+
 export interface Obstacle {
   id: string;
   x: number;
@@ -42,6 +66,7 @@ export interface Obstacle {
   h: number; // height along Y
   kind: ObstacleKind;
   variant: number;
+  floor?: 0 | 1; // 0 = ground floor (default), 1 = 2nd floor mezzanine
 }
 
 export interface InteractableProp {
@@ -55,6 +80,7 @@ export interface InteractableProp {
   activeTimer: number;   // > 0 while active (gate closed / brazier burning / gong ringing)
   cooldownTimer: number; // > 0 until reusable
   stunCharges: number;   // brazier sear stun charges remaining in current burn
+  floor?: 0 | 1;
 }
 
 export interface InteractableStateSync {
@@ -83,6 +109,7 @@ export interface PlayerState {
   name: string;
   colorIndex: number;
   x: number;
+  y?: number; // ground height elevation in meters (0 = 1F, 5.4 = 2F)
   z: number;
   yaw: number;
   pitch: number;
@@ -113,6 +140,7 @@ export interface GhostState {
   id: string;
   type: GhostType;
   x: number;
+  y?: number; // ground height elevation in meters
   z: number;
   yaw: number;
   state: GhostBehaviorState;
@@ -137,12 +165,21 @@ export interface GhostState {
   stuckTimer: number;
   lastCheckX: number;
   lastCheckZ: number;
+  // Optional human player controller (multiplayer ghost role)
+  controllerId?: string | null;
+  controllerName?: string | null;
+  pitch?: number;
+  lastInputSeq?: number;
+  teleportSeq?: number;
+  abilityCooldown?: number;
+  caughtCount?: number;
 }
 
 export interface MapItem {
   id: string;
   type: ItemType;
   x: number;
+  y?: number;
   z: number;
   active: boolean;
   respawnTimer: number;
@@ -227,6 +264,7 @@ export interface GameMatchState {
   decoys: DecoyBell[];
   traps: TrapHazard[];
   mistClouds: MistCloud[];
+  isSolo?: boolean;
 }
 
 export interface RoomSummary {
@@ -242,6 +280,7 @@ export interface LobbyMember {
   id: string;
   name: string;
   colorIndex: number;
+  role: PlayerRole;
   isHost: boolean;
   connected: boolean;
 }
@@ -256,14 +295,42 @@ export interface RoomInfo {
   members: LobbyMember[];
 }
 
+export type FriendPresenceStatus = 'online' | 'lobby' | 'playing' | 'offline';
+
+export interface FriendEntry {
+  uid: string;
+  name: string;
+  addedAt: number;
+}
+
+export interface FriendStatusInfo {
+  uid: string;
+  name: string;
+  status: FriendPresenceStatus;
+  roomCode?: string;
+}
+
+export interface RoomInvitePayload {
+  fromUid: string;
+  fromName: string;
+  roomCode: string;
+  playerCount: number;
+  maxPlayers: number;
+}
+
 // Network Messages
 export type ClientMessage =
-  | { type: 'hello'; sessionToken: string; name: string }
+  | { type: 'hello'; sessionToken: string; name: string; uid?: string }
+  | { type: 'update_name'; name: string }
+  | { type: 'query_friends'; uids: string[] }
+  | { type: 'add_friend'; targetUid: string }
+  | { type: 'invite_friend'; targetUid: string; roomCode: string }
   | { type: 'list_rooms' }
   | { type: 'create_room'; name: string; ghostConfig?: GhostConfig }
   | { type: 'join_room'; code: string; name: string }
   | { type: 'leave_room' }
   | { type: 'update_config'; ghostConfig: GhostConfig }
+  | { type: 'set_role'; role: PlayerRole }
   | { type: 'start_match' }
   | { type: 'restart_match' }
   | { type: 'player_input'; input: PlayerInput; seq: number }
@@ -273,7 +340,11 @@ export type ClientMessage =
   | { type: 'ping'; t: number };
 
 export type ServerMessage =
-  | { type: 'welcome'; playerId: string; sessionToken: string }
+  | { type: 'welcome'; playerId: string; sessionToken: string; uid: string }
+  | { type: 'friend_added'; friend: FriendStatusInfo }
+  | { type: 'friends_status'; friends: FriendStatusInfo[] }
+  | { type: 'friend_notice'; fromUid: string; fromName: string }
+  | { type: 'room_invite'; invite: RoomInvitePayload }
   | { type: 'room_list'; rooms: RoomSummary[] }
   | { type: 'room_joined'; room: RoomInfo; playerId: string }
   | { type: 'room_updated'; room: RoomInfo }

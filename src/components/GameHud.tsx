@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Volume2, VolumeX, Pause, X } from 'lucide-react';
-import { ARENA_HALF } from '../shared/mapGen';
+import { FLOOR_2_Y, RAMP_ZONES, getFloorIndex } from '../shared/mapGen';
 import { PLAYER_COLORS } from '../game/models';
 import type { NetConnectionStatus } from '../game/netClient';
 import type { NearbyInteractableInfo } from '../game/ThreeEngine';
@@ -13,7 +13,7 @@ import type {
   PlayerState,
   TrapHazard,
 } from '../shared/types';
-import { ITEM_META, ItemSvgIcon, LifeHeartIcon } from './ItemIcons';
+import { GHOST_META, ITEM_META, ItemSvgIcon, LifeHeartIcon } from './ItemIcons';
 
 const PROP_META: Record<InteractableKind, { name: string; action: string }> = {
   barricade: { name: '封門鐵閘', action: '落下鐵閘阻擋鬼魂 (6.5s)' },
@@ -24,6 +24,8 @@ const PROP_META: Record<InteractableKind, { name: string; action: string }> = {
 interface GameHudProps {
   timeRemaining: number;
   localPlayer: PlayerState | null;
+  localGhost: GhostState | null;
+  isSolo: boolean;
   players: PlayerState[];
   ghosts: GhostState[];
   decoys: DecoyBell[];
@@ -32,7 +34,7 @@ interface GameHudProps {
   interactables: InteractableProp[];
   nearbyProp: NearbyInteractableInfo | null;
   connectionStatus: NetConnectionStatus;
-  localPose: { x: number; z: number; yaw: number };
+  localPose: { x: number; y?: number; z: number; yaw: number };
   nearestDangerDist: number;
   anyBerserk: boolean;
   pointerLocked: boolean;
@@ -57,6 +59,8 @@ function formatClock(sec: number): string {
 export function GameHud({
   timeRemaining,
   localPlayer,
+  localGhost,
+  isSolo,
   players,
   ghosts,
   decoys,
@@ -79,136 +83,328 @@ export function GameHud({
   onTogglePause,
   onRequestLock,
 }: GameHudProps) {
-  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const radarRef = useRef<HTMLCanvasElement | null>(null);
+  const stateRef = useRef({
+    obstacles,
+    interactables,
+    traps,
+    decoys,
+    ghosts,
+    players,
+    localPlayer,
+    localGhost,
+    localPose,
+  });
+  stateRef.current = {
+    obstacles,
+    interactables,
+    traps,
+    decoys,
+    ghosts,
+    players,
+    localPlayer,
+    localGhost,
+    localPose,
+  };
 
-  // Draw tactical 2D courtyard minimap (items are hidden from the map!)
+  // Persistent radar blips: only recorded when the 3-second sweep crosses a ghost within 42m
+  const blipsRef = useRef<Map<string, { x: number; z: number; detectedAt: number }>>(new Map());
+  const prevSweepRef = useRef<number>(0);
+
+  // Circular 3-second sweeping radar (limited 42m range, uniform ghost blips lasting 1s, no type info)
   useEffect(() => {
-    const canvas = minimapRef.current;
+    const canvas = radarRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const size = canvas.width;
-    const pad = 8;
-    const inner = size - pad * 2;
-    const toPx = (worldVal: number) => pad + ((worldVal + ARENA_HALF) / (ARENA_HALF * 2)) * inner;
-    const toScale = (len: number) => (len / (ARENA_HALF * 2)) * inner;
+    const RADAR_RANGE = 42;
+    const SWEEP_PERIOD_MS = 3000;
+    const BLIP_LIFE_MS = 1000;
+    const CSS_SIZE = 152;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(CSS_SIZE * dpr);
+    canvas.height = Math.round(CSS_SIZE * dpr);
 
-    ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = 'rgba(6, 9, 15, 0.92)';
-    ctx.fillRect(0, 0, size, size);
+    let rafId = 0;
 
-    // If blinded by miasma, scramble minimap radar
-    if (localPlayer && localPlayer.blindTimer > 0) {
-      ctx.fillStyle = 'rgba(88, 28, 135, 0.48)';
-      ctx.fillRect(pad, pad, inner, inner);
-      ctx.fillStyle = '#e9d5ff';
-      ctx.font = '600 12px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('瘴氣干擾中', size / 2, size / 2);
-      return;
-    }
+    // Check whether angle theta lies inside the angular arc swept from prev -> curr (clockwise)
+    const angleInSweepArc = (theta: number, prev: number, curr: number) => {
+      const TWO_PI = Math.PI * 2;
+      const norm = (a: number) => ((a % TWO_PI) + TWO_PI) % TWO_PI;
+      const t = norm(theta);
+      const p = norm(prev);
+      const c = norm(curr);
+      if (p <= c) return t >= p && t <= c;
+      return t >= p || t <= c;
+    };
 
-    // Distinct glowing perimeter boundary line on minimap
-    ctx.strokeStyle = '#e5a446';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(pad, pad, inner, inner);
+    const drawRadar = (now: number) => {
+      rafId = requestAnimationFrame(drawRadar);
+      const s = stateRef.current;
+      const px = s.localPose.x;
+      const py = s.localPose.y ?? 0;
+      const pz = s.localPose.z;
+      const yaw = s.localPose.yaw;
+      const myFloor = getFloorIndex(py);
 
-    // Cross pathways
-    ctx.fillStyle = 'rgba(214, 198, 174, 0.07)';
-    const mid = toPx(0);
-    ctx.fillRect(mid - 3, pad, 6, inner);
-    ctx.fillRect(pad, mid - 3, inner, 6);
+      // World -> heading-up radar coordinates (forward look = UP / -Y on canvas)
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const radius = CSS_SIZE * 0.5 - 5;
+      const scale = radius / RADAR_RANGE;
+      const cx = CSS_SIZE * 0.5;
+      const cy = CSS_SIZE * 0.5;
 
-    // Obstacles
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.42)';
-    for (const obs of obstacles) {
-      const ox = toPx(obs.x - obs.w * 0.5);
-      const oz = toPx(obs.z - obs.d * 0.5);
-      ctx.fillRect(ox, oz, Math.max(2, toScale(obs.w)), Math.max(2, toScale(obs.d)));
-    }
+      const worldToRadar = (wx: number, wz: number) => {
+        const dx = wx - px;
+        const dz = wz - pz;
+        // Three.js camera forward is (-sin(yaw), -cos(yaw)), right is (cos(yaw), -sin(yaw))
+        const right = dx * cosY - dz * sinY;
+        const forward = -dx * sinY - dz * cosY;
+        return { rx: right * scale, ry: -forward * scale };
+      };
 
-    // Interactive terrain props (barricades, oil braziers, ward gongs)
-    for (const prop of interactables) {
-      const ready = prop.activeTimer <= 0 && prop.cooldownTimer <= 0;
-      ctx.fillStyle =
-        prop.activeTimer > 0
-          ? '#f97316'
-          : ready
-            ? '#fbbf24'
-            : 'rgba(148, 163, 184, 0.35)';
-      ctx.fillRect(toPx(prop.x) - 2, toPx(prop.z) - 2, 4, 4);
-    }
+      // 1 revolution every 3000ms (0 = straight up, increasing clockwise)
+      const sweepAngle = ((now % SWEEP_PERIOD_MS) / SWEEP_PERIOD_MS) * Math.PI * 2;
+      const prevSweep = prevSweepRef.current;
+      prevSweepRef.current = sweepAngle;
 
-    // Own placed traps only
-    for (const tr of traps) {
-      if (tr.ownerId !== localPlayer?.id) continue;
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(toPx(tr.x), toPx(tr.z), 3.6, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+      // Record ghost blips when sweep passes over them inside RADAR_RANGE (NO ghost type stored!)
+      const blips = blipsRef.current;
+      for (const g of s.ghosts) {
+        if (s.localGhost && g.id === s.localGhost.id) continue;
+        const dx = g.x - px;
+        const dz = g.z - pz;
+        const dist = Math.hypot(dx, dz);
+        if (dist > RADAR_RANGE) continue;
+        const pt = worldToRadar(g.x, g.z);
+        // Clockwise angle starting from 12 o'clock (-Y)
+        const blipAngle = Math.atan2(pt.rx, -pt.ry);
+        if (angleInSweepArc(blipAngle, prevSweep, sweepAngle)) {
+          blips.set(g.id, { x: g.x, z: g.z, detectedAt: now });
+        }
+      }
+      // Prune expired blips after 1 second
+      for (const [id, b] of blips.entries()) {
+        if (now - b.detectedAt >= BLIP_LIFE_MS) {
+          blips.delete(id);
+        }
+      }
 
-    // Active Decoy Bells
-    for (const dec of decoys) {
-      ctx.strokeStyle = '#34d399';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(toPx(dec.x), toPx(dec.z), 5, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Ghosts (show nearby ghosts within 36m or any berserk ghost!)
-    for (const g of ghosts) {
-      const dist = Math.hypot(g.x - localPose.x, g.z - localPose.z);
-      if (dist > 40 && !(g.type === 'C' && g.berserk)) continue;
-      const gx = toPx(g.x);
-      const gz = toPx(g.z);
-      ctx.fillStyle =
-        g.catchCooldown > 0
-          ? '#facc15'
-          : g.type === 'C' && g.berserk
-            ? '#ff4500'
-            : g.type === 'A'
-              ? '#a78bfa'
-              : g.type === 'B'
-                ? '#f43f5e'
-                : '#2dd4bf';
-      ctx.beginPath();
-      ctx.arc(gx, gz, g.type === 'C' && g.berserk ? 4.8 : 3.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Teammates
-    for (const p of players) {
-      if (!p.alive || p.id === localPlayer?.id) continue;
-      ctx.fillStyle = PLAYER_COLORS[p.colorIndex % PLAYER_COLORS.length];
-      ctx.beginPath();
-      ctx.arc(toPx(p.x), toPx(p.z), 3.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Local player directional arrow
-    if (localPlayer?.alive) {
-      const px = toPx(localPose.x);
-      const pz = toPx(localPose.z);
       ctx.save();
-      ctx.translate(px, pz);
-      // Forward vector in world is (-sin(yaw), -cos(yaw)); on 2D canvas X right, Y down (Z+)
-      const heading = Math.atan2(-Math.cos(localPose.yaw), -Math.sin(localPose.yaw));
-      ctx.rotate(heading);
-      ctx.fillStyle = '#fff7e6';
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, CSS_SIZE, CSS_SIZE);
+
+      // Clip entire radar to a true circle
       ctx.beginPath();
-      ctx.moveTo(6, 0);
-      ctx.lineTo(-4, -3.8);
-      ctx.lineTo(-2.2, 0);
-      ctx.lineTo(-4, 3.8);
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Dark gritty radar dial background
+      const bgGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius);
+      bgGrad.addColorStop(0, 'rgba(18, 22, 20, 0.96)');
+      bgGrad.addColorStop(0.75, 'rgba(9, 12, 11, 0.97)');
+      bgGrad.addColorStop(1, 'rgba(4, 6, 6, 0.99)');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, CSS_SIZE, CSS_SIZE);
+
+      // Scrambled if blinded by miasma
+      if (s.localPlayer && s.localPlayer.blindTimer > 0) {
+        ctx.fillStyle = 'rgba(88, 28, 135, 0.55)';
+        ctx.fillRect(0, 0, CSS_SIZE, CSS_SIZE);
+        ctx.fillStyle = '#e9d5ff';
+        ctx.font = '600 11px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('訊號干擾', cx, cy + 4);
+        ctx.restore();
+        return;
+      }
+
+      // Concentric range rings (14m / 28m / 42m) & crosshairs
+      ctx.strokeStyle = 'rgba(186, 152, 92, 0.16)';
+      ctx.lineWidth = 1;
+      for (const frac of [0.33, 0.66, 1]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(cx - radius, cy);
+      ctx.lineTo(cx + radius, cy);
+      ctx.moveTo(cx, cy - radius);
+      ctx.lineTo(cx, cy + radius);
+      ctx.stroke();
+
+      // Draw rotated local floor obstacles & ramps within radar range
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Ramps highlighted subtly in amber so player can find 1F<->2F stairs
+      ctx.fillStyle = 'rgba(217, 159, 64, 0.28)';
+      for (const r of RAMP_ZONES) {
+        if (Math.hypot(r.x - px, r.z - pz) > RADAR_RANGE + 14) continue;
+        const hw = r.w * 0.5;
+        const hd = r.d * 0.5;
+        const p1 = worldToRadar(r.x - hw, r.z - hd);
+        const p2 = worldToRadar(r.x + hw, r.z - hd);
+        const p3 = worldToRadar(r.x + hw, r.z + hd);
+        const p4 = worldToRadar(r.x - hw, r.z + hd);
+        ctx.beginPath();
+        ctx.moveTo(p1.rx, p1.ry);
+        ctx.lineTo(p2.rx, p2.ry);
+        ctx.lineTo(p3.rx, p3.ry);
+        ctx.lineTo(p4.rx, p4.ry);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Obstacles on current floor only (dimmer if wrong floor so layout reads clearly)
+      for (const obs of s.obstacles) {
+        if (Math.hypot(obs.x - px, obs.z - pz) > RADAR_RANGE + 10) continue;
+        const sameFloor = (obs.floor ?? 0) === myFloor;
+        ctx.fillStyle = sameFloor ? 'rgba(155, 163, 174, 0.34)' : 'rgba(100, 108, 118, 0.1)';
+        const hw = obs.w * 0.5;
+        const hd = obs.d * 0.5;
+        const p1 = worldToRadar(obs.x - hw, obs.z - hd);
+        const p2 = worldToRadar(obs.x + hw, obs.z - hd);
+        const p3 = worldToRadar(obs.x + hw, obs.z + hd);
+        const p4 = worldToRadar(obs.x - hw, obs.z + hd);
+        ctx.beginPath();
+        ctx.moveTo(p1.rx, p1.ry);
+        ctx.lineTo(p2.rx, p2.ry);
+        ctx.lineTo(p3.rx, p3.ry);
+        ctx.lineTo(p4.rx, p4.ry);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Active interactables on same floor
+      for (const prop of s.interactables) {
+        if ((prop.floor ?? 0) !== myFloor) continue;
+        if (Math.hypot(prop.x - px, prop.z - pz) > RADAR_RANGE) continue;
+        const pt = worldToRadar(prop.x, prop.z);
+        const ready = prop.activeTimer <= 0 && prop.cooldownTimer <= 0;
+        ctx.fillStyle =
+          prop.activeTimer > 0
+            ? '#f97316'
+            : ready
+              ? 'rgba(251, 191, 36, 0.8)'
+              : 'rgba(148, 163, 184, 0.25)';
+        ctx.fillRect(pt.rx - 2, pt.ry - 2, 4, 4);
+      }
+
+      // Active Decoy Bells
+      for (const dec of s.decoys) {
+        if (Math.hypot(dec.x - px, dec.z - pz) > RADAR_RANGE) continue;
+        const pt = worldToRadar(dec.x, dec.z);
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pt.rx, pt.ry, 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Teammates / Survivors (uniformly visible in range)
+      for (const p of s.players) {
+        if (!p.alive || p.id === s.localPlayer?.id) continue;
+        const dist = Math.hypot(p.x - px, p.z - pz);
+        if (dist > RADAR_RANGE) continue;
+        if (s.localGhost) {
+          if (p.stealthTimer > 0) continue;
+          const audible =
+            s.localGhost.type === 'A'
+              ? p.makingNoise || dist < 12
+              : s.localGhost.type === 'B'
+                ? dist < 34
+                : p.cursedTimer > 0 || dist < 42 || s.localGhost.berserk;
+          if (!audible) continue;
+        }
+        const pt = worldToRadar(p.x, p.z);
+        const otherFloor = getFloorIndex(p.y ?? 0) !== myFloor;
+        ctx.globalAlpha = otherFloor ? 0.45 : 0.92;
+        ctx.fillStyle = PLAYER_COLORS[p.colorIndex % PLAYER_COLORS.length];
+        ctx.beginPath();
+        ctx.arc(pt.rx, pt.ry, 3.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      // Rotating trailing sweep wedge (1 revolution per 3s)
+      const canvasSweep = sweepAngle - Math.PI * 0.5;
+      const trailArc = 0.62;
+      const steps = 12;
+      for (let i = 0; i < steps; i++) {
+        const a0 = canvasSweep - trailArc * ((i + 1) / steps);
+        const a1 = canvasSweep - trailArc * (i / steps);
+        const alpha = (1 - i / steps) * 0.24;
+        ctx.fillStyle = `rgba(218, 165, 72, ${alpha})`;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, radius, a0, a1);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // Crisp leading sweep beam
+      ctx.strokeStyle = 'rgba(244, 198, 108, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(canvasSweep) * radius, Math.sin(canvasSweep) * radius);
+      ctx.stroke();
+
+      // UNIFORM Ghost Blips (no ghost type color/shape, 1-second persistence fade)
+      for (const b of blips.values()) {
+        const age = now - b.detectedAt;
+        if (age >= BLIP_LIFE_MS) continue;
+        const dist = Math.hypot(b.x - px, b.z - pz);
+        if (dist > RADAR_RANGE) continue;
+        const fade = Math.max(0, 1 - age / BLIP_LIFE_MS);
+        const pt = worldToRadar(b.x, b.z);
+
+        // Outer fading ping ring
+        ctx.strokeStyle = `rgba(239, 68, 68, ${fade * 0.7})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pt.rx, pt.ry, 3.5 + (1 - fade) * 7, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Uniform crimson contact dot (hides ghost type completely)
+        ctx.fillStyle = `rgba(248, 113, 113, ${fade})`;
+        ctx.beginPath();
+        ctx.arc(pt.rx, pt.ry, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Player center forward chevron
+      ctx.fillStyle = '#f5efe2';
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(-4.2, 4.2);
+      ctx.lineTo(0, 2);
+      ctx.lineTo(4.2, 4.2);
       ctx.closePath();
       ctx.fill();
+
+      ctx.restore(); // translate
+      ctx.restore(); // clip & dpr
+
+      // Outer antique brass/iron bezel ring
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.strokeStyle = 'rgba(186, 138, 68, 0.58)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
-    }
-  }, [obstacles, interactables, traps, decoys, ghosts, players, localPlayer, localPose]);
+    };
+
+    rafId = requestAnimationFrame(drawRadar);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  const currentFloorLabel = (localPose.y ?? 0) >= FLOOR_2_Y * 0.5 ? '2F' : '1F';
 
   const aliveCount = players.filter((p) => p.alive).length;
   const dangerIntensity =
@@ -273,64 +469,99 @@ export function GameHud({
 
       {/* TOP BAR CLUSTER: Top-Left Vitality, Top-Center Timer, Top-Right Utility & Minimap */}
       <div className="fixed top-3 left-3 right-3 sm:top-4 sm:left-4 sm:right-4 flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Lives + Stamina + Acoustic Status */}
-        <div className="space-y-2 max-w-[148px] sm:max-w-[260px] shrink">
-          <div className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 bg-[#0c111a]/88 border border-[#d6c6ae]/20 rounded-lg">
-            <div className="flex items-center justify-between gap-2 sm:gap-4">
-              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" aria-label={`剩餘生命 ${localPlayer?.lives ?? 0} 條`}>
-                {Array.from({ length: localPlayer?.maxLives ?? 2 }).map((_, idx) => (
-                  <LifeHeartIcon key={idx} filled={idx < (localPlayer?.lives ?? 0)} />
-                ))}
+        {/* Top-Left: Lives + Stamina (Human) OR Ghost Hunter Status (Ghost) */}
+        <div className="space-y-2 max-w-[168px] sm:max-w-[270px] shrink">
+          {localGhost ? (
+            <div className="px-3 py-2.5 bg-[#120b14]/90 border border-[#f43f5e]/35 rounded-lg space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold" style={{ color: GHOST_META[localGhost.type].accent }}>
+                  {GHOST_META[localGhost.type].name}
+                </span>
+                <span className="font-mono-num text-[11px] text-[#fda4af]">
+                  捕獲 {localGhost.caughtCount ?? 0}
+                </span>
               </div>
-              <span className="font-mono-num text-[11px] sm:text-xs text-[#c7bda8] whitespace-nowrap shrink-0">
-                生命 {localPlayer?.lives ?? 0}/{localPlayer?.maxLives ?? 2}
-              </span>
-            </div>
-
-            {/* Stamina bar */}
-            <div className="mt-2">
-              <div className="flex justify-between text-[11px] text-[#a59b87] mb-1">
-                <span>體力</span>
-                <span className="font-mono-num">{Math.round(localPlayer?.stamina ?? 100)}%</span>
+              <div className="text-xs text-[#f5efe2]">
+                {localGhost.catchCooldown > 0
+                  ? `捕獲冷卻 ${localGhost.catchCooldown.toFixed(1)}s`
+                  : localGhost.stunTimer > 0
+                    ? `受到震懾 ${localGhost.stunTimer.toFixed(1)}s`
+                    : localGhost.type === 'C'
+                      ? localGhost.berserk
+                        ? `狂暴追擊中 ${localGhost.berserkTimer.toFixed(1)}s（不可穿牆）`
+                        : '穿牆潛行中（無法捕獲）'
+                      : '獵殺中 · 靠近倖存者即可捕獲'}
               </div>
-              <div className="h-1.5 w-full bg-[#1a2230] rounded-sm overflow-hidden">
-                <div
-                  className="h-full bg-[#e5a446] transition-transform duration-100 origin-left"
-                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, (localPlayer?.stamina ?? 100) / 100))})` }}
-                />
+              {localGhost.type === 'C' && (
+                <div className="text-[11px] text-[#c7bda8] font-mono-num">
+                  {(localGhost.abilityCooldown ?? 0) > 0 && !localGhost.berserk
+                    ? `狂暴冷卻 ${Math.ceil(localGhost.abilityCooldown ?? 0)}s`
+                    : !localGhost.berserk
+                      ? '按 F / E 進入狂暴追擊'
+                      : '狂暴期間可捕獲倖存者'}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 bg-[#0c111a]/88 border border-[#d6c6ae]/20 rounded-lg">
+                <div className="flex items-center justify-between gap-2 sm:gap-4">
+                  <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" aria-label={`剩餘生命 ${localPlayer?.lives ?? 0} 條`}>
+                    {Array.from({ length: localPlayer?.maxLives ?? 2 }).map((_, idx) => (
+                      <LifeHeartIcon key={idx} filled={idx < (localPlayer?.lives ?? 0)} />
+                    ))}
+                  </div>
+                  <span className="font-mono-num text-[11px] sm:text-xs text-[#c7bda8] whitespace-nowrap shrink-0">
+                    生命 {localPlayer?.lives ?? 0}/{localPlayer?.maxLives ?? 2}
+                  </span>
+                </div>
+
+                {/* Stamina bar */}
+                <div className="mt-2">
+                  <div className="flex justify-between text-[11px] text-[#a59b87] mb-1">
+                    <span>體力</span>
+                    <span className="font-mono-num">{Math.round(localPlayer?.stamina ?? 100)}%</span>
+                  </div>
+                  <div className="h-1.5 w-full bg-[#1a2230] rounded-sm overflow-hidden">
+                    <div
+                      className="h-full bg-[#e5a446] transition-transform duration-100 origin-left"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, (localPlayer?.stamina ?? 100) / 100))})` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Acoustic / Buff & Sabotage Debuff state */}
+                <div className="mt-2 text-[11px] sm:text-xs text-[#d8ccb8] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className={isCursed ? 'text-[#fda4af] font-semibold' : ''}>{noiseStatus}</span>
+                  {localPlayer && localPlayer.speedBoostTimer > 0 && (
+                    <span className="font-mono-num text-[#fbbf24]">
+                      · 疾風 {localPlayer.speedBoostTimer.toFixed(1)}s
+                    </span>
+                  )}
+                  {localPlayer && localPlayer.respawnInvulnTimer > 0 && (
+                    <span className="font-mono-num text-[#93c5fd]">
+                      · 護盾 {localPlayer.respawnInvulnTimer.toFixed(1)}s
+                    </span>
+                  )}
+                  {localPlayer && localPlayer.slowTimer > 0 && (
+                    <span className="font-mono-num text-[#fb923c] font-semibold">
+                      · 縛足緩速 {localPlayer.slowTimer.toFixed(1)}s
+                    </span>
+                  )}
+                  {localPlayer && localPlayer.blindTimer > 0 && (
+                    <span className="font-mono-num text-[#d8b4fe] font-semibold">
+                      · 瘴氣致盲 {localPlayer.blindTimer.toFixed(1)}s
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
 
-            {/* Acoustic / Buff & Sabotage Debuff state */}
-            <div className="mt-2 text-[11px] sm:text-xs text-[#d8ccb8] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className={isCursed ? 'text-[#fda4af] font-semibold' : ''}>{noiseStatus}</span>
-              {localPlayer && localPlayer.speedBoostTimer > 0 && (
-                <span className="font-mono-num text-[#fbbf24]">
-                  · 疾風 {localPlayer.speedBoostTimer.toFixed(1)}s
-                </span>
+              {!localPlayer?.alive && (
+                <div className="px-3 py-2 bg-[#2b1018]/90 border border-[#e05263]/50 rounded-lg text-xs text-[#fecdd3]">
+                  你已失去全部生命，正在觀戰存活隊友…
+                </div>
               )}
-              {localPlayer && localPlayer.respawnInvulnTimer > 0 && (
-                <span className="font-mono-num text-[#93c5fd]">
-                  · 護盾 {localPlayer.respawnInvulnTimer.toFixed(1)}s
-                </span>
-              )}
-              {localPlayer && localPlayer.slowTimer > 0 && (
-                <span className="font-mono-num text-[#fb923c] font-semibold">
-                  · 縛足緩速 {localPlayer.slowTimer.toFixed(1)}s
-                </span>
-              )}
-              {localPlayer && localPlayer.blindTimer > 0 && (
-                <span className="font-mono-num text-[#d8b4fe] font-semibold">
-                  · 瘴氣致盲 {localPlayer.blindTimer.toFixed(1)}s
-                </span>
-              )}
-            </div>
-          </div>
-
-          {!localPlayer?.alive && (
-            <div className="px-3 py-2 bg-[#2b1018]/90 border border-[#e05263]/50 rounded-lg text-xs text-[#fecdd3]">
-              你已失去全部生命，正在觀戰存活隊友…
-            </div>
+            </>
           )}
         </div>
 
@@ -352,8 +583,8 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Disconnected / Reconnecting Banner */}
-          {connectionStatus !== 'connected' && (
+          {/* Disconnected / Reconnecting Banner (only in multiplayer) */}
+          {!isSolo && connectionStatus !== 'connected' && (
             <div className="mt-2 flex items-center gap-2 px-3 py-1.5 bg-[#3b121b]/95 border border-[#e05263] text-[#fecdd3] text-xs font-semibold rounded-lg pointer-events-auto">
               <span>連線中斷，正在嘗試重連…</span>
               <button
@@ -416,24 +647,24 @@ export function GameHud({
             </button>
           </div>
 
-          <div className="p-1.5 bg-[#0c111a]/88 border border-[#d6c6ae]/22 rounded-lg hidden sm:block">
-            <canvas
-              ref={minimapRef}
-              width={148}
-              height={148}
-              aria-label="庭院雷達地圖"
-              className="block rounded"
-            />
-            <div className="mt-1 px-1 flex items-center justify-between text-[10px] text-[#9c927f] font-mono-num">
-              <span>邊界 ±60m</span>
+          <div className="flex flex-col items-center gap-1 hidden sm:flex">
+            <div className="p-1 rounded-full bg-[#090c10]/90 shadow-[0_10px_28px_rgba(0,0,0,0.75)]">
+              <canvas
+                ref={radarRef}
+                width={152}
+                height={152}
+                aria-label="扇形掃描雷達"
+                className="block w-[152px] h-[152px] rounded-full"
+              />
+            </div>
+            <div className="px-2 py-0.5 rounded bg-[#0c111a]/82 border border-[#d6c6ae]/16 flex items-center gap-2 text-[10px] text-[#b4a68e] font-mono-num">
+              <span className="text-[#e5a446] font-bold">{currentFloorLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span>雷達 42m</span>
+              <span aria-hidden="true">·</span>
               <span>
                 {Math.round(localPose.x)}, {Math.round(localPose.z)}
               </span>
-            </div>
-            <div className="mt-0.5 px-1 flex items-center justify-between text-[10px]">
-              <span className="text-[#a78bfa]">紫·鬼A</span>
-              <span className="text-[#f43f5e]">紅·鬼B</span>
-              <span className="text-[#2dd4bf]">青/橘·鬼C</span>
             </div>
           </div>
         </div>
@@ -479,7 +710,7 @@ export function GameHud({
       )}
 
       {/* Subtle Pointer Lock Re-capture Hint when unlocked during gameplay */}
-      {!pointerLocked && localPlayer?.alive && (
+      {!pointerLocked && (localPlayer?.alive || localGhost) && (
         <div className="fixed left-1/2 bottom-28 -translate-x-1/2 pointer-events-auto">
           <button
             type="button"
@@ -495,82 +726,110 @@ export function GameHud({
         </div>
       )}
 
-      {/* Bottom-Center: 3-Slot Tactical & Sabotage Item Belt + Single-Line Control Hint */}
+      {/* Bottom-Center: Ghost Action Bar OR 3-Slot Human Item Belt */}
       <div className="fixed bottom-4 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 max-w-[96vw]">
-        <div className="flex items-center gap-2 pointer-events-auto">
-          {[0, 1, 2].map((slotIdx) => {
-            const itemType = localPlayer?.inventory[slotIdx];
-            const meta = itemType ? ITEM_META[itemType] : null;
-            return (
-              <div key={slotIdx} className="relative">
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  disabled={!itemType || !localPlayer?.alive}
-                  aria-label={meta ? `使用欄位 ${slotIdx + 1} ${meta.name}` : `道具欄位 ${slotIdx + 1} 空`}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    if (itemType) onUseItem(slotIdx);
-                  }}
-                  className={`min-w-[116px] sm:min-w-[148px] px-3 py-2 rounded-lg border text-left transition-colors ${
-                    meta
-                      ? meta.isSabotage
-                        ? 'bg-[#170c14]/94 border-[#f43f5e]/55 hover:bg-[#27121f] cursor-pointer'
-                        : 'bg-[#0c111a]/92 border-[#e5a446]/55 hover:bg-[#182130] cursor-pointer'
-                      : 'bg-[#0c111a]/75 border-[#d6c6ae]/15 opacity-70 cursor-default'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5 pr-4">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono-num text-[11px] text-[#a59b87]">
-                        [{slotIdx === 0 ? 'E/1' : slotIdx + 1}]
-                      </span>
-                      {meta && (
-                        <span
-                          className="text-[10px] font-semibold px-1 py-0.2 rounded"
-                          style={{
-                            color: meta.accent,
-                            backgroundColor: 'rgba(255,255,255,0.06)',
-                          }}
-                        >
-                          {meta.category}
-                        </span>
-                      )}
-                    </div>
-                    {itemType && <ItemSvgIcon type={itemType} className="w-5 h-5" />}
-                  </div>
-                  <div className="mt-1 text-xs font-semibold text-[#f5efe2] truncate">
-                    {meta ? meta.name : '空道具格'}
-                  </div>
-                  <div className="text-[10px] text-[#9b917e] truncate">
-                    {meta ? meta.clue : '探索暗處尋找符具'}
-                  </div>
-                </button>
+        {localGhost ? (
+          <div className="flex flex-col items-center gap-2 pointer-events-auto">
+            {localGhost.type === 'C' && (
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={localGhost.berserk || (localGhost.abilityCooldown ?? 0) > 0 || localGhost.catchCooldown > 0 || localGhost.stunTimer > 0}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onInteract();
+                }}
+                className="px-5 py-2.5 rounded-lg border text-sm font-bold transition-colors bg-[#2a1014]/94 border-[#ff5522]/75 text-[#fed7aa] hover:bg-[#3f161b] disabled:opacity-50 cursor-pointer"
+              >
+                {localGhost.berserk
+                  ? `狂暴追擊中 · 剩餘 ${localGhost.berserkTimer.toFixed(1)}s`
+                  : (localGhost.abilityCooldown ?? 0) > 0
+                    ? `狂暴冷卻中 · ${Math.ceil(localGhost.abilityCooldown ?? 0)}s`
+                    : '[F / E] 進入狂暴追擊（鎖定實體並捕獲）'}
+              </button>
+            )}
+            <div className="text-[11px] text-[#d8ccb8] hud-text-shadow whitespace-nowrap">
+              WASD 移動 · 滑鼠轉向 · {localGhost.type === 'C' ? 'F / E 狂暴化' : '靠近倖存者即可捕獲'} · P 暫停
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-2 pointer-events-auto">
+              {[0, 1, 2].map((slotIdx) => {
+                const itemType = localPlayer?.inventory[slotIdx];
+                const meta = itemType ? ITEM_META[itemType] : null;
+                return (
+                  <div key={slotIdx} className="relative">
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      disabled={!itemType || !localPlayer?.alive}
+                      aria-label={meta ? `使用欄位 ${slotIdx + 1} ${meta.name}` : `道具欄位 ${slotIdx + 1} 空`}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        if (itemType) onUseItem(slotIdx);
+                      }}
+                      className={`min-w-[116px] sm:min-w-[148px] px-3 py-2 rounded-lg border text-left transition-colors ${
+                        meta
+                          ? meta.isSabotage
+                            ? 'bg-[#170c14]/94 border-[#f43f5e]/55 hover:bg-[#27121f] cursor-pointer'
+                            : 'bg-[#0c111a]/92 border-[#e5a446]/55 hover:bg-[#182130] cursor-pointer'
+                          : 'bg-[#0c111a]/75 border-[#d6c6ae]/15 opacity-70 cursor-default'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5 pr-4">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono-num text-[11px] text-[#a59b87]">
+                            [{slotIdx === 0 ? 'E/1' : slotIdx + 1}]
+                          </span>
+                          {meta && (
+                            <span
+                              className="text-[10px] font-semibold px-1 py-0.2 rounded"
+                              style={{
+                                color: meta.accent,
+                                backgroundColor: 'rgba(255,255,255,0.06)',
+                              }}
+                            >
+                              {meta.category}
+                            </span>
+                          )}
+                        </div>
+                        {itemType && <ItemSvgIcon type={itemType} className="w-5 h-5" />}
+                      </div>
+                      <div className="mt-1 text-xs font-semibold text-[#f5efe2] truncate">
+                        {meta ? meta.name : '空道具格'}
+                      </div>
+                      <div className="text-[10px] text-[#9b917e] truncate">
+                        {meta ? meta.clue : '探索暗處尋找符具'}
+                      </div>
+                    </button>
 
-                {itemType && localPlayer?.alive && (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    title={slotIdx === 0 ? '捨棄此道具 (Q)' : '捨棄此道具'}
-                    aria-label={`捨棄欄位 ${slotIdx + 1} 道具`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      e.currentTarget.blur();
-                      onDropItem(slotIdx);
-                    }}
-                    className="absolute top-1.5 right-1.5 w-4 h-4 flex items-center justify-center rounded text-[#9b917e] hover:text-[#fecdd3] hover:bg-[#3b121b] cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                    {itemType && localPlayer?.alive && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        title={slotIdx === 0 ? '捨棄此道具 (Q)' : '捨棄此道具'}
+                        aria-label={`捨棄欄位 ${slotIdx + 1} 道具`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          e.currentTarget.blur();
+                          onDropItem(slotIdx);
+                        }}
+                        className="absolute top-1.5 right-1.5 w-4 h-4 flex items-center justify-center rounded text-[#9b917e] hover:text-[#fecdd3] hover:bg-[#3b121b] cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
 
-        <div className="text-[11px] text-[#b8ae99] hud-text-shadow whitespace-nowrap hidden md:block">
-          WASD 移動 · Shift 衝刺 · C 潛行 · F 互動機關 · E / 1-3 使用道具 · Q 捨棄 · 存活至 00:00 獲勝
-        </div>
+            <div className="text-[11px] text-[#b8ae99] hud-text-shadow whitespace-nowrap hidden md:block">
+              WASD 移動 · Shift 衝刺 · C / Z 潛行 · F 互動機關 · E / 1-3 使用道具 · Q 捨棄 · 存活至 00:00 獲勝
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

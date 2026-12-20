@@ -7,16 +7,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameAudio } from './game/audio';
 import { NetClient, type NetConnectionStatus } from './game/netClient';
 import { ThreeGameEngine, type NearbyInteractableInfo } from './game/ThreeEngine';
+import {
+  FIXED_SIM_DT,
+  activateInteractableProp,
+  activatePlayerItem,
+  createMatchState,
+  dropPlayerItem,
+  stepMatchSimulation,
+} from './shared/gameSimulation';
 import type {
   DecoyBell,
+  FriendEntry,
+  FriendStatusInfo,
   GameMatchState,
   GhostConfig,
   GhostState,
   InteractableKind,
   InteractableProp,
   Obstacle,
+  PlayerInput,
+  PlayerRole,
   PlayerState,
   RoomInfo,
+  RoomInvitePayload,
   RoomSummary,
   ServerMessage,
   SimEvent,
@@ -25,9 +38,67 @@ import type {
 import { GameHud } from './components/GameHud';
 import { ITEM_META } from './components/ItemIcons';
 import { PauseModal, ResultModal, type FrozenResultSnapshot } from './components/StatusModals';
-import { TitleLobbyOverlay } from './components/TitleLobbyOverlay';
+import {
+  TitleLobbyOverlay,
+  type LanternTransitionPhase,
+} from './components/TitleLobbyOverlay';
 
-type AppScreenState = 'title' | 'lobby' | 'playing' | 'paused' | 'gameover';
+type AppScreenState =
+  | 'title'
+  | 'solo_setup'
+  | 'multi_setup'
+  | 'lobby'
+  | 'playing'
+  | 'paused'
+  | 'gameover';
+
+const SOLO_PLAYER_ID = 'solo_local_player';
+const UID_STORAGE_KEY = 'xunji_player_uid';
+const FRIENDS_STORAGE_KEY = 'xunji_friends_v1';
+const UID_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function loadOrCreateUid(): string {
+  try {
+    const saved = localStorage.getItem(UID_STORAGE_KEY);
+    if (saved && /^[A-Z0-9]{6,10}$/.test(saved)) return saved;
+    let uid = '';
+    for (let i = 0; i < 8; i++) {
+      uid += UID_CHARS[Math.floor(Math.random() * UID_CHARS.length)];
+    }
+    localStorage.setItem(UID_STORAGE_KEY, uid);
+    return uid;
+  } catch {
+    return `U${Math.random().toString(36).slice(2, 9).toUpperCase()}`;
+  }
+}
+
+function loadSavedFriends(): FriendEntry[] {
+  try {
+    const raw = localStorage.getItem(FRIENDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (f): f is FriendEntry =>
+          Boolean(f) &&
+          typeof f.uid === 'string' &&
+          f.uid.length >= 6 &&
+          typeof f.name === 'string',
+      )
+      .slice(0, 60);
+  } catch {
+    return [];
+  }
+}
+
+function persistFriends(list: FriendEntry[]): void {
+  try {
+    localStorage.setItem(FRIENDS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage denial
+  }
+}
 
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
@@ -37,6 +108,24 @@ export default function App() {
 
   const [screen, setScreen] = useState<AppScreenState>('title');
   const screenRef = useRef<AppScreenState>('title');
+  const [lanternPhase, setLanternPhase] = useState<LanternTransitionPhase>('idle');
+  const lanternTimersRef = useRef<number[]>([]);
+
+  // Offline local solo simulation state
+  const [isSolo, setIsSolo] = useState(false);
+  const isSoloRef = useRef(false);
+  const soloMatchRef = useRef<GameMatchState | null>(null);
+  const soloInputRef = useRef<PlayerInput>({
+    moveForward: 0,
+    moveRight: 0,
+    yaw: 0,
+    pitch: 0,
+    sprint: false,
+    crouch: false,
+  });
+  const soloInputSeqRef = useRef(0);
+  const soloTimerRef = useRef<number | null>(null);
+  const soloLastTickRef = useRef<number>(0);
 
   const [connectionStatus, setConnectionStatus] = useState<NetConnectionStatus>('connecting');
   const [rttMs, setRttMs] = useState(0);
@@ -48,6 +137,17 @@ export default function App() {
     }
   });
   const playerNameRef = useRef(playerName);
+
+  const [playerUid, setPlayerUid] = useState<string>(() => loadOrCreateUid());
+  const playerUidRef = useRef(playerUid);
+  const [savedFriends, setSavedFriends] = useState<FriendEntry[]>(() => loadSavedFriends());
+  const savedFriendsRef = useRef<FriendEntry[]>(savedFriends);
+  const [friendStatuses, setFriendStatuses] = useState<Record<string, FriendStatusInfo>>({});
+  const [incomingInvite, setIncomingInvite] = useState<RoomInvitePayload | null>(null);
+  const [incomingFriendNotice, setIncomingFriendNotice] = useState<{
+    fromUid: string;
+    fromName: string;
+  } | null>(null);
 
   const [playerId, setPlayerId] = useState<string | null>(null);
   const playerIdRef = useRef<string | null>(null);
@@ -61,12 +161,13 @@ export default function App() {
   const timeRemainingRef = useRef(300);
   const [players, setPlayers] = useState<PlayerState[]>([]);
   const [ghosts, setGhosts] = useState<GhostState[]>([]);
+  const ghostsRef = useRef<GhostState[]>([]);
   const [decoys, setDecoys] = useState<DecoyBell[]>([]);
   const [traps, setTraps] = useState<TrapHazard[]>([]);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [interactables, setInteractables] = useState<InteractableProp[]>([]);
   const [nearbyProp, setNearbyProp] = useState<NearbyInteractableInfo | null>(null);
-  const [localPose, setLocalPose] = useState({ x: 0, z: 14, yaw: 0 });
+  const [localPose, setLocalPose] = useState({ x: 0, y: 0, z: 14, yaw: 0 });
   const [nearestDangerDist, setNearestDangerDist] = useState(999);
   const [anyBerserk, setAnyBerserk] = useState(false);
   const [pointerLocked, setPointerLocked] = useState(false);
@@ -78,10 +179,16 @@ export default function App() {
   const alertTimerRef = useRef<number | null>(null);
   const [frozenResult, setFrozenResult] = useState<FrozenResultSnapshot | null>(null);
 
-  // Auto-start solo flow flag when user clicks Quick Solo or passes ?autostart=1
-  const pendingQuickStartRef = useRef(false);
   const autoRoomParamRef = useRef<string | null>(null);
   const matchGhostConfigRef = useRef<GhostConfig>({ countA: 1, countB: 1, countC: 1 });
+
+  const stopSoloLoop = useCallback(() => {
+    if (soloTimerRef.current !== null) {
+      clearInterval(soloTimerRef.current);
+      soloTimerRef.current = null;
+    }
+    soloMatchRef.current = null;
+  }, []);
 
   const showBanner = useCallback((text: string, tone: 'danger' | 'info' | 'berserk', ms = 3600) => {
     setAlertBanner({ text, tone });
@@ -95,7 +202,8 @@ export default function App() {
   const syncScreen = useCallback((next: AppScreenState) => {
     screenRef.current = next;
     setScreen(next);
-    document.body.dataset.state = next === 'lobby' ? 'title' : next;
+    document.body.dataset.state =
+      next === 'lobby' || next === 'solo_setup' || next === 'multi_setup' ? 'title' : next;
     if (next === 'playing') {
       engineRef.current?.setMode('playing');
     } else if (next === 'paused') {
@@ -107,9 +215,22 @@ export default function App() {
     }
   }, []);
 
+  const clearLanternTimers = useCallback(() => {
+    for (const id of lanternTimersRef.current) {
+      clearTimeout(id);
+    }
+    lanternTimersRef.current = [];
+  }, []);
+
   const handleSimEvents = useCallback(
-    (events: SimEvent[], currentPlayers: PlayerState[], elapsed: number) => {
+    (
+      events: SimEvent[],
+      currentPlayers: PlayerState[],
+      currentGhosts: GhostState[],
+      elapsed: number,
+    ) => {
       const myId = playerIdRef.current;
+      const myIsGhost = currentGhosts.some((g) => g.controllerId === myId);
       for (const ev of events) {
         if (ev.kind === 'pickup' && ev.playerId === myId && ev.itemType) {
           audioRef.current?.playPickup();
@@ -210,7 +331,7 @@ export default function App() {
           audioRef.current?.playBerserkAlert();
           engineRef.current?.addCameraTrauma(0.45);
           showBanner(
-            `警告：鬼 C 進入狂暴狀態！無法穿牆但極速鎖定「${ev.playerName ?? '最近玩家'}」！`,
+            `警告：鬼 C 進入狂暴狀態！無法穿牆但可極速捕獲倖存者！`,
             'berserk',
             4200,
           );
@@ -235,39 +356,223 @@ export default function App() {
             engineRef.current?.addCameraTrauma(1.0);
             showBanner('生命耗盡！進入隊友觀戰視角', 'danger', 4500);
           } else {
-            showBanner(`${ev.playerName ?? '隊友'} 已被淘汰！`, 'danger', 3200);
+            showBanner(`${ev.playerName ?? '倖存者'} 已被淘汰！`, 'danger', 3200);
           }
         } else if (ev.kind === 'match_end' && ev.outcome) {
           audioRef.current?.stopMusic();
-          audioRef.current?.playMatchEnd(ev.outcome === 'victory');
+          stopSoloLoop();
+          const iWon = myIsGhost ? ev.outcome !== 'victory' : ev.outcome === 'victory';
+          audioRef.current?.playMatchEnd(iWon);
           setFrozenResult({
             outcome: ev.outcome,
             elapsed,
             players: currentPlayers,
+            ghosts: currentGhosts,
             localPlayerId: myId,
+            localIsGhost: myIsGhost,
+            isSolo: isSoloRef.current,
             ghostConfig: matchGhostConfigRef.current,
           });
           syncScreen('gameover');
         }
       }
     },
+    [showBanner, stopSoloLoop, syncScreen],
+  );
+
+  const applyLocalMatchStart = useCallback(
+    (st: GameMatchState, myId: string, bannerText: string) => {
+      matchGhostConfigRef.current = st.ghostConfig;
+      playerIdRef.current = myId;
+      setPlayerId(myId);
+      setFrozenResult(null);
+      setObstacles(st.obstacles);
+      setInteractables(st.interactables ?? []);
+      setNearbyProp(null);
+      timeRemainingRef.current = st.timeRemaining;
+      setTimeRemaining(st.timeRemaining);
+      setPlayers(st.players);
+      setGhosts(st.ghosts);
+      ghostsRef.current = st.ghosts;
+      setDecoys(st.decoys);
+      setTraps(st.traps ?? []);
+      engineRef.current?.loadMatchState(st, myId);
+      audioRef.current?.startMusic();
+      syncScreen('playing');
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      showBanner(bannerText, 'info', 4200);
+    },
     [showBanner, syncScreen],
+  );
+
+  const startSoloMatch = useCallback(
+    (cfg: GhostConfig) => {
+      stopSoloLoop();
+      // Disconnect any active multiplayer session cleanly so solo is strictly offline
+      if (roomRef.current) {
+        netRef.current?.leaveRoom();
+        roomRef.current = null;
+        setRoom(null);
+      }
+      isSoloRef.current = true;
+      setIsSolo(true);
+      setErrorMsg(null);
+
+      const cleanName = playerNameRef.current.trim().slice(0, 14) || '夜行探險者';
+      const match = createMatchState({
+        seed: Math.floor(Math.random() * 1_000_000) + 1,
+        ghostConfig: cfg,
+        players: [{ id: SOLO_PLAYER_ID, name: cleanName, colorIndex: 0 }],
+        isSolo: true,
+      });
+      soloMatchRef.current = match;
+      soloInputSeqRef.current = 0;
+      soloLastTickRef.current = performance.now();
+
+      applyLocalMatchStart(
+        match,
+        SOLO_PLAYER_ID,
+        '單人離線模擬開始！存活 5 分鐘 · 按 C / Z 靜音潛行（避免誤觸 Ctrl+W）',
+      );
+
+      soloTimerRef.current = window.setInterval(() => {
+        const m = soloMatchRef.current;
+        if (!m || m.phase !== 'playing') return;
+        const now = performance.now();
+        // Pause simulation while pause modal is open in offline solo mode
+        if (screenRef.current !== 'playing') {
+          soloLastTickRef.current = now;
+          return;
+        }
+        const dt = Math.min((now - soloLastTickRef.current) / 1000, 0.1);
+        soloLastTickRef.current = now;
+
+        const me = m.players[0];
+        if (me) me.lastInputSeq = soloInputSeqRef.current;
+        const events = stepMatchSimulation(
+          m,
+          { [SOLO_PLAYER_ID]: soloInputRef.current },
+          dt || FIXED_SIM_DT,
+          Math.random,
+          Date.now(),
+        );
+
+        timeRemainingRef.current = m.timeRemaining;
+        setTimeRemaining(m.timeRemaining);
+        setPlayers([...m.players]);
+        setGhosts([...m.ghosts]);
+        ghostsRef.current = m.ghosts;
+        setDecoys([...m.decoys]);
+        setTraps([...m.traps]);
+        setInteractables(m.interactables.map((p) => ({ ...p })));
+
+        engineRef.current?.applySnapshot(
+          m.players,
+          m.ghosts,
+          m.items,
+          m.decoys,
+          m.traps,
+          m.mistClouds,
+          m.interactables.map((p) => ({
+            id: p.id,
+            activeTimer: p.activeTimer,
+            cooldownTimer: p.cooldownTimer,
+          })),
+        );
+
+        if (events.length > 0) {
+          handleSimEvents(events, [...m.players], [...m.ghosts], m.elapsed);
+        }
+      }, 1000 / 30);
+    },
+    [applyLocalMatchStart, handleSimEvents, stopSoloLoop],
   );
 
   const handleServerMessage = useCallback(
     (msg: ServerMessage) => {
+      if (isSoloRef.current) return;
+
       if (msg.type === 'welcome') {
         playerIdRef.current = msg.playerId;
         setPlayerId(msg.playerId);
+        if (msg.uid) {
+          playerUidRef.current = msg.uid;
+          setPlayerUid(msg.uid);
+          try {
+            localStorage.setItem(UID_STORAGE_KEY, msg.uid);
+          } catch {
+            // Ignore
+          }
+        }
+        const uids = savedFriendsRef.current.map((f) => f.uid);
+        if (uids.length > 0) {
+          netRef.current?.queryFriends(uids);
+        }
 
-        // Handle URL query ?autostart=1 or ?room=CODE once connected
         if (autoRoomParamRef.current) {
           const code = autoRoomParamRef.current;
           autoRoomParamRef.current = null;
+          syncScreen('multi_setup');
           netRef.current?.joinRoom(code, playerNameRef.current);
-        } else if (pendingQuickStartRef.current) {
-          netRef.current?.createRoom(playerNameRef.current, { countA: 1, countB: 1, countC: 1 });
         }
+        return;
+      }
+
+      if (msg.type === 'friend_added') {
+        const info = msg.friend;
+        setSavedFriends((prev) => {
+          const exists = prev.some((f) => f.uid === info.uid);
+          const next = exists
+            ? prev.map((f) => (f.uid === info.uid ? { ...f, name: info.name } : f))
+            : [{ uid: info.uid, name: info.name, addedAt: Date.now() }, ...prev];
+          savedFriendsRef.current = next;
+          persistFriends(next);
+          return next;
+        });
+        setFriendStatuses((prev) => ({ ...prev, [info.uid]: info }));
+        setErrorMsg(null);
+        return;
+      }
+
+      if (msg.type === 'friends_status') {
+        setFriendStatuses((prev) => {
+          const next = { ...prev };
+          for (const info of msg.friends) {
+            next[info.uid] = info;
+          }
+          return next;
+        });
+        setSavedFriends((prev) => {
+          let changed = false;
+          const byUid = new Map(msg.friends.map((i) => [i.uid, i]));
+          const next = prev.map((entry) => {
+            const live = byUid.get(entry.uid);
+            if (live && live.status !== 'offline' && live.name && live.name !== entry.name) {
+              changed = true;
+              return { ...entry, name: live.name };
+            }
+            return entry;
+          });
+          if (changed) {
+            savedFriendsRef.current = next;
+            persistFriends(next);
+          }
+          return changed ? next : prev;
+        });
+        return;
+      }
+
+      if (msg.type === 'friend_notice') {
+        if (!savedFriendsRef.current.some((f) => f.uid === msg.fromUid)) {
+          audioRef.current?.playInviteChime();
+          setIncomingFriendNotice({ fromUid: msg.fromUid, fromName: msg.fromName });
+        }
+        return;
+      }
+
+      if (msg.type === 'room_invite') {
+        audioRef.current?.playInviteChime();
+        setIncomingInvite(msg.invite);
         return;
       }
 
@@ -282,10 +587,7 @@ export default function App() {
         roomRef.current = msg.room;
         setRoom(msg.room);
         setErrorMsg(null);
-        if (pendingQuickStartRef.current) {
-          pendingQuickStartRef.current = false;
-          netRef.current?.startMatch();
-        } else if (msg.room.phase !== 'playing') {
+        if (msg.room.phase !== 'playing') {
           syncScreen('lobby');
         }
         return;
@@ -302,32 +604,24 @@ export default function App() {
         roomRef.current = null;
         setRoom(null);
         setFrozenResult(null);
-        syncScreen('title');
+        syncScreen('multi_setup');
         netRef.current?.requestRoomList();
         return;
       }
 
       if (msg.type === 'match_started') {
-        const st: GameMatchState = msg.state;
-        matchGhostConfigRef.current = st.ghostConfig;
-        setFrozenResult(null);
-        setObstacles(st.obstacles);
-        setInteractables(st.interactables ?? []);
-        setNearbyProp(null);
-        timeRemainingRef.current = st.timeRemaining;
-        setTimeRemaining(st.timeRemaining);
-        setPlayers(st.players);
-        setGhosts(st.ghosts);
-        setDecoys(st.decoys);
-        setTraps(st.traps ?? []);
-        if (playerIdRef.current) {
-          engineRef.current?.loadMatchState(st, playerIdRef.current);
-        }
-        audioRef.current?.startMusic();
-        syncScreen('playing');
-        // Blur focused button so WASD/Space never triggers clicks
-        (document.activeElement as HTMLElement | null)?.blur?.();
-        showBanner('遊戲開始！存活 5 分鐘 · 按 F 啟動機關拖延鬼魂！', 'info', 4200);
+        isSoloRef.current = false;
+        setIsSolo(false);
+        const st = msg.state;
+        const myId = playerIdRef.current ?? '';
+        const amGhost = st.ghosts.some((g) => g.controllerId === myId);
+        applyLocalMatchStart(
+          st,
+          myId,
+          amGhost
+            ? '獵殺開始！你是鬼魂陣營，捕獲所有倖存者即可獲勝！'
+            : '遊戲開始！存活 5 分鐘 · 按 C / Z 潛行，按 F 啟動機關！',
+        );
         return;
       }
 
@@ -336,6 +630,7 @@ export default function App() {
         setTimeRemaining(msg.timeRemaining);
         setPlayers(msg.players);
         setGhosts(msg.ghosts);
+        ghostsRef.current = msg.ghosts;
         setDecoys(msg.decoys);
         setTraps(msg.traps ?? []);
         if (msg.interactableStates) {
@@ -357,22 +652,34 @@ export default function App() {
           msg.interactableStates,
         );
         if (msg.events.length > 0) {
-          handleSimEvents(msg.events, msg.players, msg.elapsed);
+          handleSimEvents(msg.events, msg.players, msg.ghosts, msg.elapsed);
         }
         return;
       }
 
       if (msg.type === 'error') {
-        pendingQuickStartRef.current = false;
         setErrorMsg(msg.message);
       }
     },
-    [handleSimEvents, showBanner, syncScreen],
+    [applyLocalMatchStart, handleSimEvents, syncScreen],
   );
 
-  // Store latest callbacks in ref so ThreeGameEngine mounts strictly ONCE
   const handleServerMsgRef = useRef(handleServerMessage);
   handleServerMsgRef.current = handleServerMessage;
+
+  const ensureNetConnected = useCallback(() => {
+    if (netRef.current) return netRef.current;
+    const net = new NetClient({
+      onStatusChange: (st, rtt) => {
+        setConnectionStatus(st);
+        setRttMs(rtt);
+      },
+      onMessage: (msg) => handleServerMsgRef.current(msg),
+    });
+    netRef.current = net;
+    net.connect(playerNameRef.current, playerUidRef.current);
+    return net;
+  }, []);
 
   const togglePause = useCallback(() => {
     if (screenRef.current === 'playing') {
@@ -390,98 +697,194 @@ export default function App() {
     });
   }, []);
 
-  // Mount Three.js canvas, Web Audio, and WebSocket ONCE
+  const handleUseItem = useCallback(
+    (slot: number) => {
+      audioRef.current?.unlock();
+      if (isSoloRef.current && soloMatchRef.current) {
+        const ev = activatePlayerItem(soloMatchRef.current, SOLO_PLAYER_ID, slot, Date.now());
+        if (ev.length > 0) {
+          handleSimEvents(
+            ev,
+            [...soloMatchRef.current.players],
+            [...soloMatchRef.current.ghosts],
+            soloMatchRef.current.elapsed,
+          );
+        }
+        return;
+      }
+      netRef.current?.useItem(slot);
+    },
+    [handleSimEvents],
+  );
+
+  const handleDropItem = useCallback(
+    (slot: number) => {
+      audioRef.current?.unlock();
+      if (isSoloRef.current && soloMatchRef.current) {
+        const ev = dropPlayerItem(soloMatchRef.current, SOLO_PLAYER_ID, slot, Date.now());
+        if (ev.length > 0) {
+          handleSimEvents(
+            ev,
+            [...soloMatchRef.current.players],
+            [...soloMatchRef.current.ghosts],
+            soloMatchRef.current.elapsed,
+          );
+        }
+        return;
+      }
+      netRef.current?.dropItem(slot);
+    },
+    [handleSimEvents],
+  );
+
+  const handleInteract = useCallback(() => {
+    audioRef.current?.unlock();
+    if (isSoloRef.current && soloMatchRef.current) {
+      const ev = activateInteractableProp(soloMatchRef.current, SOLO_PLAYER_ID, Date.now());
+      if (ev.length > 0) {
+        handleSimEvents(
+          ev,
+          [...soloMatchRef.current.players],
+          [...soloMatchRef.current.ghosts],
+          soloMatchRef.current.elapsed,
+        );
+      }
+      return;
+    }
+    netRef.current?.interact();
+  }, [handleSimEvents]);
+
+  // Prevent accidental browser tab close / reload while playing or paused
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (screenRef.current === 'playing' || screenRef.current === 'paused') {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // Mount Three.js canvas & Web Audio ONCE; connect NetClient lazily when entering multiplayer or ?room=CODE
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('autostart') === '1') {
-      pendingQuickStartRef.current = true;
-    } else if (params.get('room')) {
+    if (params.get('room')) {
       autoRoomParamRef.current = params.get('room')!.trim().toUpperCase();
+      syncScreen('multi_setup');
+      ensureNetConnected();
     }
 
     const audio = new GameAudio();
     audioRef.current = audio;
 
-    const net = new NetClient({
-      onStatusChange: (st, rtt) => {
-        setConnectionStatus(st);
-        setRttMs(rtt);
-      },
-      onMessage: (msg) => handleServerMsgRef.current(msg),
-    });
-    netRef.current = net;
-    net.connect(playerNameRef.current);
-
     const mount = canvasMountRef.current;
     if (mount) {
       const engine = new ThreeGameEngine(mount, {
-        onSendInput: (inp) => netRef.current?.sendInput(inp) ?? 0,
-        onInteract: () => {
-          audioRef.current?.unlock();
-          netRef.current?.interact();
+        onSendInput: (inp) => {
+          if (isSoloRef.current) {
+            soloInputRef.current = inp;
+            soloInputSeqRef.current += 1;
+            return soloInputSeqRef.current;
+          }
+          return netRef.current?.sendInput(inp) ?? 0;
         },
+        onInteract: () => handleInteract(),
         onPointerLockChange: (locked) => setPointerLocked(locked),
-        onUseItemShortcut: (slot) => {
-          audioRef.current?.unlock();
-          netRef.current?.useItem(slot);
-        },
-        onDropItemShortcut: (slot) => {
-          audioRef.current?.unlock();
-          netRef.current?.dropItem(slot);
-        },
+        onUseItemShortcut: (slot) => handleUseItem(slot),
+        onDropItemShortcut: (slot) => handleDropItem(slot),
         onTogglePause: () => togglePause(),
         onToggleMute: () => toggleMute(),
         onFootstep: (sprinting) => audioRef.current?.playFootstep(sprinting),
-        onProximityUpdate: (dist, berserk, lx, lz, lyaw, prop) => {
+        onProximityUpdate: (dist, berserk, lx, ly, lz, lyaw, prop) => {
           setNearestDangerDist(dist);
           setAnyBerserk(berserk);
-          setLocalPose({ x: lx, z: lz, yaw: lyaw });
+          setLocalPose({ x: lx, y: ly, z: lz, yaw: lyaw });
           setNearbyProp(prop);
-          const intensity = dist < 18 ? Math.max(0, Math.min(1, (18 - dist) / 14)) : 0;
+          const intensity = dist < 20 ? Math.max(0, Math.min(1, (20 - dist) / 16)) : 0;
           audioRef.current?.setMusicTension(intensity, berserk, timeRemainingRef.current);
-          if (dist < 18) {
+          if (dist < 20) {
             audioRef.current?.playHeartbeat(intensity);
           }
           if (dist < 8.5) {
             audioRef.current?.playGhostStinger();
           }
         },
+        onAudioSpatialUpdate: (lx, lz, lyaw, gs, isLocalGhost) => {
+          audioRef.current?.updateSpatialGhosts(lx, lz, lyaw, gs, isLocalGhost);
+        },
       });
       engineRef.current = engine;
     }
 
     return () => {
+      stopSoloLoop();
+      clearLanternTimers();
       engineRef.current?.dispose();
       engineRef.current = null;
       audio.dispose();
       audioRef.current = null;
-      net.dispose();
+      netRef.current?.dispose();
       netRef.current = null;
       if (alertTimerRef.current !== null) clearTimeout(alertTimerRef.current);
     };
-  }, [toggleMute, togglePause]);
+  }, [
+    clearLanternTimers,
+    ensureNetConnected,
+    handleDropItem,
+    handleInteract,
+    handleUseItem,
+    stopSoloLoop,
+    syncScreen,
+    toggleMute,
+    togglePause,
+  ]);
 
-  // Title Enter / Space quick start handshake (when not typing in an input)
-  useEffect(() => {
-    const onTitleKey = (e: KeyboardEvent) => {
-      if (screenRef.current !== 'title') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.code === 'Enter' || e.code === 'Space') {
-        e.preventDefault();
-        audioRef.current?.unlock();
-        pendingQuickStartRef.current = true;
-        netRef.current?.createRoom(playerNameRef.current, { countA: 1, countB: 1, countC: 1 });
+  const handleNavigateWithLantern = useCallback(
+    (target: 'title' | 'solo_setup' | 'multi_setup') => {
+      if (lanternPhase !== 'idle' || screenRef.current === target) return;
+      audioRef.current?.unlock();
+      audioRef.current?.playLanternExtinguish();
+      setErrorMsg(null);
+      clearLanternTimers();
+
+      if (target === 'multi_setup') {
+        const net = ensureNetConnected();
+        net.requestRoomList();
+        if (savedFriendsRef.current.length > 0) {
+          net.queryFriends(savedFriendsRef.current.map((f) => f.uid));
+        }
       }
-    };
-    window.addEventListener('keydown', onTitleKey);
-    return () => window.removeEventListener('keydown', onTitleKey);
-  }, []);
+
+      // Phase 1: Right-side lantern flickers and extinguishes
+      setLanternPhase('snuffing');
+
+      // Phase 2: Entire screen darkens completely to pitch black
+      const t1 = window.setTimeout(() => {
+        setLanternPhase('dark');
+      }, 360);
+
+      // Phase 3: Swap page while screen is fully black, hold briefly, then brighten back up
+      const t2 = window.setTimeout(() => {
+        syncScreen(target);
+        setLanternPhase('revealing');
+      }, 920);
+
+      const t3 = window.setTimeout(() => {
+        setLanternPhase('idle');
+      }, 1520);
+
+      lanternTimersRef.current = [t1, t2, t3];
+    },
+    [clearLanternTimers, ensureNetConnected, lanternPhase, syncScreen],
+  );
 
   const handleChangeName = (val: string) => {
     setPlayerName(val);
     playerNameRef.current = val;
-    netRef.current?.setPlayerName(val);
+    if (netRef.current) {
+      netRef.current.updateName(val);
+    }
     try {
       localStorage.setItem('phantom_corridor_name', val);
     } catch {
@@ -489,25 +892,65 @@ export default function App() {
     }
   };
 
+  const handleAddFriend = (targetUid: string) => {
+    audioRef.current?.unlock();
+    const cleaned = targetUid.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (cleaned.length < 6) {
+      setErrorMsg('UID 格式不正確（請輸入 6 至 10 碼英數字）');
+      return;
+    }
+    if (cleaned === playerUidRef.current) {
+      setErrorMsg('無法將自己加為好友');
+      return;
+    }
+    setErrorMsg(null);
+    ensureNetConnected().addFriend(cleaned);
+    setIncomingFriendNotice((prev) => (prev?.fromUid === cleaned ? null : prev));
+  };
+
+  const handleRemoveFriend = (targetUid: string) => {
+    setSavedFriends((prev) => {
+      const next = prev.filter((f) => f.uid !== targetUid);
+      savedFriendsRef.current = next;
+      persistFriends(next);
+      netRef.current?.queryFriends(next.map((f) => f.uid));
+      return next;
+    });
+  };
+
+  const handleRefreshFriends = () => {
+    const net = ensureNetConnected();
+    net.queryFriends(savedFriendsRef.current.map((f) => f.uid));
+  };
+
+  const handleInviteFriend = (targetUid: string) => {
+    if (!roomRef.current) return;
+    ensureNetConnected().inviteFriend(targetUid, roomRef.current.code);
+  };
+
   const handleQuickSoloStart = (cfg: GhostConfig) => {
     audioRef.current?.unlock();
-    setErrorMsg(null);
-    pendingQuickStartRef.current = true;
-    netRef.current?.createRoom(playerNameRef.current, cfg);
+    startSoloMatch(cfg);
   };
 
   const handleCreateRoom = (cfg: GhostConfig) => {
     audioRef.current?.unlock();
+    isSoloRef.current = false;
+    setIsSolo(false);
     setErrorMsg(null);
-    pendingQuickStartRef.current = false;
-    netRef.current?.createRoom(playerNameRef.current, cfg);
+    ensureNetConnected().createRoom(playerNameRef.current, cfg);
   };
 
   const handleJoinRoom = (code: string) => {
     audioRef.current?.unlock();
+    isSoloRef.current = false;
+    setIsSolo(false);
     setErrorMsg(null);
-    pendingQuickStartRef.current = false;
-    netRef.current?.joinRoom(code, playerNameRef.current);
+    ensureNetConnected().joinRoom(code, playerNameRef.current);
+  };
+
+  const handleSetRole = (role: PlayerRole) => {
+    netRef.current?.setRole(role);
   };
 
   const handleStartMatch = () => {
@@ -516,25 +959,54 @@ export default function App() {
   };
 
   const handleLeaveRoom = () => {
-    pendingQuickStartRef.current = false;
+    stopSoloLoop();
+    audioRef.current?.stopMusic();
+    setFrozenResult(null);
+    if (isSoloRef.current) {
+      isSoloRef.current = false;
+      setIsSolo(false);
+      syncScreen('solo_setup');
+      return;
+    }
     netRef.current?.leaveRoom();
   };
 
+  const mergedFriends: FriendStatusInfo[] = savedFriends.map((entry) => {
+    const live = friendStatuses[entry.uid];
+    return {
+      uid: entry.uid,
+      name: live?.status && live.status !== 'offline' ? live.name : entry.name,
+      status: live?.status ?? 'offline',
+      roomCode: live?.roomCode,
+    };
+  });
+
   const localPlayer = players.find((p) => p.id === playerId) ?? null;
+  const localGhost = ghosts.find((g) => g.controllerId === playerId) ?? null;
+  const isOverlayScreen =
+    screen === 'title' || screen === 'solo_setup' || screen === 'multi_setup' || screen === 'lobby';
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#0b0f16]">
       {/* Isolated WebGL Canvas Mount (never re-mounted on HUD updates) */}
       <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
 
-      {/* Title or Room Lobby Screen */}
-      {(screen === 'title' || screen === 'lobby') && (
+      {/* Title Cover, Dedicated Setup Pages, or Multiplayer Room Lobby */}
+      {isOverlayScreen && (
         <TitleLobbyOverlay
           mode={screen}
+          lanternPhase={lanternPhase}
+          onNavigateWithLantern={handleNavigateWithLantern}
           connectionStatus={connectionStatus}
           rttMs={rttMs}
           playerName={playerName}
+          playerUid={playerUid}
           onChangeName={handleChangeName}
+          friends={mergedFriends}
+          onAddFriend={handleAddFriend}
+          onRemoveFriend={handleRemoveFriend}
+          onRefreshFriends={handleRefreshFriends}
+          onInviteFriend={handleInviteFriend}
           room={room}
           playerId={playerId}
           publicRooms={publicRooms}
@@ -543,12 +1015,75 @@ export default function App() {
           onQuickSoloStart={handleQuickSoloStart}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
-          onRefreshRooms={() => netRef.current?.requestRoomList()}
-          onReconnectNow={() => netRef.current?.reconnectNow()}
+          onRefreshRooms={() => ensureNetConnected().requestRoomList()}
+          onReconnectNow={() => ensureNetConnected().reconnectNow()}
           onUpdateConfig={(cfg) => netRef.current?.updateConfig(cfg)}
+          onSetRole={handleSetRole}
           onStartMatch={handleStartMatch}
           onLeaveRoom={handleLeaveRoom}
         />
+      )}
+
+      {/* Non-blocking Floating Notifications: Friend Notice & Room Invite */}
+      {(incomingInvite || incomingFriendNotice) && (
+        <div className="fixed top-4 right-4 z-[60] flex flex-col gap-2.5 max-w-xs w-full pointer-events-auto">
+          {incomingInvite && (
+            <div className="p-3.5 bg-[#0f1724]/96 border border-[#60a5fa]/65 rounded-xl shadow-2xl space-y-2.5">
+              <div className="text-xs font-semibold text-[#93c5fd]">收到好友進房邀請</div>
+              <p className="text-xs text-[#ebe5d9] leading-relaxed">
+                <span className="font-bold text-[#f5efe2]">{incomingInvite.fromName}</span> 邀請你加入房間{' '}
+                <span className="font-mono-num text-[#e5a446] font-bold">{incomingInvite.roomCode}</span>
+                （{incomingInvite.playerCount}/{incomingInvite.maxPlayers} 人）
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIncomingInvite(null)}
+                  className="px-2.5 py-1 text-xs text-[#a59b87] hover:text-white cursor-pointer"
+                >
+                  忽略
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = incomingInvite.roomCode;
+                    setIncomingInvite(null);
+                    handleJoinRoom(code);
+                  }}
+                  className="px-3 py-1 text-xs font-bold text-[#091220] bg-[#60a5fa] hover:bg-[#7cb8fc] rounded-lg cursor-pointer"
+                >
+                  立即加入
+                </button>
+              </div>
+            </div>
+          )}
+
+          {incomingFriendNotice && (
+            <div className="p-3.5 bg-[#121622]/96 border border-[#e5a446]/60 rounded-xl shadow-2xl space-y-2.5">
+              <div className="text-xs font-semibold text-[#e5a446]">好友通知</div>
+              <p className="text-xs text-[#ebe5d9] leading-relaxed">
+                <span className="font-bold text-[#f5efe2]">{incomingFriendNotice.fromName}</span>（UID:{' '}
+                <span className="font-mono-num text-[#c7bda8]">{incomingFriendNotice.fromUid}</span>）已將你加為好友。
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIncomingFriendNotice(null)}
+                  className="px-2.5 py-1 text-xs text-[#a59b87] hover:text-white cursor-pointer"
+                >
+                  忽略
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddFriend(incomingFriendNotice.fromUid)}
+                  className="px-3 py-1 text-xs font-bold text-[#14100a] bg-[#e5a446] hover:bg-[#f0b459] rounded-lg cursor-pointer"
+                >
+                  加為好友
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Active First-Person Gameplay HUD */}
@@ -556,6 +1091,8 @@ export default function App() {
         <GameHud
           timeRemaining={timeRemaining}
           localPlayer={localPlayer}
+          localGhost={localGhost}
+          isSolo={isSolo}
           players={players}
           ghosts={ghosts}
           decoys={decoys}
@@ -570,18 +1107,9 @@ export default function App() {
           pointerLocked={pointerLocked}
           muted={muted}
           alertBanner={alertBanner}
-          onUseItem={(slot) => {
-            audioRef.current?.unlock();
-            netRef.current?.useItem(slot);
-          }}
-          onDropItem={(slot) => {
-            audioRef.current?.unlock();
-            netRef.current?.dropItem(slot);
-          }}
-          onInteract={() => {
-            audioRef.current?.unlock();
-            netRef.current?.interact();
-          }}
+          onUseItem={handleUseItem}
+          onDropItem={handleDropItem}
+          onInteract={handleInteract}
           onReconnectNow={() => netRef.current?.reconnectNow()}
           onToggleMute={toggleMute}
           onTogglePause={togglePause}
@@ -593,6 +1121,8 @@ export default function App() {
       {screen === 'paused' && (
         <PauseModal
           roomCode={room?.code ?? null}
+          isSolo={isSolo}
+          isGhost={Boolean(localGhost)}
           onResume={() => {
             syncScreen('playing');
             engineRef.current?.requestPointerLock();
@@ -605,10 +1135,14 @@ export default function App() {
       {screen === 'gameover' && frozenResult && (
         <ResultModal
           snapshot={frozenResult}
-          isHost={room ? room.hostId === playerId : true}
+          isHost={isSolo || (room ? room.hostId === playerId : true)}
           onPlayAgain={() => {
             audioRef.current?.unlock();
-            netRef.current?.restartMatch();
+            if (isSolo) {
+              startSoloMatch(matchGhostConfigRef.current);
+            } else {
+              netRef.current?.restartMatch();
+            }
           }}
           onReturnToTitle={handleLeaveRoom}
         />

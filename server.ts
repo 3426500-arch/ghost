@@ -5,21 +5,27 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   FIXED_SIM_DT,
+  activateGhostAbility,
   activateInteractableProp,
   activatePlayerItem,
   createMatchState,
   dropPlayerItem,
   sanitizeGhostConfig,
   stepMatchSimulation,
+  stepSingleGhostMotion,
   stepSinglePlayerMotion,
 } from './src/shared/gameSimulation';
 import { buildEffectiveObstacles } from './src/shared/mapGen';
 import type {
   ClientMessage,
+  FriendPresenceStatus,
+  FriendStatusInfo,
   GameMatchState,
   GhostConfig,
+  GhostType,
   LobbyMember,
   PlayerInput,
+  PlayerRole,
   RoomInfo,
   RoomSummary,
   ServerMessage,
@@ -30,17 +36,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MAX_PLAYERS_PER_ROOM = 4;
+const MAX_PLAYERS_PER_ROOM = 16;
 const TICK_RATE_HZ = 30;
 const TICK_MS = 1000 / TICK_RATE_HZ;
 const DISCONNECT_GRACE_MS = 35_000;
 
 interface ConnectedClient {
   id: string;
+  uid: string;
   sessionToken: string;
   name: string;
   ws: WebSocket | null;
   roomCode: string | null;
+  subscribedFriendUids: Set<string>;
   lastSeen: number;
   disconnectTimer: NodeJS.Timeout | null;
 }
@@ -54,6 +62,7 @@ interface RoomMember {
   id: string;
   name: string;
   colorIndex: number;
+  role: PlayerRole;
   connected: boolean;
 }
 
@@ -74,6 +83,8 @@ interface GameRoom {
 
 const clientsByToken = new Map<string, ConnectedClient>();
 const clientsById = new Map<string, ConnectedClient>();
+const clientsByUid = new Map<string, ConnectedClient>();
+const knownUsersByUid = new Map<string, { uid: string; name: string }>();
 const rooms = new Map<string, GameRoom>();
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -89,6 +100,22 @@ function generateRoomCode(): string {
   return `R${Date.now().toString(36).toUpperCase().slice(-5)}`;
 }
 
+function generateUid(): string {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let uid = '';
+    for (let i = 0; i < 8; i++) {
+      uid += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    }
+    if (!knownUsersByUid.has(uid) && !clientsByUid.has(uid)) return uid;
+  }
+  return `U${Date.now().toString(36).toUpperCase().slice(-7)}`;
+}
+
+function sanitizeUid(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+}
+
 function generateId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
 }
@@ -97,6 +124,51 @@ function sanitizeName(raw: unknown): string {
   if (typeof raw !== 'string') return '探險者';
   const cleaned = raw.trim().replace(/[<>]/g, '').slice(0, 14);
   return cleaned.length > 0 ? cleaned : '探險者';
+}
+
+function buildFriendStatus(targetUid: string): FriendStatusInfo {
+  const active = clientsByUid.get(targetUid);
+  if (active && active.ws && active.ws.readyState === WebSocket.OPEN) {
+    let status: FriendPresenceStatus = 'online';
+    let roomCode: string | undefined;
+    if (active.roomCode) {
+      const room = rooms.get(active.roomCode);
+      if (room) {
+        roomCode = room.code;
+        status = room.match && room.match.phase === 'playing' ? 'playing' : 'lobby';
+      }
+    }
+    return {
+      uid: targetUid,
+      name: active.name,
+      status,
+      roomCode,
+    };
+  }
+  const known = knownUsersByUid.get(targetUid);
+  return {
+    uid: targetUid,
+    name: known?.name ?? `旅人_${targetUid.slice(0, 4)}`,
+    status: 'offline',
+  };
+}
+
+function sendFriendStatusList(client: ConnectedClient): void {
+  if (client.subscribedFriendUids.size === 0) {
+    sendMsg(client.ws, { type: 'friends_status', friends: [] });
+    return;
+  }
+  const friends = Array.from(client.subscribedFriendUids).map((uid) => buildFriendStatus(uid));
+  sendMsg(client.ws, { type: 'friends_status', friends });
+}
+
+function notifySubscribersOfUid(uid: string): void {
+  const info = buildFriendStatus(uid);
+  for (const other of clientsById.values()) {
+    if (other.uid !== uid && other.subscribedFriendUids.has(uid) && other.ws?.readyState === WebSocket.OPEN) {
+      sendMsg(other.ws, { type: 'friends_status', friends: [info] });
+    }
+  }
 }
 
 function sendMsg(ws: WebSocket | null, msg: ServerMessage): void {
@@ -113,6 +185,7 @@ function serializeRoomInfo(room: GameRoom): RoomInfo {
     id: m.id,
     name: m.name,
     colorIndex: m.colorIndex,
+    role: m.role,
     isHost: m.id === room.hostId,
     connected: m.connected,
   }));
@@ -202,6 +275,12 @@ function removeClientFromRoom(client: ConnectedClient, notifyClient = true): voi
       p.alive = false;
       p.lives = 0;
     }
+    const gp = room.match.ghosts.find((g) => g.controllerId === client.id);
+    if (gp) {
+      // Hand disconnected player-controlled ghost back to AI so the match stays lively
+      gp.controllerId = null;
+      gp.controllerName = null;
+    }
   }
 
   if (room.members.length === 0) {
@@ -218,6 +297,7 @@ function removeClientFromRoom(client: ConnectedClient, notifyClient = true): voi
     sendMsg(client.ws, { type: 'room_left' });
   }
   broadcastRoomListToLobbyViewers();
+  notifySubscribersOfUid(client.uid);
 }
 
 function handleClientMessage(client: ConnectedClient, raw: string): void {
@@ -231,6 +311,91 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
 
   if (msg.type === 'ping') {
     sendMsg(client.ws, { type: 'pong', t: msg.t, serverTime: Date.now() });
+    return;
+  }
+
+  if (msg.type === 'update_name') {
+    client.name = sanitizeName(msg.name);
+    knownUsersByUid.set(client.uid, { uid: client.uid, name: client.name });
+    if (client.roomCode) {
+      const room = rooms.get(client.roomCode);
+      if (room) {
+        const member = room.members.find((m) => m.id === client.id);
+        if (member) {
+          member.name = client.name;
+          broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
+        }
+      }
+    }
+    notifySubscribersOfUid(client.uid);
+    return;
+  }
+
+  if (msg.type === 'query_friends') {
+    const cleaned = Array.isArray(msg.uids)
+      ? msg.uids.map((u) => sanitizeUid(u)).filter((u) => u.length >= 6 && u !== client.uid).slice(0, 60)
+      : [];
+    client.subscribedFriendUids = new Set(cleaned);
+    sendFriendStatusList(client);
+    return;
+  }
+
+  if (msg.type === 'add_friend') {
+    const targetUid = sanitizeUid(msg.targetUid);
+    if (targetUid.length < 6) {
+      sendMsg(client.ws, { type: 'error', message: 'UID 格式不正確（請輸入 6 至 10 碼英數字）' });
+      return;
+    }
+    if (targetUid === client.uid) {
+      sendMsg(client.ws, { type: 'error', message: '無法將自己加為好友' });
+      return;
+    }
+    client.subscribedFriendUids.add(targetUid);
+    const friendInfo = buildFriendStatus(targetUid);
+    sendMsg(client.ws, { type: 'friend_added', friend: friendInfo });
+
+    const targetClient = clientsByUid.get(targetUid);
+    if (targetClient?.ws && targetClient.ws.readyState === WebSocket.OPEN) {
+      sendMsg(targetClient.ws, {
+        type: 'friend_notice',
+        fromUid: client.uid,
+        fromName: client.name,
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'invite_friend') {
+    const targetUid = sanitizeUid(msg.targetUid);
+    const roomCode = typeof msg.roomCode === 'string' ? msg.roomCode.trim().toUpperCase() : '';
+    if (!client.roomCode || client.roomCode !== roomCode) {
+      sendMsg(client.ws, { type: 'error', message: '請先進入房間再邀請好友' });
+      return;
+    }
+    const room = rooms.get(roomCode);
+    if (!room) {
+      sendMsg(client.ws, { type: 'error', message: '找不到目前所在的房間' });
+      return;
+    }
+    if (room.members.length >= MAX_PLAYERS_PER_ROOM) {
+      sendMsg(client.ws, { type: 'error', message: '房間已滿，無法邀請更多好友' });
+      return;
+    }
+    const targetClient = clientsByUid.get(targetUid);
+    if (!targetClient?.ws || targetClient.ws.readyState !== WebSocket.OPEN) {
+      sendMsg(client.ws, { type: 'error', message: '該好友目前不在線上' });
+      return;
+    }
+    sendMsg(targetClient.ws, {
+      type: 'room_invite',
+      invite: {
+        fromUid: client.uid,
+        fromName: client.name,
+        roomCode: room.code,
+        playerCount: room.members.length,
+        maxPlayers: MAX_PLAYERS_PER_ROOM,
+      },
+    });
     return;
   }
 
@@ -255,6 +420,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
           id: client.id,
           name: client.name,
           colorIndex: 0,
+          role: 'human',
           connected: true,
         },
       ],
@@ -270,6 +436,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     client.roomCode = code;
     sendMsg(client.ws, { type: 'room_joined', room: serializeRoomInfo(room), playerId: client.id });
     broadcastRoomListToLobbyViewers();
+    notifySubscribersOfUid(client.uid);
     return;
   }
 
@@ -297,7 +464,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     }
 
     if (room.members.length >= MAX_PLAYERS_PER_ROOM) {
-      sendMsg(client.ws, { type: 'error', message: '房間已滿（上限 4 人）' });
+      sendMsg(client.ws, { type: 'error', message: `房間已滿（上限 ${MAX_PLAYERS_PER_ROOM} 人）` });
       return;
     }
     if (room.match && room.match.phase === 'playing') {
@@ -314,6 +481,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       id: client.id,
       name: client.name,
       colorIndex: pickNextColorIndex(room),
+      role: 'human',
       connected: true,
     });
     client.roomCode = room.code;
@@ -321,6 +489,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     sendMsg(client.ws, { type: 'room_joined', room: serializeRoomInfo(room), playerId: client.id });
     broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
     broadcastRoomListToLobbyViewers();
+    notifySubscribersOfUid(client.uid);
     return;
   }
 
@@ -334,7 +503,23 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     const room = rooms.get(client.roomCode);
     if (!room || room.hostId !== client.id) return;
     if (room.match && room.match.phase === 'playing') return;
-    room.ghostConfig = sanitizeGhostConfig(msg.ghostConfig);
+    const hasPlayerGhost = room.members.some((m) => m.role !== 'human');
+    room.ghostConfig = sanitizeGhostConfig(msg.ghostConfig, hasPlayerGhost);
+    broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
+    broadcastRoomListToLobbyViewers();
+    return;
+  }
+
+  if (msg.type === 'set_role') {
+    if (!client.roomCode) return;
+    const room = rooms.get(client.roomCode);
+    if (!room) return;
+    if (room.match && room.match.phase === 'playing') return;
+    const member = room.members.find((m) => m.id === client.id);
+    if (!member) return;
+    const validRoles: PlayerRole[] = ['human', 'ghost_A', 'ghost_B', 'ghost_C'];
+    if (!validRoles.includes(msg.role)) return;
+    member.role = msg.role;
     broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
     broadcastRoomListToLobbyViewers();
     return;
@@ -346,6 +531,23 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (!room || room.hostId !== client.id) return;
     if (room.members.length === 0) return;
 
+    const humanMembers = room.members.filter((m) => m.role === 'human');
+    const ghostMembers = room.members.filter((m) => m.role !== 'human');
+    if (humanMembers.length === 0) {
+      sendMsg(client.ws, {
+        type: 'error',
+        message: '至少需要 1 名玩家擔任「倖存者（人）」才能開始遊戲！',
+      });
+      return;
+    }
+
+    const aiTotal = room.ghostConfig.countA + room.ghostConfig.countB + room.ghostConfig.countC;
+    const effectiveConfig = sanitizeGhostConfig(room.ghostConfig, ghostMembers.length > 0);
+    if (aiTotal + ghostMembers.length === 0) {
+      effectiveConfig.countA = 1;
+    }
+    room.ghostConfig = effectiveConfig;
+
     room.seed = Math.floor(Math.random() * 1_000_000) + 1;
     room.inputs = {};
     room.inputQueues = {};
@@ -353,18 +555,28 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     room.pendingEvents = [];
     room.match = createMatchState({
       seed: room.seed,
-      ghostConfig: room.ghostConfig,
-      players: room.members.map((m) => ({
+      ghostConfig: effectiveConfig,
+      players: humanMembers.map((m) => ({
         id: m.id,
         name: m.name,
         colorIndex: m.colorIndex,
       })),
+      ghostPlayers: ghostMembers.map((m) => ({
+        id: m.id,
+        name: m.name,
+        type: m.role.slice(6) as GhostType,
+      })),
+      isSolo: false,
     });
     room.lastTickTime = Date.now();
 
     broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
     broadcastToRoom(room, { type: 'match_started', state: room.match });
     broadcastRoomListToLobbyViewers();
+    for (const m of room.members) {
+      const c = clientsById.get(m.id);
+      if (c) notifySubscribersOfUid(c.uid);
+    }
     return;
   }
 
@@ -393,6 +605,11 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (!client.roomCode) return;
     const room = rooms.get(client.roomCode);
     if (!room || !room.match || room.match.phase !== 'playing') return;
+    if (room.match.ghosts.some((g) => g.controllerId === client.id)) {
+      const ev = activateGhostAbility(room.match, client.id, Date.now());
+      if (ev.length > 0) room.pendingEvents.push(...ev);
+      return;
+    }
     const ev = activatePlayerItem(room.match, client.id, msg.slotIndex, Date.now());
     if (ev.length > 0) {
       room.pendingEvents.push(...ev);
@@ -415,6 +632,11 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (!client.roomCode) return;
     const room = rooms.get(client.roomCode);
     if (!room || !room.match || room.match.phase !== 'playing') return;
+    if (room.match.ghosts.some((g) => g.controllerId === client.id)) {
+      const ev = activateGhostAbility(room.match, client.id, Date.now());
+      if (ev.length > 0) room.pendingEvents.push(...ev);
+      return;
+    }
     const ev = activateInteractableProp(room.match, client.id, Date.now());
     if (ev.length > 0) {
       room.pendingEvents.push(...ev);
@@ -433,6 +655,7 @@ setInterval(() => {
     // Drain queued fixed-step player inputs so client prediction matches server step-for-step
     const effectiveObstacles = buildEffectiveObstacles(room.match.obstacles, room.match.interactables);
     const steppedByQueue = new Set<string>();
+    // Drain queued fixed-step inputs for both survivors and player-controlled ghosts
     for (const player of room.match.players) {
       if (!player.alive) continue;
       const queue = room.inputQueues[player.id];
@@ -451,6 +674,28 @@ setInterval(() => {
         // Wait up to 2 ticks (~66ms) for jittery packets before fallback motion
         if (missed < 2) {
           steppedByQueue.add(player.id);
+        }
+      }
+    }
+
+    for (const ghost of room.match.ghosts) {
+      const cid = ghost.controllerId;
+      if (!cid) continue;
+      const queue = room.inputQueues[cid];
+      const missed = room.missedInputTicks[cid] ?? 0;
+      if (queue && queue.length > 0) {
+        const stepsToRun = Math.min(queue.length, Math.max(1, Math.min(3, 1 + missed + (queue.length > 4 ? 1 : 0))));
+        for (let s = 0; s < stepsToRun; s++) {
+          const item = queue.shift()!;
+          stepSingleGhostMotion(ghost, item.input, FIXED_SIM_DT, effectiveObstacles);
+          ghost.lastInputSeq = item.seq;
+        }
+        room.missedInputTicks[cid] = 0;
+        steppedByQueue.add(cid);
+      } else {
+        room.missedInputTicks[cid] = missed + 1;
+        if (missed < 2) {
+          steppedByQueue.add(cid);
         }
       }
     }
@@ -481,6 +726,10 @@ setInterval(() => {
     if (room.match.phase !== 'playing') {
       broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
       broadcastRoomListToLobbyViewers();
+      for (const m of room.members) {
+        const c = clientsById.get(m.id);
+        if (c) notifySubscribersOfUid(c.uid);
+      }
     }
   }
 }, TICK_MS);
@@ -555,8 +804,16 @@ async function startServer() {
               }
               existing.lastSeen = Date.now();
               if (parsed.name) existing.name = sanitizeName(parsed.name);
+              knownUsersByUid.set(existing.uid, { uid: existing.uid, name: existing.name });
+              clientsByUid.set(existing.uid, existing);
               boundClient = existing;
-              sendMsg(ws, { type: 'welcome', playerId: existing.id, sessionToken: existing.sessionToken });
+              sendMsg(ws, {
+                type: 'welcome',
+                playerId: existing.id,
+                sessionToken: existing.sessionToken,
+                uid: existing.uid,
+              });
+              notifySubscribersOfUid(existing.uid);
               // Seamless room/match recovery after transient disconnect
               if (existing.roomCode) {
                 const room = rooms.get(existing.roomCode);
@@ -577,20 +834,36 @@ async function startServer() {
                 sendMsg(ws, { type: 'room_list', rooms: getRoomSummaries() });
               }
             } else {
+              const requestedUid = sanitizeUid(parsed.uid);
+              const uid =
+                requestedUid.length >= 6 && !clientsByUid.has(requestedUid)
+                  ? requestedUid
+                  : generateUid();
+              const cleanName = sanitizeName(parsed.name);
               const newClient: ConnectedClient = {
                 id: generateId('p'),
+                uid,
                 sessionToken: token,
-                name: sanitizeName(parsed.name),
+                name: cleanName,
                 ws,
                 roomCode: null,
+                subscribedFriendUids: new Set(),
                 lastSeen: Date.now(),
                 disconnectTimer: null,
               };
               clientsByToken.set(token, newClient);
               clientsById.set(newClient.id, newClient);
+              clientsByUid.set(uid, newClient);
+              knownUsersByUid.set(uid, { uid, name: cleanName });
               boundClient = newClient;
-              sendMsg(ws, { type: 'welcome', playerId: newClient.id, sessionToken: newClient.sessionToken });
+              sendMsg(ws, {
+                type: 'welcome',
+                playerId: newClient.id,
+                sessionToken: newClient.sessionToken,
+                uid: newClient.uid,
+              });
               sendMsg(ws, { type: 'room_list', rooms: getRoomSummaries() });
+              notifySubscribersOfUid(newClient.uid);
             }
             return;
           }
@@ -623,12 +896,17 @@ async function startServer() {
         }
       }
       if (client.disconnectTimer) clearTimeout(client.disconnectTimer);
+      notifySubscribersOfUid(client.uid);
       // Grace period so transient mobile/network drops reconnect seamlessly
       client.disconnectTimer = setTimeout(() => {
         if (!client.ws) {
           removeClientFromRoom(client, false);
           clientsByToken.delete(client.sessionToken);
           clientsById.delete(client.id);
+          if (clientsByUid.get(client.uid) === client) {
+            clientsByUid.delete(client.uid);
+          }
+          notifySubscribersOfUid(client.uid);
         }
       }, DISCONNECT_GRACE_MS);
     });

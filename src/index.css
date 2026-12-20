@@ -33,3 +33,53 @@ input:focus-visible {
   outline: 2px solid #e5a446;
   outline-offset: 2px;
 }
+
+@keyframes lantern-flicker {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  24% {
+    opacity: 0.58;
+    transform: translate(-50%, -50%) scale(0.96);
+  }
+  48% {
+    opacity: 0.82;
+    transform: translate(-50%, -50%) scale(1.04);
+  }
+  72% {
+    opacity: 0.62;
+    transform: translate(-50%, -50%) scale(0.98);
+  }
+}
+
+@keyframes lantern-snuff {
+  0% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1.05);
+  }
+  18% {
+    opacity: 0.25;
+    transform: translate(-50%, -50%) scale(0.75);
+  }
+  34% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1.12);
+  }
+  58% {
+    opacity: 0.14;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.15);
+  }
+}
+
+.lantern-ambient-glow {
+  animation: lantern-flicker 3.6s ease-in-out infinite;
+}
+
+.lantern-snuff-glow {
+  animation: lantern-snuff 420ms ease-out forwards;
+}
