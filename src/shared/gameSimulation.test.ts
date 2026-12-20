@@ -10,13 +10,14 @@ import {
   MATCH_DURATION_SECONDS,
   activateInteractableProp,
   activatePlayerItem,
+  applyDevCommand,
   canGhostBSeePlayer,
   createMatchState,
   dropPlayerItem,
   stepMatchSimulation,
   stepSinglePlayerMotion,
 } from './gameSimulation';
-import { PLAYER_SPAWN_ZONES, isPositionClear } from './mapGen';
+import { PLAYER_SPAWN_ZONES, getElevationAt, isPositionClear } from './mapGen';
 import type { PlayerInput } from './types';
 
 function idleInput(yaw = 0): PlayerInput {
@@ -412,4 +413,129 @@ test('Interactive terrain props (barricade, brazier, ward_gong) delay/block ghos
   assert.equal(clone.z, serverTarget.z);
   assert.equal(clone.stamina, serverTarget.stamina);
 });
+
+test('ancient_village map generates deterministic ruined Chinese village with clear spawns and flat outdoor ground', () => {
+  const m1 = createMatchState({
+    seed: 8888,
+    mapId: 'ancient_village',
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
+    players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
+  });
+  const m2 = createMatchState({
+    seed: 8888,
+    mapId: 'ancient_village',
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
+    players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
+  });
+
+  assert.equal(m1.mapId, 'ancient_village');
+  assert.equal(m1.obstacles.length, m2.obstacles.length);
+  assert.ok(m1.obstacles.length >= 60, 'Ancient village should have dense ruined structures');
+  assert.ok(
+    m1.obstacles.some((o) => o.kind === 'ancestral_hall'),
+    'Ancient village must feature an ancestral hall focal landmark',
+  );
+  assert.ok(
+    m1.obstacles.some((o) => o.kind === 'village_house'),
+    'Ancient village must feature dilapidated houses',
+  );
+  assert.ok(
+    m1.obstacles.some((o) => o.kind === 'village_arch'),
+    'Ancient village must feature village gate arches',
+  );
+  assert.equal(getElevationAt(0, -14, 0, 'ancient_village'), 0);
+  assert.equal(getElevationAt(20, 20, 0, 'ancient_village'), 0);
+  assert.equal(m1.interactables.length, 12);
+  for (const sp of PLAYER_SPAWN_ZONES) {
+    assert.equal(isPositionClear(sp.x, sp.z, 1.0, m1.obstacles), true);
+  }
+});
+
+test('Developer mode provides godMode, 3D flyMode with noclip/safe landing, unlimitedItems, and freezeGhosts', () => {
+  const state = createMatchState({
+    seed: 909,
+    mapId: 'ancient_village',
+    devModeEnabled: true,
+    ghostConfig: { countA: 1, countB: 0, countC: 0 },
+    players: [{ id: 'p1', name: 'Dev', colorIndex: 0 }],
+  });
+  const p1 = state.players[0];
+  const ghost = state.ghosts[0];
+  p1.respawnInvulnTimer = 0;
+
+  // 1. God Mode prevents ghost catches and clears debuffs
+  p1.cursedTimer = 5;
+  p1.slowTimer = 4;
+  p1.blindTimer = 3;
+  applyDevCommand(state, 'p1', { action: 'toggle_flag', flag: 'godMode', value: true });
+  assert.equal(p1.devGodMode, true);
+  assert.equal(p1.cursedTimer, 0);
+  assert.equal(p1.slowTimer, 0);
+  assert.equal(p1.blindTimer, 0);
+
+  p1.x = 12;
+  p1.z = 12;
+  ghost.x = 12.2;
+  ghost.z = 12;
+  stepMatchSimulation(state, { p1: idleInput() }, 0.1);
+  assert.equal(p1.lives, 2, 'God Mode player must not lose lives on ghost contact');
+
+  // 2. Fly Mode ascends on flyAxis > 0, passes through obstacles, and lands safely when disabled
+  state.obstacles = [{ id: 'wall', x: 0, z: -4, w: 12, d: 2, h: 4, kind: 'village_wall', variant: 0 }];
+  p1.x = 0;
+  p1.y = 0;
+  p1.z = 0;
+  applyDevCommand(state, 'p1', { action: 'toggle_flag', flag: 'flyMode', value: true });
+  assert.equal(p1.devFlyMode, true);
+  for (let i = 0; i < 20; i++) {
+    stepSinglePlayerMotion(
+      p1,
+      { moveForward: 1, moveRight: 0, yaw: 0, pitch: 0, sprint: false, crouch: false, flyAxis: 1 },
+      0.1,
+      state.obstacles,
+      'ancient_village',
+    );
+  }
+  assert.ok(p1.y > 10, `Flying player should ascend (got y=${p1.y})`);
+  assert.ok(p1.z < -5, `Flying player should noclip past wall at z=-4 (got z=${p1.z})`);
+
+  // Move inside wall footprint at high altitude, then disable flyMode -> lands at y=0 outside obstacle
+  p1.x = 0;
+  p1.z = -4;
+  applyDevCommand(state, 'p1', { action: 'toggle_flag', flag: 'flyMode', value: false });
+  assert.equal(p1.devFlyMode, false);
+  assert.equal(p1.y, 0);
+  assert.equal(isPositionClear(p1.x, p1.z, 0.48, state.obstacles), true);
+
+  // 3. Unlimited Items + grant_item retains item after activation
+  applyDevCommand(state, 'p1', { action: 'toggle_flag', flag: 'unlimitedItems', value: true });
+  applyDevCommand(state, 'p1', { action: 'grant_item', itemType: 'speed' });
+  assert.equal(p1.inventory[0], 'speed');
+  const useEv = activatePlayerItem(state, 'p1', 0);
+  assert.ok(useEv.some((e) => e.kind === 'item_used' && e.itemType === 'speed'));
+  assert.ok(p1.speedBoostTimer > 4.0);
+  assert.equal(p1.inventory[0], 'speed', 'Unlimited Items must keep item in slot after activation');
+
+  // 4. Freeze Ghosts stops AI ghost movement completely
+  applyDevCommand(state, 'p1', { action: 'toggle_flag', flag: 'freezeGhosts', value: true });
+  assert.equal(state.devFreezeGhosts, true);
+  ghost.x = 0;
+  ghost.z = 0;
+  p1.x = 8;
+  p1.z = 0;
+  stepMatchSimulation(state, { p1: walkForwardInput() }, 0.2);
+  assert.equal(ghost.x, 0);
+  assert.equal(ghost.z, 0);
+
+  // 5. Teleport center + full restore
+  p1.lives = 1;
+  p1.stamina = 10;
+  applyDevCommand(state, 'p1', { action: 'full_restore' });
+  assert.equal(p1.lives, p1.maxLives);
+  assert.equal(p1.stamina, 100);
+  applyDevCommand(state, 'p1', { action: 'teleport_center' });
+  assert.equal(p1.x, PLAYER_SPAWN_ZONES[0].x);
+  assert.equal(p1.z, PLAYER_SPAWN_ZONES[0].z);
+});
+
 

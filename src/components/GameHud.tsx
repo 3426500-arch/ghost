@@ -1,19 +1,47 @@
 import { useEffect, useRef } from 'react';
-import { Volume2, VolumeX, Pause, X } from 'lucide-react';
+import {
+  Compass,
+  Feather,
+  HeartPulse,
+  Infinity as InfinityIcon,
+  Pause,
+  Shield,
+  Snowflake,
+  Volume2,
+  VolumeX,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
 import { FLOOR_2_Y, RAMP_ZONES, getFloorIndex } from '../shared/mapGen';
 import { PLAYER_COLORS } from '../game/models';
 import type { NetConnectionStatus } from '../game/netClient';
 import type { NearbyInteractableInfo } from '../game/ThreeEngine';
-import type {
-  DecoyBell,
-  GhostState,
-  InteractableKind,
-  InteractableProp,
-  Obstacle,
-  PlayerState,
-  TrapHazard,
+import {
+  MAP_CATALOG,
+  type DecoyBell,
+  type DevCommand,
+  type GhostState,
+  type InteractableKind,
+  type InteractableProp,
+  type ItemType,
+  type MapId,
+  type Obstacle,
+  type PlayerState,
+  type TrapHazard,
 } from '../shared/types';
 import { GHOST_META, ITEM_META, ItemSvgIcon, LifeHeartIcon } from './ItemIcons';
+
+const ALL_ITEM_TYPES: ItemType[] = [
+  'speed',
+  'stealth',
+  'flash',
+  'decoy',
+  'curse_bell',
+  'swap_talisman',
+  'snare_trap',
+  'mist_bomb',
+];
 
 const PROP_META: Record<InteractableKind, { name: string; action: string }> = {
   barricade: { name: '封門鐵閘', action: '落下鐵閘阻擋鬼魂 (6.5s)' },
@@ -22,6 +50,7 @@ const PROP_META: Record<InteractableKind, { name: string; action: string }> = {
 };
 
 interface GameHudProps {
+  mapId: MapId;
   timeRemaining: number;
   localPlayer: PlayerState | null;
   localGhost: GhostState | null;
@@ -40,6 +69,11 @@ interface GameHudProps {
   pointerLocked: boolean;
   muted: boolean;
   alertBanner: { text: string; tone: 'danger' | 'info' | 'berserk' } | null;
+  canUseDevTools: boolean;
+  devPanelOpen: boolean;
+  devFreezeGhosts: boolean;
+  onToggleDevPanel: () => void;
+  onSendDevCommand: (cmd: DevCommand) => void;
   onUseItem: (slotIndex: number) => void;
   onDropItem: (slotIndex: number) => void;
   onInteract: () => void;
@@ -57,6 +91,7 @@ function formatClock(sec: number): string {
 }
 
 export function GameHud({
+  mapId,
   timeRemaining,
   localPlayer,
   localGhost,
@@ -75,6 +110,11 @@ export function GameHud({
   pointerLocked,
   muted,
   alertBanner,
+  canUseDevTools,
+  devPanelOpen,
+  devFreezeGhosts,
+  onToggleDevPanel,
+  onSendDevCommand,
   onUseItem,
   onDropItem,
   onInteract,
@@ -85,6 +125,7 @@ export function GameHud({
 }: GameHudProps) {
   const radarRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef({
+    mapId,
     obstacles,
     interactables,
     traps,
@@ -96,6 +137,7 @@ export function GameHud({
     localPose,
   });
   stateRef.current = {
+    mapId,
     obstacles,
     interactables,
     traps,
@@ -146,7 +188,7 @@ export function GameHud({
       const py = s.localPose.y ?? 0;
       const pz = s.localPose.z;
       const yaw = s.localPose.yaw;
-      const myFloor = getFloorIndex(py);
+      const myFloor = getFloorIndex(py, s.mapId);
 
       // World -> heading-up radar coordinates (forward look = UP / -Y on canvas)
       const cosY = Math.cos(yaw);
@@ -240,23 +282,25 @@ export function GameHud({
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Ramps highlighted subtly in amber so player can find 1F<->2F stairs
-      ctx.fillStyle = 'rgba(217, 159, 64, 0.28)';
-      for (const r of RAMP_ZONES) {
-        if (Math.hypot(r.x - px, r.z - pz) > RADAR_RANGE + 14) continue;
-        const hw = r.w * 0.5;
-        const hd = r.d * 0.5;
-        const p1 = worldToRadar(r.x - hw, r.z - hd);
-        const p2 = worldToRadar(r.x + hw, r.z - hd);
-        const p3 = worldToRadar(r.x + hw, r.z + hd);
-        const p4 = worldToRadar(r.x - hw, r.z + hd);
-        ctx.beginPath();
-        ctx.moveTo(p1.rx, p1.ry);
-        ctx.lineTo(p2.rx, p2.ry);
-        ctx.lineTo(p3.rx, p3.ry);
-        ctx.lineTo(p4.rx, p4.ry);
-        ctx.closePath();
-        ctx.fill();
+      // Ramps highlighted subtly in amber so player can find 1F<->2F stairs (factory map only)
+      if (s.mapId === 'factory') {
+        ctx.fillStyle = 'rgba(217, 159, 64, 0.28)';
+        for (const r of RAMP_ZONES) {
+          if (Math.hypot(r.x - px, r.z - pz) > RADAR_RANGE + 14) continue;
+          const hw = r.w * 0.5;
+          const hd = r.d * 0.5;
+          const p1 = worldToRadar(r.x - hw, r.z - hd);
+          const p2 = worldToRadar(r.x + hw, r.z - hd);
+          const p3 = worldToRadar(r.x + hw, r.z + hd);
+          const p4 = worldToRadar(r.x - hw, r.z + hd);
+          ctx.beginPath();
+          ctx.moveTo(p1.rx, p1.ry);
+          ctx.lineTo(p2.rx, p2.ry);
+          ctx.lineTo(p3.rx, p3.ry);
+          ctx.lineTo(p4.rx, p4.ry);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
 
       // Obstacles on current floor only (dimmer if wrong floor so layout reads clearly)
@@ -321,7 +365,7 @@ export function GameHud({
           if (!audible) continue;
         }
         const pt = worldToRadar(p.x, p.z);
-        const otherFloor = getFloorIndex(p.y ?? 0) !== myFloor;
+        const otherFloor = getFloorIndex(p.y ?? 0, s.mapId) !== myFloor;
         ctx.globalAlpha = otherFloor ? 0.45 : 0.92;
         ctx.fillStyle = PLAYER_COLORS[p.colorIndex % PLAYER_COLORS.length];
         ctx.beginPath();
@@ -404,7 +448,22 @@ export function GameHud({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  const currentFloorLabel = (localPose.y ?? 0) >= FLOOR_2_Y * 0.5 ? '2F' : '1F';
+  const currentFloorLabel =
+    mapId === 'ancient_village'
+      ? localPlayer?.devFlyMode
+        ? `高空 ${(localPose.y ?? 0).toFixed(1)}m`
+        : '荒村'
+      : (localPose.y ?? 0) >= FLOOR_2_Y * 0.5
+        ? '2F'
+        : '1F';
+  const mapName = MAP_CATALOG[mapId]?.name ?? '廢棄工廠';
+  const anyDevCheatActive = Boolean(
+    localPlayer?.devGodMode ||
+      localPlayer?.devFlyMode ||
+      localPlayer?.devUnlimitedItems ||
+      localPlayer?.devSuperSpeed ||
+      devFreezeGhosts,
+  );
 
   const aliveCount = players.filter((p) => p.alive).length;
   const dangerIntensity =
@@ -577,11 +636,31 @@ export function GameHud({
               {formatClock(timeRemaining)}
             </div>
             <div className="mt-0.5 flex items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-[#b8ae99] whitespace-nowrap">
+              <span className="text-[#e5a446] font-medium">{mapName}</span>
+              <span aria-hidden="true">·</span>
               <span>存活 {aliveCount}/{players.length}</span>
               <span aria-hidden="true">·</span>
               <span>鬼魂 {ghosts.length}</span>
             </div>
           </div>
+
+          {/* Active Developer Cheats Status Strip */}
+          {anyDevCheatActive && (
+            <div
+              data-testid="dev-active-strip"
+              className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-1 bg-[#1b0910]/92 border border-[#be123c]/55 rounded text-[10px] font-semibold tracking-wider text-[#fecdd3]"
+            >
+              {localPlayer?.devGodMode && <span className="text-[#fbbf24]">無敵</span>}
+              {localPlayer?.devFlyMode && (
+                <span className="text-[#7dd3fc] font-mono-num">
+                  飛行 {(localPose.y ?? 0).toFixed(1)}m
+                </span>
+              )}
+              {localPlayer?.devUnlimitedItems && <span className="text-[#86efac]">無限道具</span>}
+              {localPlayer?.devSuperSpeed && <span className="text-[#fdba74]">極速</span>}
+              {devFreezeGhosts && <span className="text-[#c4b5fd]">鬼魂凍結</span>}
+            </div>
+          )}
 
           {/* Disconnected / Reconnecting Banner (only in multiplayer) */}
           {!isSolo && connectionStatus !== 'connected' && (
@@ -621,6 +700,27 @@ export function GameHud({
         {/* Top-Right: Utility Icon Buttons + Minimap */}
         <div className="flex flex-col items-end gap-2 shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+            {canUseDevTools && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-dev-toggle"
+                aria-label="切換開發者模式面板"
+                aria-expanded={devPanelOpen}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleDevPanel();
+                }}
+                className={`h-9 sm:h-10 px-2.5 flex items-center gap-1.5 rounded-lg border text-xs font-mono-num font-bold tracking-wider transition-colors cursor-pointer ${
+                  devPanelOpen || anyDevCheatActive
+                    ? 'bg-[#450d1c]/95 border-[#fb7185]/70 text-[#ffe4e6] hover:bg-[#5e1227]'
+                    : 'bg-[#0c111a]/88 border-[#d6c6ae]/22 text-[#e2d5be] hover:bg-[#1a2434]'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5 text-[#fb7185]" />
+                <span>DEV</span>
+              </button>
+            )}
             <button
               type="button"
               tabIndex={-1}
@@ -669,6 +769,184 @@ export function GameHud({
           </div>
         </div>
       </div>
+
+      {/* Collapsible Developer Mode Drawer (Left edge below vitality card — unobstructed viewport, zero backdrop-blur) */}
+      {canUseDevTools && devPanelOpen && (
+        <aside
+          data-testid="dev-panel"
+          aria-label="開發者模式控制面板"
+          className="fixed left-3 sm:left-4 top-[148px] sm:top-[158px] z-20 w-[264px] max-h-[calc(100dvh-258px)] overflow-y-auto pointer-events-auto rounded-[5px] bg-[#0d080b]/95 border border-[#be123c]/50 shadow-[0_18px_42px_rgba(0,0,0,0.85)] p-3 space-y-3"
+        >
+          <div className="flex items-center justify-between pb-2 border-b border-[#9f1239]/35">
+            <div className="flex items-center gap-1.5">
+              <Wrench className="w-3.5 h-3.5 text-[#fb7185]" />
+              <span className="font-display text-xs font-bold tracking-[0.14em] text-[#fce7ea]">
+                開發者模式
+              </span>
+              <span className="font-mono-num text-[10px] text-[#b89fa4]">[F9]</span>
+            </div>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="收合開發者面板"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleDevPanel();
+              }}
+              className="w-6 h-6 flex items-center justify-center rounded text-[#bfa8ac] hover:text-white hover:bg-[#33101a] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Core Cheat Toggles */}
+          <div className="space-y-1.5">
+            {[
+              {
+                flag: 'godMode' as const,
+                label: '無敵模式',
+                sub: '免疫鬼魂捕獲、陷阱與異常',
+                active: Boolean(localPlayer?.devGodMode),
+                icon: Shield,
+                accent: '#fbbf24',
+              },
+              {
+                flag: 'flyMode' as const,
+                label: '自由飛行',
+                sub: 'Space 上升 / C 下降 · 穿牆',
+                active: Boolean(localPlayer?.devFlyMode),
+                icon: Feather,
+                accent: '#38bdf8',
+              },
+              {
+                flag: 'unlimitedItems' as const,
+                label: '無限道具',
+                sub: '使用道具不消耗欄位',
+                active: Boolean(localPlayer?.devUnlimitedItems),
+                icon: InfinityIcon,
+                accent: '#4ade80',
+              },
+              {
+                flag: 'superSpeed' as const,
+                label: '極速 / 無限體力',
+                sub: '移速翻倍且衝刺不扣體力',
+                active: Boolean(localPlayer?.devSuperSpeed),
+                icon: Zap,
+                accent: '#fb923c',
+              },
+              {
+                flag: 'freezeGhosts' as const,
+                label: '凍結 AI 鬼魂',
+                sub: '暫停所有系統鬼魂行動',
+                active: devFreezeGhosts,
+                icon: Snowflake,
+                accent: '#c084fc',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.flag}
+                  type="button"
+                  tabIndex={-1}
+                  data-testid={`dev-toggle-${item.flag}`}
+                  aria-pressed={item.active}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSendDevCommand({ action: 'toggle_flag', flag: item.flag, value: !item.active });
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] border text-left transition-colors cursor-pointer ${
+                    item.active
+                      ? 'bg-[#250f16] border-[#e11d48]/65 text-[#fff1f2]'
+                      : 'bg-[#120b0e] border-[#7a585e]/28 text-[#d4c3c6] hover:bg-[#1c1015]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Icon
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: item.active ? item.accent : '#8e7d80' }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold leading-tight">{item.label}</div>
+                      <div className="text-[10px] text-[#9b898c] truncate">{item.sub}</div>
+                    </div>
+                  </div>
+                  <span
+                    className={`font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded-[2px] shrink-0 ${
+                      item.active
+                        ? 'bg-[#9f1239] text-[#ffe4e6]'
+                        : 'bg-[#1c1317] text-[#8d7d80]'
+                    }`}
+                  >
+                    {item.active ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quick Actions */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="dev-action-restore"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSendDevCommand({ action: 'full_restore' });
+              }}
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-[3px] bg-[#1a1014] hover:bg-[#2c161e] border border-[#9f1239]/38 text-[11px] font-semibold text-[#f3e4d6] cursor-pointer"
+            >
+              <HeartPulse className="w-3.5 h-3.5 text-[#fb7185]" />
+              回滿生命
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="dev-action-teleport"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSendDevCommand({ action: 'teleport_center' });
+              }}
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-[3px] bg-[#1a1014] hover:bg-[#2c161e] border border-[#9f1239]/38 text-[11px] font-semibold text-[#f3e4d6] cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#e5a446]" />
+              中央廣場
+            </button>
+          </div>
+
+          {/* 1-Click Item Spawner */}
+          <div className="pt-2 border-t border-[#9f1239]/30 space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] text-[#b49fa3]">
+              <span className="font-display tracking-wider">一鍵派發道具</span>
+              <span className="font-mono-num">點擊填入道具欄</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {ALL_ITEM_TYPES.map((itemType) => {
+                const meta = ITEM_META[itemType];
+                return (
+                  <button
+                    key={itemType}
+                    type="button"
+                    tabIndex={-1}
+                    data-testid={`dev-grant-${itemType}`}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onSendDevCommand({ action: 'grant_item', itemType });
+                    }}
+                    className="flex items-center gap-1.5 px-2 py-1.5 rounded-[3px] bg-[#130c10] hover:bg-[#24131a] border border-[#8a5d58]/30 text-left transition-colors cursor-pointer"
+                  >
+                    <ItemSvgIcon type={itemType} className="w-4 h-4 shrink-0" />
+                    <span className="text-[11px] font-medium text-[#ede2d2] truncate">
+                      {meta.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+      )}
 
       {/* Center Minimal First-Person Reticle */}
       {localPlayer?.alive && (
@@ -782,6 +1060,14 @@ export function GameHud({
                           <span className="font-mono-num text-[11px] text-[#a59b87]">
                             [{slotIdx === 0 ? 'E/1' : slotIdx + 1}]
                           </span>
+                          {meta && localPlayer?.devUnlimitedItems && (
+                            <span
+                              title="無限道具已啟用"
+                              className="font-mono-num text-[11px] font-bold text-[#86efac]"
+                            >
+                              ∞
+                            </span>
+                          )}
                           {meta && (
                             <span
                               className="text-[10px] font-semibold px-1 py-0.2 rounded"
@@ -826,7 +1112,9 @@ export function GameHud({
             </div>
 
             <div className="text-[11px] text-[#b8ae99] hud-text-shadow whitespace-nowrap hidden md:block">
-              WASD 移動 · Shift 衝刺 · C / Z 潛行 · F 互動機關 · E / 1-3 使用道具 · Q 捨棄 · 存活至 00:00 獲勝
+              {localPlayer?.devFlyMode
+                ? '飛行中：Space 上升 · C / Z 下降 · WASD 飛行 · Shift 加速 · F9 開發者面板'
+                : 'WASD 移動 · Shift 衝刺 · C / Z 潛行 · F 互動機關 · E / 1-3 使用道具 · Q 捨棄 · F9 開發者面板'}
             </div>
           </>
         )}

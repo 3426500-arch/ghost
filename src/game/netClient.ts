@@ -1,6 +1,8 @@
 import type {
   ClientMessage,
+  DevCommand,
   GhostConfig,
+  MapId,
   PlayerInput,
   PlayerRole,
   ServerMessage,
@@ -263,9 +265,14 @@ export class NetClient {
     return this.inputSeq;
   }
 
-  public createRoom(name: string, ghostConfig?: GhostConfig): void {
+  public createRoom(
+    name: string,
+    ghostConfig?: GhostConfig,
+    mapId?: MapId,
+    devModeEnabled?: boolean,
+  ): void {
     this.playerName = name;
-    this.send({ type: 'create_room', name, ghostConfig });
+    this.send({ type: 'create_room', name, ghostConfig, mapId, devModeEnabled });
   }
 
   public joinRoom(code: string, name: string): void {
@@ -281,8 +288,8 @@ export class NetClient {
     this.send({ type: 'list_rooms' });
   }
 
-  public updateConfig(ghostConfig: GhostConfig): void {
-    this.send({ type: 'update_config', ghostConfig });
+  public updateConfig(ghostConfig: GhostConfig, mapId?: MapId, devModeEnabled?: boolean): void {
+    this.send({ type: 'update_config', ghostConfig, mapId, devModeEnabled });
   }
 
   public updateName(name: string): void {
@@ -324,6 +331,10 @@ export class NetClient {
 
   public interact(): void {
     this.send({ type: 'interact' });
+  }
+
+  public sendDevCommand(command: DevCommand): void {
+    this.send({ type: 'dev_command', command });
   }
 
   public dispose(): void {

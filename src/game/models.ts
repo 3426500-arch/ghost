@@ -6,7 +6,7 @@ import {
   FLOOR_2_Y,
   RAMP_ZONES,
 } from '../shared/mapGen';
-import type { GhostType, InteractableProp, ItemType, Obstacle } from '../shared/types';
+import type { GhostType, InteractableProp, ItemType, MapId, Obstacle } from '../shared/types';
 import type { ProceduralTexturePack } from './textures';
 
 export const PLAYER_COLORS = [
@@ -771,6 +771,850 @@ function buildObstacleGroup(
     const cap = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 1.05, 0.32, obs.d * 1.05), ironMat);
     cap.position.y = obs.h - 0.16;
     g.add(base, shaft, hazardBand, cap);
+  }
+
+  return g;
+}
+
+/** Unified map environment dispatcher */
+export function buildMapEnvironment(
+  scene: THREE.Scene,
+  mapId: MapId,
+  obstacles: Obstacle[],
+  textures: ProceduralTexturePack,
+): THREE.Group {
+  if (mapId === 'ancient_village') {
+    return buildAncientVillageEnvironment(scene, obstacles, textures);
+  }
+  return buildCourtyardEnvironment(scene, obstacles, textures);
+}
+
+/**
+ * Helper to build a traditional Chinese dual-sloped clay-tile pitched roof with upturned corner eaves (飛簷)
+ */
+function buildChinesePitchedRoof(
+  w: number,
+  d: number,
+  roofBaseY: number,
+  ridgeHeight: number,
+  roofMat: THREE.Material,
+  ridgeMat: THREE.Material,
+  woodMat: THREE.Material,
+  damagedVariant = 0,
+): THREE.Group {
+  const roof = new THREE.Group();
+  const alongX = w >= d;
+  const spanLen = (alongX ? w : d) + 1.35;
+  const halfDepth = (alongX ? d : w) * 0.5 + 0.72;
+  const slopeLen = Math.hypot(halfDepth, ridgeHeight);
+  const slopeAngle = Math.atan2(ridgeHeight, halfDepth);
+
+  const orientGroup = new THREE.Group();
+  if (!alongX) orientGroup.rotation.y = Math.PI / 2;
+
+  // Front & back sloped clay-tile planes
+  const slopeGeo = new THREE.BoxGeometry(spanLen, 0.22, slopeLen);
+  const slopeF = new THREE.Mesh(slopeGeo, roofMat);
+  slopeF.position.set(0, roofBaseY + ridgeHeight * 0.5, halfDepth * 0.5);
+  slopeF.rotation.x = slopeAngle;
+  slopeF.castShadow = true;
+  slopeF.receiveShadow = true;
+
+  const slopeB = new THREE.Mesh(slopeGeo, roofMat);
+  slopeB.position.set(0, roofBaseY + ridgeHeight * 0.5, -halfDepth * 0.5);
+  slopeB.rotation.x = -slopeAngle;
+  slopeB.castShadow = true;
+  slopeB.receiveShadow = true;
+
+  // Exposed dark timber fascia & roof ridge beam (正脊)
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(spanLen + 0.45, 0.34, 0.38), ridgeMat);
+  ridge.position.set(0, roofBaseY + ridgeHeight + 0.14, 0);
+
+  // Sculpted ridge end finials (吻獸 / 翹脊)
+  for (const sx of [-1, 1]) {
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.72, 4), ridgeMat);
+    finial.position.set(sx * (spanLen * 0.5 + 0.18), roofBaseY + ridgeHeight + 0.42, 0);
+    finial.rotation.z = sx * -0.32;
+    orientGroup.add(finial);
+  }
+
+  // Four upturned flying eave corner tips (飛簷翹角)
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const eaveTip = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.72), roofMat);
+      eaveTip.position.set(sx * (spanLen * 0.5 + 0.12), roofBaseY + 0.22, sz * (halfDepth + 0.06));
+      eaveTip.rotation.z = sx * 0.34;
+      eaveTip.rotation.x = sz * -0.22;
+      orientGroup.add(eaveTip);
+    }
+  }
+
+  // Dilapidated touch: broken/tilted exposed timber rafter poking through on damaged variants
+  if (damagedVariant % 2 === 1) {
+    const brokenRafter = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, slopeLen * 0.9), woodMat);
+    brokenRafter.position.set(spanLen * 0.24, roofBaseY + ridgeHeight * 0.58, halfDepth * 0.45);
+    brokenRafter.rotation.set(slopeAngle + 0.16, 0.12, 0.18);
+    orientGroup.add(brokenRafter);
+  }
+
+  // Triangular gable end wall fill (山牆) using dark timber beam frame
+  const gableBeamF = new THREE.Mesh(new THREE.BoxGeometry(0.26, ridgeHeight * 0.75, halfDepth * 1.4), woodMat);
+  gableBeamF.position.set(spanLen * 0.5 - 0.65, roofBaseY + ridgeHeight * 0.36, 0);
+  const gableBeamB = gableBeamF.clone();
+  gableBeamB.position.x = -(spanLen * 0.5 - 0.65);
+
+  orientGroup.add(slopeF, slopeB, ridge, gableBeamF, gableBeamB);
+  roof.add(orientGroup);
+  return roof;
+}
+
+/** Helper to create a glowing tattered red Chinese paper lantern hanging from eaves */
+function buildRedLantern(
+  lanternMat: THREE.Material,
+  darkWoodMat: THREE.Material,
+  scale = 1,
+): THREE.Group {
+  const g = new THREE.Group();
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.42, 6), darkWoodMat);
+  cord.position.y = -0.21;
+  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.2 * scale, 0.08 * scale, 8), darkWoodMat);
+  capTop.position.y = -0.44;
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.26 * scale, 10, 8), lanternMat);
+  body.scale.set(1, 1.25, 1);
+  body.position.y = -0.72 * scale;
+  const capBot = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * scale, 0.12 * scale, 0.08 * scale, 8), darkWoodMat);
+  capBot.position.y = -1.04 * scale;
+  const tassel = new THREE.Mesh(new THREE.ConeGeometry(0.06 * scale, 0.32 * scale, 6), lanternMat);
+  tassel.position.y = -1.24 * scale;
+  g.add(cord, capTop, body, capBot, tassel);
+  return g;
+}
+
+/**
+ * Build the 240m x 240m Moonlit Dilapidated Ancient Chinese Village (荒村古宅):
+ * - Extended 460m outdoor muddy/mossy earthen terrain blending into misty mountain horizon (no indoor box!)
+ * - Mossy flagstone village cross-roads & central octagonal ancestral plaza
+ * - Pale haunted full moon & misty craggy wilderness ridge outside village boundary
+ * - Natural outer perimeter: crumbling village stone boundary walls, withered cypress/dead tree forest,
+ *   dark bamboo groves (InstancedMesh), and 4 monumental Village Entrance Paifang Archways (村口牌坊)
+ * - Composite 3-12 part Chinese ancestral hall, decaying tile-roofed dwellings, courtyard walls,
+ *   ancient stone wells, earth-god shrines, weathered gravestones, and flickering crimson paper lanterns.
+ */
+export function buildAncientVillageEnvironment(
+  scene: THREE.Scene,
+  obstacles: Obstacle[],
+  textures: ProceduralTexturePack,
+): THREE.Group {
+  const envGroup = new THREE.Group();
+
+  // Shared Dilapidated Chinese Village Materials
+  const earthGroundMat = new THREE.MeshStandardMaterial({
+    color: 0x5c574d,
+    map: textures.villageGroundColor,
+    bumpMap: textures.groundBump,
+    bumpScale: 0.14,
+    roughness: 0.94,
+    metalness: 0.04,
+  });
+  const flagstoneMat = new THREE.MeshStandardMaterial({
+    color: 0x4d5258,
+    map: textures.stoneColor,
+    bumpMap: textures.stoneBump,
+    bumpScale: 0.12,
+    roughness: 0.88,
+    metalness: 0.08,
+  });
+  const brickWallMat = new THREE.MeshStandardMaterial({
+    color: 0x8e8a81,
+    map: textures.villageWallColor,
+    bumpMap: textures.stoneBump,
+    bumpScale: 0.18,
+    roughness: 0.9,
+    metalness: 0.05,
+  });
+  const roofTileMat = new THREE.MeshStandardMaterial({
+    color: 0x555e6d,
+    map: textures.villageRoofColor,
+    bumpMap: textures.stoneBump,
+    bumpScale: 0.1,
+    roughness: 0.78,
+    metalness: 0.14,
+  });
+  const roofRidgeMat = new THREE.MeshStandardMaterial({
+    color: 0x262a32,
+    roughness: 0.82,
+    metalness: 0.12,
+  });
+  const weatheredWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x4b3526,
+    map: textures.woodColor,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const fadedVermilionMat = new THREE.MeshStandardMaterial({
+    color: 0x6b2220,
+    map: textures.woodColor,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const darkWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x221712,
+    roughness: 0.9,
+    metalness: 0.06,
+  });
+  const stonePlinthMat = new THREE.MeshStandardMaterial({
+    color: 0x5d6065,
+    map: textures.stoneColor,
+    roughness: 0.86,
+    metalness: 0.06,
+  });
+  const deadBarkMat = new THREE.MeshStandardMaterial({
+    color: 0x2b241f,
+    roughness: 0.95,
+    metalness: 0.03,
+  });
+  const bambooMat = new THREE.MeshStandardMaterial({
+    color: 0x2a3b2a,
+    roughness: 0.76,
+    metalness: 0.05,
+  });
+  const cragRockMat = new THREE.MeshStandardMaterial({
+    color: 0x1a1e26,
+    roughness: 0.95,
+    metalness: 0.05,
+  });
+  const crimsonLanternMat = new THREE.MeshStandardMaterial({
+    color: 0xff5a3c,
+    emissive: 0xdc2626,
+    emissiveIntensity: 2.1,
+    roughness: 0.4,
+  });
+  const amberEmberMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xd97706,
+    emissiveIntensity: 1.9,
+    roughness: 0.35,
+  });
+  const wardPaperMat = new THREE.MeshStandardMaterial({
+    color: 0xebd29a,
+    map: textures.boundaryWard,
+    emissive: 0x92400e,
+    emissiveIntensity: 0.55,
+    roughness: 0.82,
+  });
+
+  // 1. Extended Outdoor Earthen Village Valley Ground (480m x 480m — never ends in a void!)
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(480, 480), earthGroundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  envGroup.add(ground);
+
+  // Mossy Cracked Stone Flagstone Cross-Roads (N-S & E-W main village roads)
+  const roadNS = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.04, ARENA_HALF * 2.05), flagstoneMat);
+  roadNS.position.set(0, 0.02, 0);
+  roadNS.receiveShadow = true;
+  const roadEW = new THREE.Mesh(new THREE.BoxGeometry(ARENA_HALF * 2.05, 0.04, 8.8), flagstoneMat);
+  roadEW.position.set(0, 0.022, 0);
+  roadEW.receiveShadow = true;
+  envGroup.add(roadNS, roadEW);
+
+  // Central Octagonal Ancestral Stone Plaza (y = 0.03, clear spawn courtyard)
+  const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(16.2, 16.8, 0.06, 8), flagstoneMat);
+  plazaDisc.position.set(0, 0.03, 0);
+  plazaDisc.receiveShadow = true;
+  const ritualRing = new THREE.Mesh(
+    new THREE.RingGeometry(11.6, 12.2, 8),
+    new THREE.MeshBasicMaterial({
+      color: 0x7f1d1d,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+    }),
+  );
+  ritualRing.rotation.x = -Math.PI / 2;
+  ritualRing.position.y = 0.065;
+  envGroup.add(plazaDisc, ritualRing);
+
+  // 2. Haunting Moonlit Night Sky: Pale Full Moon with Soft Radial Glow Sprite high above Northern Ancestral Hall
+  const moonGroup = new THREE.Group();
+  moonGroup.position.set(-18, 118, -210);
+  const moonDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(11.5, 32),
+    new THREE.MeshBasicMaterial({ color: 0xedf2fc, fog: false, depthWrite: false }),
+  );
+  // Soft radial canvas halo texture (smooth atmospheric moonlight falloff, zero hard ring edge)
+  const haloCanvas = document.createElement('canvas');
+  haloCanvas.width = 128;
+  haloCanvas.height = 128;
+  const hctx = haloCanvas.getContext('2d');
+  if (hctx) {
+    const grad = hctx.createRadialGradient(64, 64, 8, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(220, 234, 255, 0.58)');
+    grad.addColorStop(0.32, 'rgba(154, 182, 224, 0.24)');
+    grad.addColorStop(0.68, 'rgba(92, 120, 168, 0.07)');
+    grad.addColorStop(1, 'rgba(40, 56, 86, 0)');
+    hctx.fillStyle = grad;
+    hctx.fillRect(0, 0, 128, 128);
+  }
+  const haloTex = new THREE.CanvasTexture(haloCanvas);
+  haloTex.colorSpace = THREE.SRGBColorSpace;
+  const moonHaloSprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: haloTex,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  moonHaloSprite.scale.set(66, 66, 1);
+  moonHaloSprite.position.z = -0.5;
+  moonGroup.add(moonHaloSprite, moonDisc);
+  moonGroup.lookAt(0, 14, 20);
+  envGroup.add(moonGroup);
+
+  // 3. Natural & Thematic Village Outer Perimeter (±120m):
+  //    Low crumbling grey-brick village boundary walls + paper talisman strips + 4 Village Paifang Archways
+  const wallLen = ARENA_HALF * 2 + 2;
+  const perimH = 3.2;
+  const perimSpecs = [
+    { x: 0, z: -ARENA_HALF, w: wallLen, d: 2.0 },
+    { x: 0, z: ARENA_HALF, w: wallLen, d: 2.0 },
+    { x: -ARENA_HALF, z: 0, w: 2.0, d: wallLen },
+    { x: ARENA_HALF, z: 0, w: 2.0, d: wallLen },
+  ];
+  for (const ps of perimSpecs) {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(ps.w, perimH, ps.d), brickWallMat);
+    wall.position.set(ps.x, perimH * 0.5, ps.z);
+    wall.receiveShadow = true;
+    const coping = new THREE.Mesh(new THREE.BoxGeometry(ps.w + 0.3, 0.34, ps.d + 0.45), roofTileMat);
+    coping.position.set(ps.x, perimH + 0.14, ps.z);
+    envGroup.add(wall, coping);
+  }
+
+  // Four Monumental Village Entrance Paifang Archways (村口牌坊) at N/S/E/W road ends
+  const paifangLocs: Array<{ x: number; z: number; rotY: number }> = [
+    { x: 0, z: -ARENA_HALF + 2.6, rotY: 0 },
+    { x: 0, z: ARENA_HALF - 2.6, rotY: Math.PI },
+    { x: -ARENA_HALF + 2.6, z: 0, rotY: Math.PI / 2 },
+    { x: ARENA_HALF - 2.6, z: 0, rotY: -Math.PI / 2 },
+  ];
+  for (const pf of paifangLocs) {
+    const arch = new THREE.Group();
+    arch.position.set(pf.x, 0, pf.z);
+    arch.rotation.y = pf.rotY;
+    for (const sx of [-5.2, 5.2]) {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.1, 1.4), stonePlinthMat);
+      base.position.set(sx, 0.55, 0);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.42, 7.2, 8), fadedVermilionMat);
+      col.position.set(sx, 4.1, 0);
+      arch.add(base, col);
+    }
+    const lintelMain = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.9, 0.8), weatheredWoodMat);
+    lintelMain.position.set(0, 6.9, 0);
+    const plaque = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.35, 0.28), darkWoodMat);
+    plaque.position.set(0, 7.6, 0.25);
+    const roofCap = buildChinesePitchedRoof(12.6, 2.2, 7.8, 1.45, roofTileMat, roofRidgeMat, darkWoodMat, 0);
+    const lanL = buildRedLantern(crimsonLanternMat, darkWoodMat, 1.15);
+    lanL.position.set(-4.2, 6.5, 0.6);
+    const lanR = buildRedLantern(crimsonLanternMat, darkWoodMat, 1.15);
+    lanR.position.set(4.2, 6.5, 0.6);
+    arch.add(lintelMain, plaque, roofCap, lanL, lanR);
+    envGroup.add(arch);
+  }
+
+  // Dense Outer Wilderness Ring beyond ±120m: Withered Dead Trees + Bamboo Stalks + Misty Mountain Crags
+  const dummy = new THREE.Object3D();
+  const outerTrees: Array<{ x: number; z: number; h: number; lean: number; rot: number }> = [];
+  for (let i = 0; i < 160; i++) {
+    const side = i % 4;
+    const t = ((i * 37.3) % 256) - 128;
+    const depth = ARENA_HALF + 4 + ((i * 19.7) % 44);
+    const x = side === 0 ? t : side === 1 ? t : side === 2 ? -depth : depth;
+    const z = side === 0 ? -depth : side === 1 ? depth : t;
+    outerTrees.push({
+      x,
+      z,
+      h: 7.5 + (i % 7) * 1.4,
+      lean: ((i % 5) - 2) * 0.06,
+      rot: i * 1.17,
+    });
+  }
+  const treeTrunkInst = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.22, 0.48, 1, 7),
+    deadBarkMat,
+    outerTrees.length,
+  );
+  const treeBranchInst = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.08, 0.18, 1, 5),
+    deadBarkMat,
+    outerTrees.length,
+  );
+  outerTrees.forEach((tr, idx) => {
+    dummy.position.set(tr.x, tr.h * 0.5, tr.z);
+    dummy.rotation.set(tr.lean, tr.rot, tr.lean * 0.7);
+    dummy.scale.set(1, tr.h, 1);
+    dummy.updateMatrix();
+    treeTrunkInst.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(tr.x + Math.cos(tr.rot) * 0.9, tr.h * 0.76, tr.z + Math.sin(tr.rot) * 0.9);
+    dummy.rotation.set(0.7, tr.rot, 0.55);
+    dummy.scale.set(1, tr.h * 0.42, 1);
+    dummy.updateMatrix();
+    treeBranchInst.setMatrixAt(idx, dummy.matrix);
+  });
+  treeTrunkInst.computeBoundingSphere();
+  treeBranchInst.computeBoundingSphere();
+  envGroup.add(treeTrunkInst, treeBranchInst);
+
+  // Outer Silhouetted Craggy Mountain Mounds fading into the moonlit fog
+  const cragCount = 32;
+  const cragInst = new THREE.InstancedMesh(
+    new THREE.ConeGeometry(18, 32, 6),
+    cragRockMat,
+    cragCount,
+  );
+  for (let i = 0; i < cragCount; i++) {
+    const ang = (i / cragCount) * Math.PI * 2;
+    const rad = 166 + (i % 4) * 14;
+    const hScale = 0.85 + (i % 5) * 0.38;
+    const rScale = 1.0 + (i % 3) * 0.45;
+    dummy.position.set(Math.cos(ang) * rad, 14 * hScale, Math.sin(ang) * rad);
+    dummy.rotation.set(0, ang * 1.7, 0);
+    dummy.scale.set(rScale, hScale, rScale);
+    dummy.updateMatrix();
+    cragInst.setMatrixAt(i, dummy.matrix);
+  }
+  cragInst.computeBoundingSphere();
+  envGroup.add(cragInst);
+
+  // 4. Roadside Weathered Wooden Lantern Posts along the Central Village Crossroads
+  const lanternPosts: Array<[number, number]> = [
+    [-7.5, -24],
+    [7.5, -24],
+    [-7.5, 24],
+    [7.5, 24],
+    [-30, -7.2],
+    [30, -7.2],
+    [-30, 7.2],
+    [30, 7.2],
+    [-7.5, -64],
+    [7.5, 64],
+    [-64, 7.2],
+    [64, -7.2],
+  ];
+  for (const [lx, lz] of lanternPosts) {
+    const post = new THREE.Group();
+    post.position.set(lx, 0, lz);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 4.4, 7), darkWoodMat);
+    pole.position.y = 2.2;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.12), darkWoodMat);
+    arm.position.set(lx < 0 ? 0.45 : -0.45, 4.2, 0);
+    const lan = buildRedLantern(crimsonLanternMat, darkWoodMat, 0.9);
+    lan.position.set(lx < 0 ? 0.9 : -0.9, 4.18, 0);
+    post.add(pole, arm, lan);
+    envGroup.add(post);
+  }
+
+  // Strategic Low-Count Atmospheric Crimson/Amber PointLights (fast shader budget, glowing village mood)
+  const villageLights: Array<[number, number, number, number, number, number]> = [
+    [0, 5.8, -31, 0xe11d48, 34, 62], // Ancestral Hall entrance crimson glow
+    [0, 5.0, 14, 0xd97706, 22, 54],  // Central plaza warm lantern wash
+  ];
+  for (const [lx, ly, lz, color, intensity, dist] of villageLights) {
+    const pt = new THREE.PointLight(color, intensity, dist, 1.35);
+    pt.position.set(lx, ly, lz);
+    envGroup.add(pt);
+  }
+
+  // 5. Drifting Ghostly Will-o'-the-Wisps (荒村鬼火) floating across alleys & graveyards
+  const wispGroup = new THREE.Group();
+  wispGroup.name = 'wisps';
+  const jadeWispMat = new THREE.MeshBasicMaterial({
+    color: 0x6ee7b7,
+    transparent: true,
+    opacity: 0.46,
+  });
+  const amberWispMat = new THREE.MeshBasicMaterial({
+    color: 0xfb923c,
+    transparent: true,
+    opacity: 0.38,
+  });
+  for (let w = 0; w < 28; w++) {
+    const ang = (w / 28) * Math.PI * 2;
+    const dist = 16 + (w % 5) * 20;
+    const wisp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 7, 7),
+      w % 3 === 0 ? amberWispMat : jadeWispMat,
+    );
+    wisp.position.set(Math.cos(ang) * dist, 1.5 + (w % 4) * 1.1, Math.sin(ang) * dist);
+    wisp.userData = { baseY: wisp.position.y, phase: w * 0.92 };
+    wispGroup.add(wisp);
+  }
+  envGroup.add(wispGroup);
+
+  // 6. Scattered Ruined Courtyard Clutter (fallen roof tiles & weathered stone debris, zero collision)
+  const debrisCount = 84;
+  const tileDebrisInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.55, 0.1, 0.42),
+    roofTileMat,
+    debrisCount,
+  );
+  for (let i = 0; i < debrisCount; i++) {
+    const ang = i * 2.13;
+    const rad = 18 + ((i * 29.1) % 94);
+    const dx = Math.cos(ang) * rad;
+    const dz = Math.sin(ang) * rad;
+    dummy.position.set(dx, 0.05, dz);
+    dummy.rotation.set((i % 3) * 0.14, ang, (i % 2) * 0.12);
+    dummy.scale.set(0.8 + (i % 3) * 0.35, 1, 0.8 + (i % 4) * 0.25);
+    dummy.updateMatrix();
+    tileDebrisInst.setMatrixAt(i, dummy.matrix);
+  }
+  tileDebrisInst.computeBoundingSphere();
+  envGroup.add(tileDebrisInst);
+
+  // 7. Composite 3D Dilapidated Chinese Village Structures (1:1 matched to collision boxes)
+  for (const obs of obstacles) {
+    const group = buildVillageObstacleGroup(
+      obs,
+      brickWallMat,
+      roofTileMat,
+      roofRidgeMat,
+      weatheredWoodMat,
+      fadedVermilionMat,
+      darkWoodMat,
+      stonePlinthMat,
+      bambooMat,
+      deadBarkMat,
+      crimsonLanternMat,
+      amberEmberMat,
+      wardPaperMat,
+    );
+    group.position.set(obs.x, 0, obs.z);
+    envGroup.add(group);
+  }
+
+  scene.add(envGroup);
+  return envGroup;
+}
+
+/** Build composite multi-part dilapidated ancient Chinese village obstacle grounded at y=0 */
+function buildVillageObstacleGroup(
+  obs: Obstacle,
+  brickMat: THREE.Material,
+  roofMat: THREE.Material,
+  ridgeMat: THREE.Material,
+  woodMat: THREE.Material,
+  vermilionMat: THREE.Material,
+  darkWoodMat: THREE.Material,
+  stoneMat: THREE.Material,
+  bambooMat: THREE.Material,
+  barkMat: THREE.Material,
+  lanternMat: THREE.Material,
+  emberMat: THREE.Material,
+  wardMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+
+  if (obs.kind === 'ancestral_hall') {
+    // Grand Ruined Ancestral Hall (荒村宗祠): stepped plinth, vermilion pillars, double-tier pitched roof & red lanterns
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(obs.w + 0.8, 0.72, obs.d + 0.8), stoneMat);
+    plinth.position.y = 0.36;
+    plinth.receiveShadow = true;
+
+    const wallH = obs.h * 0.56;
+    const hallBody = new THREE.Mesh(
+      new THREE.BoxGeometry(obs.w * 0.88, wallH, obs.d * 0.82),
+      brickMat,
+    );
+    hallBody.position.y = 0.72 + wallH * 0.5;
+    hallBody.castShadow = true;
+    hallBody.receiveShadow = true;
+
+    // 6 Faded Vermilion Timber Columns across the front & back colonnade
+    for (let i = -2; i <= 2; i++) {
+      const cx = (i / 2) * (obs.w * 0.44);
+      const colF = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, wallH + 0.2, 8), vermilionMat);
+      colF.position.set(cx, 0.72 + wallH * 0.5, obs.d * 0.44);
+      const colB = colF.clone();
+      colB.position.z = -obs.d * 0.44;
+      g.add(colF, colB);
+    }
+
+    // Cracked Dark Double Doors + Weathered Ancestral Clan Plaque (牌匾) on the South (+Z) facade
+    const door = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.2, 0.25), darkWoodMat);
+    door.position.set(0, 2.32, obs.d * 0.415);
+    const plaque = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.1, 0.24), darkWoodMat);
+    plaque.position.set(0, 0.72 + wallH - 0.55, obs.d * 0.46);
+    const plaqueTrim = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.76, 0.26), wardMat);
+    plaqueTrim.position.set(0, 0.72 + wallH - 0.55, obs.d * 0.47);
+
+    // Double-Tier Upturned Clay-Tile Roofs (重檐飛簷)
+    const lowerRoof = buildChinesePitchedRoof(
+      obs.w + 0.4,
+      obs.d + 0.4,
+      0.72 + wallH - 0.1,
+      1.85,
+      roofMat,
+      ridgeMat,
+      darkWoodMat,
+      0,
+    );
+    const upperTier = new THREE.Mesh(
+      new THREE.BoxGeometry(obs.w * 0.62, 1.35, obs.d * 0.54),
+      vermilionMat,
+    );
+    upperTier.position.y = 0.72 + wallH + 1.5;
+    const upperRoof = buildChinesePitchedRoof(
+      obs.w * 0.68,
+      obs.d * 0.6,
+      0.72 + wallH + 2.1,
+      2.1,
+      roofMat,
+      ridgeMat,
+      darkWoodMat,
+      1,
+    );
+
+    // Hanging Crimson Paper Lanterns flanking the ancestral doors
+    const lanL = buildRedLantern(lanternMat, darkWoodMat, 1.15);
+    lanL.position.set(-3.2, 0.72 + wallH - 0.1, obs.d * 0.5 + 0.35);
+    const lanR = buildRedLantern(lanternMat, darkWoodMat, 1.15);
+    lanR.position.set(3.2, 0.72 + wallH - 0.1, obs.d * 0.5 + 0.35);
+
+    g.add(plinth, hallBody, door, plaque, plaqueTrim, lowerRoof, upperTier, upperRoof, lanL, lanR);
+  } else if (obs.kind === 'village_house') {
+    // Dilapidated Ancient Chinese Village Dwelling (破敗青磚瓦房)
+    const baseH = 0.42;
+    const wallH = Math.max(2.6, obs.h * 0.62);
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(obs.w + 0.2, baseH, obs.d + 0.2), stoneMat);
+    plinth.position.y = baseH * 0.5;
+    plinth.receiveShadow = true;
+
+    const walls = new THREE.Mesh(
+      new THREE.BoxGeometry(obs.w * 0.94, wallH, obs.d * 0.92),
+      brickMat,
+    );
+    walls.position.y = baseH + wallH * 0.5;
+    walls.castShadow = true;
+    walls.receiveShadow = true;
+
+    // 4 Corner Dark Timber Columns
+    const colGeo = new THREE.BoxGeometry(0.32, wallH + 0.1, 0.32);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const col = new THREE.Mesh(colGeo, woodMat);
+        col.position.set(sx * (obs.w * 0.46), baseH + wallH * 0.5, sz * (obs.d * 0.45));
+        g.add(col);
+      }
+    }
+
+    // Broken dark timber doorway & lattice windows on the longer facade
+    const alongX = obs.w >= obs.d;
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(alongX ? 1.55 : 0.18, 2.25, alongX ? 0.18 : 1.55),
+      darkWoodMat,
+    );
+    door.position.set(
+      alongX ? 0 : obs.w * 0.47,
+      baseH + 1.12,
+      alongX ? obs.d * 0.465 : 0,
+    );
+    const winMat = obs.variant % 3 === 0 ? wardMat : darkWoodMat;
+    const winA = new THREE.Mesh(
+      new THREE.BoxGeometry(alongX ? 1.25 : 0.16, 1.05, alongX ? 0.16 : 1.25),
+      winMat,
+    );
+    winA.position.set(
+      alongX ? -obs.w * 0.27 : obs.w * 0.47,
+      baseH + 1.75,
+      alongX ? obs.d * 0.465 : -obs.d * 0.26,
+    );
+    const winB = winA.clone();
+    if (alongX) winB.position.x = obs.w * 0.27;
+    else winB.position.z = obs.d * 0.26;
+
+    // Traditional Pitched Dark Clay-Tile Roof with upturned eaves
+    const roof = buildChinesePitchedRoof(
+      obs.w,
+      obs.d,
+      baseH + wallH - 0.08,
+      Math.min(2.3, obs.h * 0.38),
+      roofMat,
+      ridgeMat,
+      woodMat,
+      obs.variant,
+    );
+
+    g.add(plinth, walls, door, winA, winB, roof);
+
+    // Every 2nd house hangs a dim eerie red paper lantern under its eave
+    if (obs.variant % 2 === 0) {
+      const lan = buildRedLantern(lanternMat, darkWoodMat, 0.85);
+      lan.position.set(
+        alongX ? 1.15 : obs.w * 0.5 + 0.35,
+        baseH + wallH - 0.08,
+        alongX ? obs.d * 0.5 + 0.35 : 1.15,
+      );
+      g.add(lan);
+    }
+  } else if (obs.kind === 'village_wall') {
+    // Cracked Grey-Brick Courtyard Wall with clay tile coping (青磚殘垣)
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(obs.w, 0.45, obs.d), stoneMat);
+    foot.position.y = 0.225;
+    const bodyH = obs.h - 0.72;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.97, bodyH, obs.d * 0.94), brickMat);
+    body.position.y = 0.45 + bodyH * 0.5;
+    body.castShadow = true;
+    body.receiveShadow = true;
+
+    const coping = new THREE.Mesh(
+      new THREE.BoxGeometry(obs.w + 0.26, 0.32, obs.d + 0.38),
+      roofMat,
+    );
+    coping.position.y = obs.h - 0.14;
+    const ridgeCap = new THREE.Mesh(
+      new THREE.BoxGeometry(obs.w >= obs.d ? obs.w + 0.3 : 0.28, 0.18, obs.w >= obs.d ? 0.28 : obs.d + 0.3),
+      ridgeMat,
+    );
+    ridgeCap.position.y = obs.h + 0.08;
+    g.add(foot, body, coping, ridgeCap);
+  } else if (obs.kind === 'village_arch') {
+    // Weathered Stone & Vermilion Timber Gate Pier with small upturned tile cap
+    const base = new THREE.Mesh(new THREE.BoxGeometry(obs.w, 0.85, obs.d), stoneMat);
+    base.position.y = 0.425;
+    const shaft = new THREE.Mesh(
+      new THREE.BoxGeometry(obs.w * 0.68, obs.h - 1.5, obs.d * 0.68),
+      obs.variant % 2 === 0 ? brickMat : vermilionMat,
+    );
+    shaft.position.y = 0.85 + (obs.h - 1.5) * 0.5;
+    shaft.castShadow = true;
+    const cap = buildChinesePitchedRoof(
+      obs.w * 1.15,
+      obs.d * 1.15,
+      obs.h - 0.75,
+      0.8,
+      roofMat,
+      ridgeMat,
+      darkWoodMat,
+      0,
+    );
+    g.add(base, shaft, cap);
+  } else if (obs.kind === 'bamboo_grove') {
+    // Withered Dark Bamboo & Dead Gnarled Tree Cluster
+    const mound = new THREE.Mesh(
+      new THREE.CylinderGeometry(Math.min(obs.w, obs.d) * 0.44, Math.min(obs.w, obs.d) * 0.5, 0.36, 9),
+      barkMat,
+    );
+    mound.position.y = 0.18;
+    g.add(mound);
+
+    const stalks = 9;
+    for (let i = 0; i < stalks; i++) {
+      const a = (i / stalks) * Math.PI * 2 + obs.variant;
+      const r = (0.18 + (i % 3) * 0.13) * Math.min(obs.w, obs.d);
+      const h = obs.h * (0.72 + (i % 4) * 0.12);
+      const stalk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.13, h, 6),
+        i % 3 === 0 ? barkMat : bambooMat,
+      );
+      stalk.position.set(Math.cos(a) * r, h * 0.5, Math.sin(a) * r);
+      stalk.rotation.set(((i % 3) - 1) * 0.08, a, ((i % 2) - 0.5) * 0.09);
+      stalk.castShadow = true;
+      g.add(stalk);
+    }
+  } else if (obs.kind === 'well') {
+    // Ancient Mossy Village Stone Well (枯井) with timber wellhead & broken tile canopy
+    const curb = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.28, 1.05, 8), stoneMat);
+    curb.position.y = 0.525;
+    curb.castShadow = true;
+    const darkWater = new THREE.Mesh(
+      new THREE.CircleGeometry(0.92, 8),
+      new THREE.MeshBasicMaterial({ color: 0x05090d }),
+    );
+    darkWater.rotation.x = -Math.PI / 2;
+    darkWater.position.y = 0.92;
+    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 2.55, 6), woodMat);
+    postL.position.set(-1.12, 1.28, 0);
+    const postR = postL.clone();
+    postR.position.x = 1.12;
+    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 2.3, 8), darkWoodMat);
+    roller.rotation.z = Math.PI / 2;
+    roller.position.set(0, 2.05, 0);
+    const roof = buildChinesePitchedRoof(2.5, 1.6, 2.45, 0.72, roofMat, ridgeMat, darkWoodMat, 1);
+    g.add(curb, darkWater, postL, postR, roller, roof);
+  } else if (obs.kind === 'shrine') {
+    // Roadside Earth-God Mini Shrine (荒村土地廟)
+    const altar = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.96, 0.78, obs.d * 0.96), stoneMat);
+    altar.position.y = 0.39;
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(obs.w * 0.76, obs.h * 0.52, obs.d * 0.74),
+      brickMat,
+    );
+    body.position.y = 0.78 + obs.h * 0.26;
+    body.castShadow = true;
+    const niche = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.44, 1.25, 0.22), darkWoodMat);
+    niche.position.set(0, 1.5, obs.d * 0.37);
+    const incenseGlow = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), emberMat);
+    incenseGlow.position.set(0, 1.05, obs.d * 0.46);
+    const roof = buildChinesePitchedRoof(
+      obs.w * 0.96,
+      obs.d * 0.96,
+      0.78 + obs.h * 0.52,
+      0.95,
+      roofMat,
+      ridgeMat,
+      darkWoodMat,
+      0,
+    );
+    g.add(altar, body, niche, incenseGlow, roof);
+  } else if (obs.kind === 'gravestone_cluster') {
+    // Overgrown Ancestral Grave Mound & Tilted Weathered Stone Steles (荒塚殘碑)
+    const mound = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.min(obs.w, obs.d) * 0.48, 10, 7),
+      barkMat,
+    );
+    mound.scale.set(1.15, 0.36, 1.0);
+    mound.position.y = 0.25;
+    const stele1 = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.85, 0.24), stoneMat);
+    stele1.position.set(-0.55, 1.0, 0.2);
+    stele1.rotation.set(-0.08, 0.14, 0.12);
+    stele1.castShadow = true;
+    const stele2 = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.45, 0.22), stoneMat);
+    stele2.position.set(0.68, 0.82, -0.25);
+    stele2.rotation.set(0.1, -0.24, -0.18);
+    const talisman = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 0.04), wardMat);
+    talisman.position.set(-0.55, 1.15, 0.34);
+    talisman.rotation.z = 0.12;
+    g.add(mound, stele1, stele2, talisman);
+  } else if (obs.kind === 'statue') {
+    // Ancient Carved Stone Lantern / Guardian Pedestal (石燈籠)
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.98, 0.55, 6), stoneMat);
+    base.position.y = 0.275;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.45, 6), stoneMat);
+    shaft.position.y = 1.25;
+    shaft.castShadow = true;
+    const chamber = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.68, 0.76), stoneMat);
+    chamber.position.y = 2.25;
+    const wick = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), emberMat);
+    wick.position.y = 2.25;
+    const roofCap = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.72, 6), roofMat);
+    roofCap.position.y = 2.92;
+    g.add(base, shaft, chamber, wick, roofCap);
+  } else {
+    // Abandoned Wooden Cart & Supply Crates (廢棄木車)
+    const mainBox = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.78, obs.h * 0.55, obs.d * 0.75), woodMat);
+    mainBox.position.set(0, obs.h * 0.28, 0);
+    mainBox.castShadow = true;
+    const topBox = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.46, obs.h * 0.38, obs.d * 0.48), darkWoodMat);
+    topBox.position.set(obs.w * 0.12, obs.h * 0.72, -0.1);
+    topBox.rotation.y = 0.32;
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.09, 6, 12), woodMat);
+    wheel.position.set(-obs.w * 0.36, 0.7, obs.d * 0.36);
+    wheel.rotation.y = 0.25;
+    wheel.rotation.z = 0.18;
+    g.add(mainBox, topBox, wheel);
   }
 
   return g;

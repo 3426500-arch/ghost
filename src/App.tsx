@@ -11,29 +11,33 @@ import {
   FIXED_SIM_DT,
   activateInteractableProp,
   activatePlayerItem,
+  applyDevCommand,
   createMatchState,
   dropPlayerItem,
   stepMatchSimulation,
 } from './shared/gameSimulation';
-import type {
-  DecoyBell,
-  FriendEntry,
-  FriendStatusInfo,
-  GameMatchState,
-  GhostConfig,
-  GhostState,
-  InteractableKind,
-  InteractableProp,
-  Obstacle,
-  PlayerInput,
-  PlayerRole,
-  PlayerState,
-  RoomInfo,
-  RoomInvitePayload,
-  RoomSummary,
-  ServerMessage,
-  SimEvent,
-  TrapHazard,
+import {
+  MAP_CATALOG,
+  type DecoyBell,
+  type DevCommand,
+  type FriendEntry,
+  type FriendStatusInfo,
+  type GameMatchState,
+  type GhostConfig,
+  type GhostState,
+  type InteractableKind,
+  type InteractableProp,
+  type MapId,
+  type Obstacle,
+  type PlayerInput,
+  type PlayerRole,
+  type PlayerState,
+  type RoomInfo,
+  type RoomInvitePayload,
+  type RoomSummary,
+  type ServerMessage,
+  type SimEvent,
+  type TrapHazard,
 } from './shared/types';
 import { GameHud } from './components/GameHud';
 import { ITEM_META } from './components/ItemIcons';
@@ -178,9 +182,17 @@ export default function App() {
   } | null>(null);
   const alertTimerRef = useRef<number | null>(null);
   const [frozenResult, setFrozenResult] = useState<FrozenResultSnapshot | null>(null);
+  const [selectedMapId, setSelectedMapId] = useState<MapId>('factory');
+  const [activeMapId, setActiveMapId] = useState<MapId>('factory');
+  const [devModeEnabled, setDevModeEnabled] = useState(false);
+  const [devPanelOpen, setDevPanelOpen] = useState(false);
+  const [devFreezeGhosts, setDevFreezeGhosts] = useState(false);
 
   const autoRoomParamRef = useRef<string | null>(null);
   const matchGhostConfigRef = useRef<GhostConfig>({ countA: 1, countB: 1, countC: 1 });
+  const matchMapIdRef = useRef<MapId>('factory');
+  const matchDevModeRef = useRef<boolean>(false);
+  const canUseDevToolsRef = useRef<boolean>(false);
 
   const stopSoloLoop = useCallback(() => {
     if (soloTimerRef.current !== null) {
@@ -234,9 +246,6 @@ export default function App() {
       for (const ev of events) {
         if (ev.kind === 'pickup' && ev.playerId === myId && ev.itemType) {
           audioRef.current?.playPickup();
-          if (ev.x !== undefined && ev.z !== undefined) {
-            engineRef.current?.spawnBurst(ev.x, 1.0, ev.z, 0xfbbf24, 12);
-          }
           showBanner(`獲得道具：${ITEM_META[ev.itemType].name}（按 E 或 1-3 使用）`, 'info', 2500);
         } else if (ev.kind === 'item_used' && ev.itemType) {
           if (ev.playerId === myId) {
@@ -383,8 +392,13 @@ export default function App() {
   const applyLocalMatchStart = useCallback(
     (st: GameMatchState, myId: string, bannerText: string) => {
       matchGhostConfigRef.current = st.ghostConfig;
+      matchMapIdRef.current = st.mapId;
+      matchDevModeRef.current = Boolean(st.devModeEnabled);
       playerIdRef.current = myId;
       setPlayerId(myId);
+      setActiveMapId(st.mapId);
+      setDevFreezeGhosts(Boolean(st.devFreezeGhosts));
+      setDevPanelOpen(Boolean(st.devModeEnabled));
       setFrozenResult(null);
       setObstacles(st.obstacles);
       setInteractables(st.interactables ?? []);
@@ -396,6 +410,7 @@ export default function App() {
       ghostsRef.current = st.ghosts;
       setDecoys(st.decoys);
       setTraps(st.traps ?? []);
+      engineRef.current?.setLocalDevFlags(false, false);
       engineRef.current?.loadMatchState(st, myId);
       audioRef.current?.startMusic();
       syncScreen('playing');
@@ -406,7 +421,11 @@ export default function App() {
   );
 
   const startSoloMatch = useCallback(
-    (cfg: GhostConfig) => {
+    (
+      cfg: GhostConfig,
+      mapId: MapId = matchMapIdRef.current,
+      enableDev: boolean = matchDevModeRef.current,
+    ) => {
       stopSoloLoop();
       // Disconnect any active multiplayer session cleanly so solo is strictly offline
       if (roomRef.current) {
@@ -421,6 +440,8 @@ export default function App() {
       const cleanName = playerNameRef.current.trim().slice(0, 14) || '夜行探險者';
       const match = createMatchState({
         seed: Math.floor(Math.random() * 1_000_000) + 1,
+        mapId,
+        devModeEnabled: enableDev,
         ghostConfig: cfg,
         players: [{ id: SOLO_PLAYER_ID, name: cleanName, colorIndex: 0 }],
         isSolo: true,
@@ -429,10 +450,13 @@ export default function App() {
       soloInputSeqRef.current = 0;
       soloLastTickRef.current = performance.now();
 
+      const mapTitle = MAP_CATALOG[mapId]?.name ?? '廢棄工廠';
       applyLocalMatchStart(
         match,
         SOLO_PLAYER_ID,
-        '單人離線模擬開始！存活 5 分鐘 · 按 C / Z 靜音潛行（避免誤觸 Ctrl+W）',
+        `${mapTitle} · 單人離線模擬開始！${
+          enableDev ? ' 開發者模式已啟用（按 F9 切換面板）' : ' 按 C / Z 靜音潛行 · 按 F9 開啟開發者面板'
+        }`,
       );
 
       soloTimerRef.current = window.setInterval(() => {
@@ -465,6 +489,10 @@ export default function App() {
         setDecoys([...m.decoys]);
         setTraps([...m.traps]);
         setInteractables(m.interactables.map((p) => ({ ...p })));
+        setDevFreezeGhosts(Boolean(m.devFreezeGhosts));
+        if (me) {
+          engineRef.current?.setLocalDevFlags(Boolean(me.devFlyMode), Boolean(me.devSuperSpeed));
+        }
 
         engineRef.current?.applySnapshot(
           m.players,
@@ -615,12 +643,13 @@ export default function App() {
         const st = msg.state;
         const myId = playerIdRef.current ?? '';
         const amGhost = st.ghosts.some((g) => g.controllerId === myId);
+        const mapTitle = MAP_CATALOG[st.mapId]?.name ?? '廢棄工廠';
         applyLocalMatchStart(
           st,
           myId,
           amGhost
-            ? '獵殺開始！你是鬼魂陣營，捕獲所有倖存者即可獲勝！'
-            : '遊戲開始！存活 5 分鐘 · 按 C / Z 潛行，按 F 啟動機關！',
+            ? `${mapTitle} · 獵殺開始！你是鬼魂陣營，捕獲所有倖存者即可獲勝！`
+            : `${mapTitle} · 遊戲開始！存活 5 分鐘 · 按 C / Z 潛行，按 F 啟動機關！`,
         );
         return;
       }
@@ -633,6 +662,16 @@ export default function App() {
         ghostsRef.current = msg.ghosts;
         setDecoys(msg.decoys);
         setTraps(msg.traps ?? []);
+        if (msg.devFreezeGhosts !== undefined) {
+          setDevFreezeGhosts(msg.devFreezeGhosts);
+        }
+        const myPlayer = msg.players.find((p) => p.id === playerIdRef.current);
+        if (myPlayer) {
+          engineRef.current?.setLocalDevFlags(
+            Boolean(myPlayer.devFlyMode),
+            Boolean(myPlayer.devSuperSpeed),
+          );
+        }
         if (msg.interactableStates) {
           const map = new Map(msg.interactableStates.map((s) => [s.id, s]));
           setInteractables((prev) =>
@@ -754,6 +793,46 @@ export default function App() {
     netRef.current?.interact();
   }, [handleSimEvents]);
 
+  const handleSendDevCommand = useCallback(
+    (cmd: DevCommand) => {
+      audioRef.current?.unlock();
+      if (isSoloRef.current && soloMatchRef.current) {
+        const m = soloMatchRef.current;
+        const ev = applyDevCommand(m, SOLO_PLAYER_ID, cmd, Date.now());
+        const me = m.players[0];
+        if (me) {
+          engineRef.current?.setLocalDevFlags(Boolean(me.devFlyMode), Boolean(me.devSuperSpeed));
+        }
+        setPlayers([...m.players]);
+        setGhosts([...m.ghosts]);
+        setDevFreezeGhosts(Boolean(m.devFreezeGhosts));
+        engineRef.current?.applySnapshot(
+          m.players,
+          m.ghosts,
+          m.items,
+          m.decoys,
+          m.traps,
+          m.mistClouds,
+          m.interactables.map((p) => ({
+            id: p.id,
+            activeTimer: p.activeTimer,
+            cooldownTimer: p.cooldownTimer,
+          })),
+        );
+        if (ev.length > 0) {
+          handleSimEvents(ev, [...m.players], [...m.ghosts], m.elapsed);
+        } else if (cmd.action === 'teleport_center') {
+          showBanner('已傳送至中央廣場', 'info', 1800);
+        } else if (cmd.action === 'full_restore') {
+          showBanner('生命與體力已回滿，異常狀態已清除', 'info', 1800);
+        }
+        return;
+      }
+      netRef.current?.sendDevCommand(cmd);
+    },
+    [handleSimEvents, showBanner],
+  );
+
   // Prevent accidental browser tab close / reload while playing or paused
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -795,6 +874,11 @@ export default function App() {
         onDropItemShortcut: (slot) => handleDropItem(slot),
         onTogglePause: () => togglePause(),
         onToggleMute: () => toggleMute(),
+        onToggleDevPanel: () => {
+          if (canUseDevToolsRef.current) {
+            setDevPanelOpen((prev) => !prev);
+          }
+        },
         onFootstep: (sprinting) => audioRef.current?.playFootstep(sprinting),
         onProximityUpdate: (dist, berserk, lx, ly, lz, lyaw, prop) => {
           setNearestDangerDist(dist);
@@ -928,17 +1012,21 @@ export default function App() {
     ensureNetConnected().inviteFriend(targetUid, roomRef.current.code);
   };
 
-  const handleQuickSoloStart = (cfg: GhostConfig) => {
+  const handleQuickSoloStart = (cfg: GhostConfig, mapId: MapId, enableDev: boolean) => {
     audioRef.current?.unlock();
-    startSoloMatch(cfg);
+    setSelectedMapId(mapId);
+    setDevModeEnabled(enableDev);
+    startSoloMatch(cfg, mapId, enableDev);
   };
 
-  const handleCreateRoom = (cfg: GhostConfig) => {
+  const handleCreateRoom = (cfg: GhostConfig, mapId: MapId, enableDev: boolean) => {
     audioRef.current?.unlock();
     isSoloRef.current = false;
     setIsSolo(false);
+    setSelectedMapId(mapId);
+    setDevModeEnabled(enableDev);
     setErrorMsg(null);
-    ensureNetConnected().createRoom(playerNameRef.current, cfg);
+    ensureNetConnected().createRoom(playerNameRef.current, cfg, mapId, enableDev);
   };
 
   const handleJoinRoom = (code: string) => {
@@ -983,6 +1071,9 @@ export default function App() {
 
   const localPlayer = players.find((p) => p.id === playerId) ?? null;
   const localGhost = ghosts.find((g) => g.controllerId === playerId) ?? null;
+  const canUseDevTools =
+    isSolo || Boolean(room?.devModeEnabled) || (room ? room.hostId === playerId : false);
+  canUseDevToolsRef.current = canUseDevTools;
   const isOverlayScreen =
     screen === 'title' || screen === 'solo_setup' || screen === 'multi_setup' || screen === 'lobby';
 
@@ -1012,12 +1103,18 @@ export default function App() {
           publicRooms={publicRooms}
           errorMsg={errorMsg}
           onClearError={() => setErrorMsg(null)}
+          selectedMapId={selectedMapId}
+          onSelectMap={setSelectedMapId}
+          devModeEnabled={devModeEnabled}
+          onToggleDevMode={setDevModeEnabled}
           onQuickSoloStart={handleQuickSoloStart}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
           onRefreshRooms={() => ensureNetConnected().requestRoomList()}
           onReconnectNow={() => ensureNetConnected().reconnectNow()}
-          onUpdateConfig={(cfg) => netRef.current?.updateConfig(cfg)}
+          onUpdateConfig={(cfg, mapId, devMode) =>
+            netRef.current?.updateConfig(cfg, mapId, devMode)
+          }
           onSetRole={handleSetRole}
           onStartMatch={handleStartMatch}
           onLeaveRoom={handleLeaveRoom}
@@ -1028,10 +1125,12 @@ export default function App() {
       {(incomingInvite || incomingFriendNotice) && (
         <div className="fixed top-4 right-4 z-[60] flex flex-col gap-2.5 max-w-xs w-full pointer-events-auto">
           {incomingInvite && (
-            <div className="p-3.5 bg-[#0f1724]/96 border border-[#60a5fa]/65 rounded-xl shadow-2xl space-y-2.5">
-              <div className="text-xs font-semibold text-[#93c5fd]">收到好友進房邀請</div>
-              <p className="text-xs text-[#ebe5d9] leading-relaxed">
-                <span className="font-bold text-[#f5efe2]">{incomingInvite.fromName}</span> 邀請你加入房間{' '}
+            <div className="p-3.5 horror-chamber-panel-crimson border border-[#be123c]/55 rounded-[4px] shadow-2xl space-y-2.5">
+              <div className="text-xs font-display font-bold tracking-wider text-[#fda4af]">
+                收到好友進房邀請
+              </div>
+              <p className="text-xs text-[#e5d9c6] leading-relaxed">
+                <span className="font-bold text-[#f7efe0]">{incomingInvite.fromName}</span> 邀請你加入房間{' '}
                 <span className="font-mono-num text-[#e5a446] font-bold">{incomingInvite.roomCode}</span>
                 （{incomingInvite.playerCount}/{incomingInvite.maxPlayers} 人）
               </p>
@@ -1039,7 +1138,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setIncomingInvite(null)}
-                  className="px-2.5 py-1 text-xs text-[#a59b87] hover:text-white cursor-pointer"
+                  className="px-2.5 py-1 text-xs text-[#a59685] hover:text-[#f7efe0] cursor-pointer"
                 >
                   忽略
                 </button>
@@ -1050,7 +1149,7 @@ export default function App() {
                     setIncomingInvite(null);
                     handleJoinRoom(code);
                   }}
-                  className="px-3 py-1 text-xs font-bold text-[#091220] bg-[#60a5fa] hover:bg-[#7cb8fc] rounded-lg cursor-pointer"
+                  className="px-3 py-1 text-xs font-bold text-[#fff1f2] bg-[#881337] hover:bg-[#9f1239] border border-[#e11d48]/50 rounded-[3px] cursor-pointer"
                 >
                   立即加入
                 </button>
@@ -1059,24 +1158,26 @@ export default function App() {
           )}
 
           {incomingFriendNotice && (
-            <div className="p-3.5 bg-[#121622]/96 border border-[#e5a446]/60 rounded-xl shadow-2xl space-y-2.5">
-              <div className="text-xs font-semibold text-[#e5a446]">好友通知</div>
-              <p className="text-xs text-[#ebe5d9] leading-relaxed">
-                <span className="font-bold text-[#f5efe2]">{incomingFriendNotice.fromName}</span>（UID:{' '}
-                <span className="font-mono-num text-[#c7bda8]">{incomingFriendNotice.fromUid}</span>）已將你加為好友。
+            <div className="p-3.5 horror-chamber-panel border border-[#b47432]/50 rounded-[4px] shadow-2xl space-y-2.5">
+              <div className="text-xs font-display font-bold tracking-wider text-[#e5a446]">
+                同行者通知
+              </div>
+              <p className="text-xs text-[#e5d9c6] leading-relaxed">
+                <span className="font-bold text-[#f7efe0]">{incomingFriendNotice.fromName}</span>（UID:{' '}
+                <span className="font-mono-num text-[#c7b8a3]">{incomingFriendNotice.fromUid}</span>）已將你加為好友。
               </p>
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setIncomingFriendNotice(null)}
-                  className="px-2.5 py-1 text-xs text-[#a59b87] hover:text-white cursor-pointer"
+                  className="px-2.5 py-1 text-xs text-[#a59685] hover:text-[#f7efe0] cursor-pointer"
                 >
                   忽略
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAddFriend(incomingFriendNotice.fromUid)}
-                  className="px-3 py-1 text-xs font-bold text-[#14100a] bg-[#e5a446] hover:bg-[#f0b459] rounded-lg cursor-pointer"
+                  className="px-3 py-1 text-xs font-bold text-[#fff3e0] bg-[#7c2d12] hover:bg-[#9a3412] border border-[#d97706]/50 rounded-[3px] cursor-pointer"
                 >
                   加為好友
                 </button>
@@ -1089,6 +1190,7 @@ export default function App() {
       {/* Active First-Person Gameplay HUD */}
       {(screen === 'playing' || screen === 'paused') && (
         <GameHud
+          mapId={activeMapId}
           timeRemaining={timeRemaining}
           localPlayer={localPlayer}
           localGhost={localGhost}
@@ -1107,6 +1209,11 @@ export default function App() {
           pointerLocked={pointerLocked}
           muted={muted}
           alertBanner={alertBanner}
+          canUseDevTools={canUseDevTools}
+          devPanelOpen={devPanelOpen}
+          devFreezeGhosts={devFreezeGhosts}
+          onToggleDevPanel={() => setDevPanelOpen((prev) => !prev)}
+          onSendDevCommand={handleSendDevCommand}
           onUseItem={handleUseItem}
           onDropItem={handleDropItem}
           onInteract={handleInteract}
@@ -1139,7 +1246,11 @@ export default function App() {
           onPlayAgain={() => {
             audioRef.current?.unlock();
             if (isSolo) {
-              startSoloMatch(matchGhostConfigRef.current);
+              startSoloMatch(
+                matchGhostConfigRef.current,
+                matchMapIdRef.current,
+                matchDevModeRef.current,
+              );
             } else {
               netRef.current?.restartMatch();
             }

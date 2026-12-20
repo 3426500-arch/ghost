@@ -19,6 +19,7 @@ import type {
   InteractableKind,
   InteractableProp,
   InteractableStateSync,
+  MapId,
   MapItem,
   MistCloud,
   Obstacle,
@@ -28,7 +29,7 @@ import type {
 } from '../shared/types';
 import {
   PLAYER_COLORS,
-  buildCourtyardEnvironment,
+  buildMapEnvironment,
   createActiveDecoyMesh,
   createActiveTrapMesh,
   createGhostMesh,
@@ -58,6 +59,7 @@ export interface EngineCallbacks {
   onDropItemShortcut: (slotIndex: number) => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
+  onToggleDevPanel?: () => void;
   onFootstep: (sprinting: boolean) => void;
   onProximityUpdate: (
     nearestDangerDist: number,
@@ -106,6 +108,7 @@ export class ThreeGameEngine {
   private envGroup: THREE.Group | null = null;
   private obstacles: Obstacle[] = [];
   private currentSeed = -1;
+  private currentMapId: MapId = 'factory';
 
   private ghostRigs = new Map<string, GhostMeshRig>();
   private playerRigs = new Map<string, PlayerMeshRig>();
@@ -130,6 +133,7 @@ export class ThreeGameEngine {
 
   // Atmospheric darkness & flashlight rig
   private fog: THREE.FogExp2;
+  private hemiLight: THREE.HemisphereLight;
   private bellLight: THREE.PointLight;
   private playerLanternLight: THREE.PointLight;
   private playerFlashlight: THREE.SpotLight;
@@ -171,6 +175,8 @@ export class ThreeGameEngine {
     isSprinting: false,
     isCrouching: false,
     makingNoise: false,
+    devFlyMode: false,
+    devSuperSpeed: false,
   };
   private pendingInputs: Array<{
     seq: number;
@@ -274,8 +280,8 @@ export class ThreeGameEngine {
     pmrem.dispose();
 
     // Dark oppressive midnight lighting rig
-    const hemi = new THREE.HemisphereLight(0x283852, 0x0d0b0a, 0.24);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x283852, 0x0d0b0a, 0.24);
+    this.scene.add(this.hemiLight);
 
     this.dirLight = new THREE.DirectionalLight(0x6b86b3, 0.38);
     this.dirLight.position.set(36, 58, 28);
@@ -360,8 +366,8 @@ export class ThreeGameEngine {
     this.dustPoints = new THREE.Points(moteGeo, moteMat);
     this.scene.add(this.dustPoints);
 
-    // Build initial preview sanctuary map for the Title Screen live flyover
-    this.rebuildMap(4242, generateMapObstacles(4242), generateMapInteractables(4242));
+    // Build initial preview map for the Title Screen live flyover
+    this.rebuildMap(4242, 'factory', generateMapObstacles(4242, 'factory'), generateMapInteractables(4242, 'factory'));
 
     // Pre-warm shaders on hardware GPUs
     if (!this.isSoftwareGl) {
@@ -382,19 +388,60 @@ export class ThreeGameEngine {
     this.scheduleNextTick();
   }
 
-  private rebuildMap(seed: number, obstacles: Obstacle[], interactables: InteractableProp[]): void {
-    if (this.currentSeed === seed && this.envGroup) {
+  private applyMapAtmosphere(mapId: MapId): void {
+    if (mapId === 'ancient_village') {
+      const sky = 0x0a101b;
+      (this.scene.background as THREE.Color).setHex(sky);
+      this.fog.color.setHex(sky);
+      this.fog.density = 0.0145;
+      this.scene.environmentIntensity = 0.36;
+      this.hemiLight.color.setHex(0x6382ad);
+      this.hemiLight.groundColor.setHex(0x211b16);
+      this.hemiLight.intensity = 1.05;
+      this.dirLight.color.setHex(0xb8d0f2);
+      this.dirLight.intensity = 1.45;
+      this.dirLight.position.set(-28, 66, -54);
+      this.bellLight.color.setHex(0xe04f26);
+      this.bellLight.position.set(0, 5.4, -26);
+      this.bellLight.distance = 36;
+    } else {
+      const sky = 0x05070c;
+      (this.scene.background as THREE.Color).setHex(sky);
+      this.fog.color.setHex(sky);
+      this.fog.density = 0.025;
+      this.scene.environmentIntensity = 0.25;
+      this.hemiLight.color.setHex(0x283852);
+      this.hemiLight.groundColor.setHex(0x0d0b0a);
+      this.hemiLight.intensity = 0.24;
+      this.dirLight.color.setHex(0x6b86b3);
+      this.dirLight.intensity = 0.38;
+      this.dirLight.position.set(36, 58, 28);
+      this.bellLight.color.setHex(0xd97706);
+      this.bellLight.position.set(0, 8.2, 0);
+      this.bellLight.distance = 28;
+    }
+  }
+
+  private rebuildMap(
+    seed: number,
+    mapId: MapId,
+    obstacles: Obstacle[],
+    interactables: InteractableProp[],
+  ): void {
+    if (this.currentSeed === seed && this.currentMapId === mapId && this.envGroup) {
       this.syncInteractableMeshes(interactables);
       return;
     }
     this.currentSeed = seed;
+    this.currentMapId = mapId;
     this.obstacles = obstacles;
 
     if (this.envGroup) {
       this.scene.remove(this.envGroup);
       this.envGroup = null;
     }
-    this.envGroup = buildCourtyardEnvironment(this.scene, obstacles, this.textures);
+    this.applyMapAtmosphere(mapId);
+    this.envGroup = buildMapEnvironment(this.scene, mapId, obstacles, this.textures);
     this.syncInteractableMeshes(interactables);
   }
 
@@ -420,10 +467,20 @@ export class ThreeGameEngine {
     }
   }
 
+  public setLocalDevFlags(flyMode: boolean, superSpeed: boolean): void {
+    this.localMotion.devFlyMode = flyMode;
+    this.localMotion.devSuperSpeed = superSpeed;
+  }
+
   public loadMatchState(match: GameMatchState, localPlayerId: string): void {
     this.localPlayerId = localPlayerId;
     this.clearDynamicEntities();
-    this.rebuildMap(match.seed, match.obstacles, match.interactables ?? []);
+    this.rebuildMap(
+      match.seed,
+      match.mapId ?? 'factory',
+      match.obstacles,
+      match.interactables ?? [],
+    );
 
     const me = match.players.find((p) => p.id === localPlayerId);
     const myGhost = match.ghosts.find((g) => g.controllerId === localPlayerId);
@@ -494,6 +551,8 @@ export class ThreeGameEngine {
         isSprinting: false,
         isCrouching: false,
         makingNoise: false,
+        devFlyMode: Boolean(me.devFlyMode),
+        devSuperSpeed: Boolean(me.devSuperSpeed),
       };
       this.localYaw = me.yaw;
       this.localPitch = 0;
@@ -509,6 +568,19 @@ export class ThreeGameEngine {
       match.traps ?? [],
       match.mistClouds ?? [],
     );
+
+    // Immediately snap camera & flashlight to local spawn pose and render first frame of the new map
+    const camY = this.localY + this.localEyeY;
+    this.camera.position.set(this.localX, camY, this.localZ);
+    this._euler.set(this.localPitch, this.localYaw, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(this._euler);
+    this.camera.getWorldDirection(this._lookDir);
+    this.playerLanternLight.position.set(this.localX, camY + 0.15, this.localZ);
+    this.playerFlashlight.position.set(this.localX, camY - 0.08, this.localZ);
+    this.playerFlashlightTarget.position
+      .copy(this.playerFlashlight.position)
+      .addScaledVector(this._lookDir, 12);
+    this.renderer.render(this.scene, this.camera);
   }
 
   public applySnapshot(
@@ -588,7 +660,13 @@ export class ThreeGameEngine {
           };
           const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
           for (const entry of this.pendingInputs) {
-            stepSingleGhostMotion(replayState, entry.input, FIXED_SIM_DT, effObs);
+            stepSingleGhostMotion(
+              replayState,
+              entry.input,
+              FIXED_SIM_DT,
+              effObs,
+              this.currentMapId,
+            );
             entry.x = replayState.x;
             entry.y = replayState.y;
             entry.z = replayState.z;
@@ -608,12 +686,14 @@ export class ThreeGameEngine {
 
     if (me) {
       this.localAlive = me.alive;
-      this.localSpeedBoost = me.speedBoostTimer > 0;
-      this.localSlow = me.slowTimer > 0;
+      this.localSpeedBoost = me.speedBoostTimer > 0 || Boolean(me.devSuperSpeed);
+      this.localSlow = me.slowTimer > 0 && !me.devSuperSpeed;
       this.localMotion.speedBoostTimer = me.speedBoostTimer;
       this.localMotion.slowTimer = me.slowTimer;
       this.localMotion.stealthTimer = me.stealthTimer;
       this.localMotion.cursedTimer = me.cursedTimer;
+      this.localMotion.devFlyMode = Boolean(me.devFlyMode);
+      this.localMotion.devSuperSpeed = Boolean(me.devSuperSpeed);
 
       const tSeq = me.teleportSeq ?? 0;
       if (!me.alive || tSeq !== this.lastTeleportSeq) {
@@ -638,10 +718,11 @@ export class ThreeGameEngine {
         this.pendingInputs = this.pendingInputs.filter((e) => e.seq > ackSeq);
 
         const compareX = acked ? acked.x : this.currSimX;
+        const compareY = acked ? acked.y : this.localMotion.y;
         const compareZ = acked ? acked.z : this.currSimZ;
-        const err = Math.hypot(me.x - compareX, me.z - compareZ);
+        const err = Math.hypot(me.x - compareX, (me.y ?? 0) - compareY, me.z - compareZ);
 
-        if (err > 0.08) {
+        if (err > 0.1) {
           const oldRenderX = this.currSimX + this.visualOffsetX;
           const oldRenderZ = this.currSimZ + this.visualOffsetZ;
           const replayState = {
@@ -653,7 +734,13 @@ export class ThreeGameEngine {
           };
           const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
           for (const entry of this.pendingInputs) {
-            stepSinglePlayerMotion(replayState, entry.input, FIXED_SIM_DT, effObs);
+            stepSinglePlayerMotion(
+              replayState,
+              entry.input,
+              FIXED_SIM_DT,
+              effObs,
+              this.currentMapId,
+            );
             entry.x = replayState.x;
             entry.y = replayState.y;
             entry.z = replayState.z;
@@ -894,6 +981,14 @@ export class ThreeGameEngine {
       }
     }
 
+    if (e.code === 'F9' && !e.repeat) {
+      if (this.mode === 'playing') {
+        e.preventDefault();
+        this.callbacks.onToggleDevPanel?.();
+      }
+      return;
+    }
+
     if (e.code === 'KeyM' && !e.repeat) {
       this.callbacks.onToggleMute();
       return;
@@ -938,16 +1033,52 @@ export class ThreeGameEngine {
       e.code === 'ArrowRight' ||
       e.code === 'ShiftLeft' ||
       e.code === 'ShiftRight' ||
+      e.code === 'Space' ||
       e.code === 'KeyC' ||
       e.code === 'KeyZ'
     ) {
       this.keys.add(e.code);
+      this.emitImmediateInput();
     }
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    this.keys.delete(e.code);
+    if (this.keys.delete(e.code) && this.mode === 'playing') {
+      this.emitImmediateInput();
+    }
   };
+
+  private buildCurrentInput(): PlayerInput {
+    const fwd =
+      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+      (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+    const right = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    const isFlying = !this.localIsGhost && this.localMotion.devFlyMode;
+    const flyAxis = isFlying
+      ? (this.keys.has('Space') ? 1 : 0) - (this.keys.has('KeyC') || this.keys.has('KeyZ') ? 1 : 0)
+      : 0;
+    const crouch = !this.localIsGhost && !isFlying && (this.keys.has('KeyC') || this.keys.has('KeyZ'));
+    const sprint =
+      !this.localIsGhost &&
+      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
+      !crouch &&
+      (this.localMotion.devSuperSpeed || !this.localSlow) &&
+      (this.localMotion.devSuperSpeed || this.localMotion.stamina > 3);
+    return {
+      moveForward: fwd,
+      moveRight: right,
+      yaw: this.localYaw,
+      pitch: this.localPitch,
+      sprint,
+      crouch,
+      flyAxis,
+    };
+  }
+
+  private emitImmediateInput(): void {
+    if (this.mode !== 'playing') return;
+    this.callbacks.onSendInput(this.buildCurrentInput());
+  }
 
   private onMouseMove = (e: MouseEvent) => {
     if (this.mode !== 'playing') return;
@@ -1096,13 +1227,17 @@ export class ThreeGameEngine {
       (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
     const right = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    const crouch = !this.localIsGhost && (this.keys.has('KeyC') || this.keys.has('KeyZ'));
+    const isFlying = !this.localIsGhost && this.localMotion.devFlyMode;
+    const flyAxis = isFlying
+      ? (this.keys.has('Space') ? 1 : 0) - (this.keys.has('KeyC') || this.keys.has('KeyZ') ? 1 : 0)
+      : 0;
+    const crouch = !this.localIsGhost && !isFlying && (this.keys.has('KeyC') || this.keys.has('KeyZ'));
     const sprint =
       !this.localIsGhost &&
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
       !crouch &&
-      !this.localSlow &&
-      this.localMotion.stamina > 3;
+      (this.localMotion.devSuperSpeed || !this.localSlow) &&
+      (this.localMotion.devSuperSpeed || this.localMotion.stamina > 3);
 
     // Smoothly decay any minor reconciliation offset so camera never snaps backward
     this.visualOffsetX = THREE.MathUtils.damp(this.visualOffsetX, 0, 14, dt);
@@ -1119,12 +1254,19 @@ export class ThreeGameEngine {
         pitch: this.localPitch,
         sprint,
         crouch,
+        flyAxis,
       };
       if (this.localIsGhost) {
         this.prevSimX = this.currSimX;
         this.prevSimZ = this.currSimZ;
         const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
-        stepSingleGhostMotion(this.localGhostMotion, input, FIXED_SIM_DT, effObs);
+        stepSingleGhostMotion(
+          this.localGhostMotion,
+          input,
+          FIXED_SIM_DT,
+          effObs,
+          this.currentMapId,
+        );
         this.currSimX = this.localGhostMotion.x;
         this.currSimZ = this.localGhostMotion.z;
         const moved = Math.hypot(this.currSimX - this.prevSimX, this.currSimZ - this.prevSimZ);
@@ -1133,12 +1275,18 @@ export class ThreeGameEngine {
         this.prevSimX = this.currSimX;
         this.prevSimZ = this.currSimZ;
         const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
-        stepSinglePlayerMotion(this.localMotion, input, FIXED_SIM_DT, effObs);
+        stepSinglePlayerMotion(
+          this.localMotion,
+          input,
+          FIXED_SIM_DT,
+          effObs,
+          this.currentMapId,
+        );
         this.currSimX = this.localMotion.x;
         this.currSimZ = this.localMotion.z;
         const moved = Math.hypot(this.currSimX - this.prevSimX, this.currSimZ - this.prevSimZ);
         this.localWalkPhase += moved * 2.1;
-        if (moved > 0.01 && !crouch) {
+        if (moved > 0.01 && !crouch && !isFlying) {
           this.callbacks.onFootstep(this.localMotion.isSprinting);
         }
       }
@@ -1517,15 +1665,21 @@ export class ThreeGameEngine {
     } else {
       this.playerFlashlight.intensity = baseIntensity;
     }
+    const villageOutdoor = this.currentMapId === 'ancient_village';
+    const baseFog = villageOutdoor
+      ? this.localMotion.devFlyMode && this.localY > 4
+        ? 0.0105
+        : 0.0145
+      : 0.024;
     const targetFogDensity = this.localIsGhost
       ? this.localGhostType === 'C' && !this.localGhostMotion.berserk
-        ? 0.016
-        : 0.022
+        ? baseFog * 0.72
+        : baseFog * 0.92
       : berserk
-        ? 0.032
+        ? baseFog * 1.32
         : danger < 14
-          ? 0.03
-          : 0.024;
+          ? baseFog * 1.22
+          : baseFog;
     this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFogDensity, 3, dt);
 
     // Update pooled particles

@@ -163,14 +163,14 @@ export function TitleEmblemSvg() {
         <circle cx="28" cy="94" r="1.8" fill="#9f1239" opacity="0.8" />
       </g>
 
-      {/* Main Title: Distressed Eerie Calligraphy */}
+      {/* Main Title: Unified Antique Woodblock Horror Serif */}
       <text
         x="76"
-        y="74"
+        y="71"
         fill="url(#boneAshGrad)"
-        fontSize="68"
-        fontWeight="400"
-        fontFamily="'Liu Jian Mao Cao', 'Zhi Mang Xing', 'Ma Shan Zheng', 'Noto Serif TC', serif"
+        fontSize="60"
+        fontWeight="900"
+        fontFamily="'Noto Serif TC', Georgia, serif"
         letterSpacing="12"
         filter="url(#eerie-ink-erode)"
       >
@@ -181,15 +181,15 @@ export function TitleEmblemSvg() {
       <line x1="78" y1="88" x2="452" y2="88" stroke="url(#bloodDivider)" strokeWidth="1.6" />
       <path d="M138 88 L138 97 M294 88 L294 94 M388 88 L388 92" stroke="#7f1d1d" strokeWidth="1.3" strokeLinecap="round" opacity="0.75" />
 
-      {/* Haunting Subtitle */}
+      {/* Haunting Subtitle (Unified Noto Serif TC) */}
       <text
         x="80"
-        y="116"
+        y="115"
         fill="#d6c5ad"
-        fontSize="19.5"
-        fontWeight="400"
-        fontFamily="'Ma Shan Zheng', 'Noto Serif TC', Georgia, serif"
-        letterSpacing="3.8"
+        fontSize="17"
+        fontWeight="600"
+        fontFamily="'Noto Serif TC', Georgia, serif"
+        letterSpacing="3.6"
         filter="url(#subtitle-mist)"
         opacity="0.94"
       >

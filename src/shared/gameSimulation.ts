@@ -14,18 +14,21 @@ import {
   hasLineOfSight,
   resolveCircleObstacles,
 } from './mapGen';
-import type {
-  GameMatchState,
-  GhostConfig,
-  GhostState,
-  GhostType,
-  InteractableProp,
-  ItemType,
-  MapItem,
-  Obstacle,
-  PlayerInput,
-  PlayerState,
-  SimEvent,
+import {
+  MAP_CATALOG,
+  type DevCommand,
+  type GameMatchState,
+  type GhostConfig,
+  type GhostState,
+  type GhostType,
+  type InteractableProp,
+  type ItemType,
+  type MapId,
+  type MapItem,
+  type Obstacle,
+  type PlayerInput,
+  type PlayerState,
+  type SimEvent,
 } from './types';
 
 export const FIXED_SIM_DT = 1 / 30; // 30Hz authoritative tick & client prediction step
@@ -113,6 +116,13 @@ export const GHOST_PLAYER_C_DRIFT_SPEED = 5.4;
 export const GHOST_PLAYER_C_BERSERK_SPEED = 8.4;
 export const GHOST_C_ABILITY_COOLDOWN = 12.0;
 
+export const DEV_FLY_VERTICAL_SPEED = 11.5;
+export const DEV_SUPER_SPEED_MULT = 2.15;
+
+export function sanitizeMapId(raw: unknown): MapId {
+  return raw === 'ancient_village' ? 'ancient_village' : 'factory';
+}
+
 export function sanitizeGhostConfig(
   cfg?: Partial<GhostConfig>,
   allowZeroAi = false,
@@ -132,16 +142,19 @@ export function sanitizeGhostConfig(
 
 export function createMatchState(params: {
   seed: number;
+  mapId?: MapId;
   ghostConfig: GhostConfig;
   players: Array<{ id: string; name: string; colorIndex: number }>;
   ghostPlayers?: Array<{ id: string; name: string; type: GhostType }>;
   isSolo?: boolean;
+  devModeEnabled?: boolean;
 }): GameMatchState {
   const rng = createRng(params.seed);
+  const mapId = sanitizeMapId(params.mapId);
   const ghostPlayers = params.ghostPlayers ?? [];
   const ghostConfig = sanitizeGhostConfig(params.ghostConfig, ghostPlayers.length > 0);
-  const obstacles = generateMapObstacles(params.seed);
-  const interactables = generateMapInteractables(params.seed);
+  const obstacles = generateMapObstacles(params.seed, mapId);
+  const interactables = generateMapInteractables(params.seed, mapId);
 
   const players: PlayerState[] = params.players.map((p, idx) => {
     const spawn = PLAYER_SPAWN_ZONES[idx % PLAYER_SPAWN_ZONES.length];
@@ -280,12 +293,15 @@ export function createMatchState(params: {
 
   return {
     seed: params.seed,
+    mapId,
     arenaHalf: ARENA_HALF,
     phase: 'playing',
     matchDuration: MATCH_DURATION_SECONDS,
     timeRemaining: MATCH_DURATION_SECONDS,
     elapsed: 0,
     ghostConfig,
+    devModeEnabled: Boolean(params.devModeEnabled),
+    devFreezeGhosts: false,
     obstacles,
     interactables,
     players,
@@ -463,7 +479,9 @@ export function activatePlayerItem(
   if (!player || !player.alive) return events;
   if (slotIndex < 0 || slotIndex >= player.inventory.length) return events;
 
-  const itemType = player.inventory.splice(slotIndex, 1)[0];
+  const itemType = player.devUnlimitedItems
+    ? player.inventory[slotIndex]
+    : player.inventory.splice(slotIndex, 1)[0];
   player.itemsUsed += 1;
 
   if (itemType === 'speed') {
@@ -718,6 +736,96 @@ export function activateInteractableProp(
   return events;
 }
 
+/** Apply a Developer Mode command cleanly to authoritative match state */
+export function applyDevCommand(
+  state: GameMatchState,
+  playerId: string,
+  command: DevCommand,
+  now = Date.now(),
+): SimEvent[] {
+  const events: SimEvent[] = [];
+  if (state.phase !== 'playing') return events;
+  const player = state.players.find((p) => p.id === playerId);
+
+  if (command.action === 'toggle_flag') {
+    if (command.flag === 'freezeGhosts') {
+      state.devFreezeGhosts = Boolean(command.value);
+      return events;
+    }
+    if (!player) return events;
+    if (command.flag === 'godMode') {
+      player.devGodMode = Boolean(command.value);
+      if (player.devGodMode) {
+        player.cursedTimer = 0;
+        player.slowTimer = 0;
+        player.blindTimer = 0;
+      }
+    } else if (command.flag === 'flyMode') {
+      player.devFlyMode = Boolean(command.value);
+      if (!player.devFlyMode) {
+        const eff = buildEffectiveObstacles(state.obstacles, state.interactables ?? []);
+        const groundY = getElevationAt(player.x, player.z, player.y ?? 0, state.mapId);
+        const safe = resolveCircleObstacles(player.x, player.z, PLAYER_RADIUS, eff, false, groundY);
+        player.x = safe.x;
+        player.z = safe.z;
+        player.y = getElevationAt(safe.x, safe.z, groundY, state.mapId);
+        player.teleportSeq += 1;
+      }
+    } else if (command.flag === 'unlimitedItems') {
+      player.devUnlimitedItems = Boolean(command.value);
+    } else if (command.flag === 'superSpeed') {
+      player.devSuperSpeed = Boolean(command.value);
+      if (player.devSuperSpeed) {
+        player.stamina = 100;
+      }
+    }
+    return events;
+  }
+
+  if (!player) return events;
+
+  if (command.action === 'grant_item') {
+    if (!ITEM_POOL.includes(command.itemType)) return events;
+    if (player.inventory.length < 3) {
+      player.inventory.push(command.itemType);
+    } else {
+      player.inventory[0] = command.itemType;
+    }
+    events.push({
+      kind: 'pickup',
+      playerId: player.id,
+      playerName: player.name,
+      itemType: command.itemType,
+      x: player.x,
+      z: player.z,
+      timestamp: now,
+    });
+    return events;
+  }
+
+  if (command.action === 'full_restore') {
+    player.alive = true;
+    player.lives = player.maxLives;
+    player.stamina = 100;
+    player.cursedTimer = 0;
+    player.slowTimer = 0;
+    player.blindTimer = 0;
+    return events;
+  }
+
+  if (command.action === 'teleport_center') {
+    const spawn = PLAYER_SPAWN_ZONES[0];
+    player.x = spawn.x;
+    player.y = 0;
+    player.z = spawn.z;
+    player.yaw = spawn.yaw;
+    player.teleportSeq += 1;
+    return events;
+  }
+
+  return events;
+}
+
 /** Shared deterministic player motion & stamina step (used by both server & client prediction) */
 export function stepSinglePlayerMotion(
   player: Pick<
@@ -736,13 +844,17 @@ export function stepSinglePlayerMotion(
     | 'isSprinting'
     | 'isCrouching'
     | 'makingNoise'
+    | 'devFlyMode'
+    | 'devSuperSpeed'
   >,
   inp: PlayerInput | undefined,
   dt: number,
   effectiveObstacles: Obstacle[],
+  mapId: MapId = 'factory',
 ): void {
   const moveFwd = inp ? Math.max(-1, Math.min(1, inp.moveForward)) : 0;
   const moveRight = inp ? Math.max(-1, Math.min(1, inp.moveRight)) : 0;
+  const flyAxis = inp?.flyAxis ? Math.max(-1, Math.min(1, inp.flyAxis)) : 0;
   if (inp) {
     player.yaw = inp.yaw;
     player.pitch = Math.max(-Math.PI * 0.46, Math.min(Math.PI * 0.46, inp.pitch));
@@ -750,27 +862,64 @@ export function stepSinglePlayerMotion(
 
   const inputMag = Math.hypot(moveFwd, moveRight);
   const wantsMove = inputMag > 0.05;
-  const isCrouching = Boolean(inp?.crouch);
+  const isFlying = Boolean(player.devFlyMode);
+  const isSuper = Boolean(player.devSuperSpeed);
+  const isCrouching = !isFlying && Boolean(inp?.crouch);
   const wantsSprint =
-    Boolean(inp?.sprint) && !isCrouching && player.slowTimer <= 0 && wantsMove && player.stamina > 3;
+    Boolean(inp?.sprint) &&
+    !isCrouching &&
+    (isSuper || player.slowTimer <= 0) &&
+    wantsMove &&
+    (isSuper || player.stamina > 3);
 
-  if (wantsSprint && player.speedBoostTimer <= 0) {
+  if (isSuper) {
+    player.stamina = 100;
+  } else if (wantsSprint && player.speedBoostTimer <= 0 && !isFlying) {
     player.stamina = Math.max(0, player.stamina - 24 * dt);
   } else {
     player.stamina = Math.min(100, player.stamina + (wantsMove ? 11 : 20) * dt);
   }
 
   let speed = PLAYER_WALK_SPEED;
-  if (isCrouching) speed = PLAYER_CROUCH_SPEED;
-  else if (wantsSprint) speed = PLAYER_SPRINT_SPEED;
+  if (isFlying) {
+    speed = wantsSprint ? PLAYER_SPRINT_SPEED * 1.85 : PLAYER_WALK_SPEED * 1.55;
+  } else if (isCrouching) {
+    speed = PLAYER_CROUCH_SPEED;
+  } else if (wantsSprint) {
+    speed = PLAYER_SPRINT_SPEED;
+  }
   if (player.speedBoostTimer > 0) speed *= PLAYER_SPEED_BOOST_MULT;
-  if (player.slowTimer > 0) speed *= PLAYER_SLOW_MULT;
+  if (isSuper) speed *= DEV_SUPER_SPEED_MULT;
+  if (!isSuper && !isFlying && player.slowTimer > 0) speed *= PLAYER_SLOW_MULT;
 
   const prevX = player.x;
   const prevZ = player.z;
   const prevY = player.y ?? 0;
 
-  if (wantsMove) {
+  if (isFlying) {
+    // 3D free-flight: pass through walls, ascend/descend smoothly within map altitude bounds
+    if (wantsMove) {
+      const nf = moveFwd / inputMag;
+      const nr = moveRight / inputMag;
+      const sinY = Math.sin(player.yaw);
+      const cosY = Math.cos(player.yaw);
+      const vx = (-sinY * nf + cosY * nr) * speed;
+      const vz = (-cosY * nf - sinY * nr) * speed;
+      const next = resolveCircleObstacles(
+        player.x + vx * dt,
+        player.z + vz * dt,
+        PLAYER_RADIUS,
+        effectiveObstacles,
+        true,
+        prevY,
+      );
+      player.x = next.x;
+      player.z = next.z;
+    }
+    const maxFlyY = MAP_CATALOG[mapId]?.maxFlyY ?? 10.2;
+    const vertSpeed = DEV_FLY_VERTICAL_SPEED * (isSuper ? 1.5 : 1);
+    player.y = Math.max(0, Math.min(maxFlyY, prevY + flyAxis * vertSpeed * dt));
+  } else if (wantsMove) {
     const nf = moveFwd / inputMag;
     const nr = moveRight / inputMag;
     const sinY = Math.sin(player.yaw);
@@ -788,12 +937,12 @@ export function stepSinglePlayerMotion(
     );
     player.x = next.x;
     player.z = next.z;
-    player.y = getElevationAt(player.x, player.z, prevY);
+    player.y = getElevationAt(player.x, player.z, prevY, mapId);
   } else {
-    player.y = getElevationAt(player.x, player.z, prevY);
+    player.y = getElevationAt(player.x, player.z, prevY, mapId);
   }
 
-  const movedDist = Math.hypot(player.x - prevX, player.z - prevZ);
+  const movedDist = Math.hypot(player.x - prevX, player.z - prevZ, (player.y ?? 0) - prevY);
   player.isMoving = movedDist > 0.004;
   player.isSprinting = wantsSprint && player.isMoving;
   player.isCrouching = isCrouching;
@@ -801,7 +950,8 @@ export function stepSinglePlayerMotion(
     player.stealthTimer = 0;
   }
   player.makingNoise =
-    player.cursedTimer > 0 || (player.isMoving && !player.isCrouching && player.stealthTimer <= 0);
+    !isFlying &&
+    (player.cursedTimer > 0 || (player.isMoving && !player.isCrouching && player.stealthTimer <= 0));
 }
 
 /** Shared deterministic motion step for player-controlled ghosts (multiplayer ghost role) */
@@ -813,6 +963,7 @@ export function stepSingleGhostMotion(
   inp: PlayerInput | undefined,
   dt: number,
   effectiveObstacles: Obstacle[],
+  mapId: MapId = 'factory',
 ): void {
   if (inp) {
     ghost.yaw = inp.yaw;
@@ -862,7 +1013,7 @@ export function stepSingleGhostMotion(
     );
     ghost.x = next.x;
     ghost.z = next.z;
-    ghost.y = getElevationAt(ghost.x, ghost.z, prevY);
+    ghost.y = getElevationAt(ghost.x, ghost.z, prevY, mapId);
   }
 }
 
@@ -965,7 +1116,7 @@ export function stepMatchSimulation(
       continue;
     }
     for (const p of state.players) {
-      if (!p.alive || p.id === mc.ownerId) continue;
+      if (!p.alive || p.id === mc.ownerId || p.devGodMode) continue;
       if (Math.hypot(p.x - mc.x, p.z - mc.z) <= mc.radius) {
         const wasBlind = p.blindTimer > 0.2;
         p.blindTimer = Math.max(p.blindTimer, 2.2);
@@ -996,7 +1147,7 @@ export function stepMatchSimulation(
     let triggered = false;
     // Check rival players stepping on trap
     for (const p of state.players) {
-      if (!p.alive || p.id === trap.ownerId) continue;
+      if (!p.alive || p.id === trap.ownerId || p.devGodMode) continue;
       if (Math.hypot(p.x - trap.x, p.z - trap.z) <= SNARE_TRAP_TRIGGER_RADIUS) {
         p.slowTimer = Math.max(p.slowTimer, SNARE_TRAP_SLOW_DURATION);
         p.cursedTimer = Math.max(p.cursedTimer, 3.5);
@@ -1051,9 +1202,15 @@ export function stepMatchSimulation(
     if (player.respawnInvulnTimer > 0) {
       player.respawnInvulnTimer = Math.max(0, player.respawnInvulnTimer - clampedDt);
     }
-    if (player.cursedTimer > 0) player.cursedTimer = Math.max(0, player.cursedTimer - clampedDt);
-    if (player.slowTimer > 0) player.slowTimer = Math.max(0, player.slowTimer - clampedDt);
-    if (player.blindTimer > 0) player.blindTimer = Math.max(0, player.blindTimer - clampedDt);
+    if (player.devGodMode) {
+      player.cursedTimer = 0;
+      player.slowTimer = 0;
+      player.blindTimer = 0;
+    } else {
+      if (player.cursedTimer > 0) player.cursedTimer = Math.max(0, player.cursedTimer - clampedDt);
+      if (player.slowTimer > 0) player.slowTimer = Math.max(0, player.slowTimer - clampedDt);
+      if (player.blindTimer > 0) player.blindTimer = Math.max(0, player.blindTimer - clampedDt);
+    }
 
     if (!player.alive) {
       player.isMoving = false;
@@ -1064,7 +1221,7 @@ export function stepMatchSimulation(
     }
 
     if (!skipMotionPlayerIds?.has(player.id)) {
-      stepSinglePlayerMotion(player, inputs[player.id], clampedDt, effectiveObstacles);
+      stepSinglePlayerMotion(player, inputs[player.id], clampedDt, effectiveObstacles, state.mapId);
     }
 
     // 3. Item pickup check
@@ -1149,8 +1306,17 @@ export function stepMatchSimulation(
         }
       }
       if (!skipMotionPlayerIds?.has(ghost.controllerId)) {
-        stepSingleGhostMotion(ghost, inputs[ghost.controllerId], clampedDt, effectiveObstacles);
+        stepSingleGhostMotion(
+          ghost,
+          inputs[ghost.controllerId],
+          clampedDt,
+          effectiveObstacles,
+          state.mapId,
+        );
       }
+    } else if (state.devFreezeGhosts) {
+      // Developer Mode: all AI ghosts frozen in place
+      continue;
     } else if (ghost.type === 'A') {
       updateGhostA(ghost, alivePlayers, state, clampedDt, effectiveObstacles);
     } else if (ghost.type === 'B') {
@@ -1159,7 +1325,7 @@ export function stepMatchSimulation(
       updateGhostC(ghost, alivePlayers, state, clampedDt, rng, events, now, effectiveObstacles);
     }
 
-    // 6. Catch detection (Ghost C can ONLY catch when berserk!)
+    // 6. Catch detection (Ghost C can ONLY catch when berserk! Players in devGodMode are immune!)
     const canCatchNow =
       ghost.catchCooldown <= 0 &&
       ghost.stunTimer <= 0 &&
@@ -1167,7 +1333,7 @@ export function stepMatchSimulation(
 
     if (canCatchNow) {
       for (const player of alivePlayers) {
-        if (!player.alive || player.respawnInvulnTimer > 0) continue;
+        if (!player.alive || player.respawnInvulnTimer > 0 || player.devGodMode) continue;
         const dy = Math.abs((player.y ?? 0) - (ghost.y ?? 0));
         if (dy > 2.6) continue;
         const dist = Math.hypot(player.x - ghost.x, player.z - ghost.z);

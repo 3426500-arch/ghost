@@ -8,9 +8,11 @@ import {
   activateGhostAbility,
   activateInteractableProp,
   activatePlayerItem,
+  applyDevCommand,
   createMatchState,
   dropPlayerItem,
   sanitizeGhostConfig,
+  sanitizeMapId,
   stepMatchSimulation,
   stepSingleGhostMotion,
   stepSinglePlayerMotion,
@@ -24,6 +26,7 @@ import type {
   GhostConfig,
   GhostType,
   LobbyMember,
+  MapId,
   PlayerInput,
   PlayerRole,
   RoomInfo,
@@ -69,6 +72,8 @@ interface RoomMember {
 interface GameRoom {
   code: string;
   hostId: string;
+  mapId: MapId;
+  devModeEnabled: boolean;
   ghostConfig: GhostConfig;
   seed: number;
   members: RoomMember[];
@@ -194,6 +199,8 @@ function serializeRoomInfo(room: GameRoom): RoomInfo {
     hostId: room.hostId,
     maxPlayers: MAX_PLAYERS_PER_ROOM,
     phase: room.match ? room.match.phase : 'lobby',
+    mapId: room.mapId,
+    devModeEnabled: room.devModeEnabled,
     ghostConfig: room.ghostConfig,
     seed: room.seed,
     members,
@@ -212,6 +219,7 @@ function getRoomSummaries(): RoomSummary[] {
       playerCount: room.members.length,
       maxPlayers: MAX_PLAYERS_PER_ROOM,
       phase: room.match ? room.match.phase : 'lobby',
+      mapId: room.mapId,
       ghostConfig: room.ghostConfig,
     });
   }
@@ -413,6 +421,8 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     const room: GameRoom = {
       code,
       hostId: client.id,
+      mapId: sanitizeMapId(msg.mapId),
+      devModeEnabled: Boolean(msg.devModeEnabled),
       ghostConfig: sanitizeGhostConfig(msg.ghostConfig),
       seed: Math.floor(Math.random() * 1_000_000) + 1,
       members: [
@@ -505,6 +515,12 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (room.match && room.match.phase === 'playing') return;
     const hasPlayerGhost = room.members.some((m) => m.role !== 'human');
     room.ghostConfig = sanitizeGhostConfig(msg.ghostConfig, hasPlayerGhost);
+    if (msg.mapId !== undefined) {
+      room.mapId = sanitizeMapId(msg.mapId);
+    }
+    if (msg.devModeEnabled !== undefined) {
+      room.devModeEnabled = Boolean(msg.devModeEnabled);
+    }
     broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
     broadcastRoomListToLobbyViewers();
     return;
@@ -555,6 +571,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     room.pendingEvents = [];
     room.match = createMatchState({
       seed: room.seed,
+      mapId: room.mapId,
       ghostConfig: effectiveConfig,
       players: humanMembers.map((m) => ({
         id: m.id,
@@ -567,6 +584,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
         type: m.role.slice(6) as GhostType,
       })),
       isSolo: false,
+      devModeEnabled: room.devModeEnabled,
     });
     room.lastTickTime = Date.now();
 
@@ -591,6 +609,10 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       pitch: Number.isFinite(msg.input.pitch) ? msg.input.pitch : 0,
       sprint: Boolean(msg.input.sprint),
       crouch: Boolean(msg.input.crouch),
+      flyAxis:
+        typeof msg.input.flyAxis === 'number' && Number.isFinite(msg.input.flyAxis)
+          ? Math.max(-1, Math.min(1, msg.input.flyAxis))
+          : 0,
     };
     room.inputs[client.id] = cleanInput;
     const seq = typeof msg.seq === 'number' && Number.isFinite(msg.seq) ? Math.floor(msg.seq) : 0;
@@ -641,6 +663,18 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (ev.length > 0) {
       room.pendingEvents.push(...ev);
     }
+    return;
+  }
+
+  if (msg.type === 'dev_command') {
+    if (!client.roomCode) return;
+    const room = rooms.get(client.roomCode);
+    if (!room || !room.match || room.match.phase !== 'playing') return;
+    if (!room.devModeEnabled && room.hostId !== client.id) return;
+    const ev = applyDevCommand(room.match, client.id, msg.command, Date.now());
+    if (ev.length > 0) {
+      room.pendingEvents.push(...ev);
+    }
   }
 }
 
@@ -664,7 +698,13 @@ setInterval(() => {
         const stepsToRun = Math.min(queue.length, Math.max(1, Math.min(3, 1 + missed + (queue.length > 4 ? 1 : 0))));
         for (let s = 0; s < stepsToRun; s++) {
           const item = queue.shift()!;
-          stepSinglePlayerMotion(player, item.input, FIXED_SIM_DT, effectiveObstacles);
+          stepSinglePlayerMotion(
+            player,
+            item.input,
+            FIXED_SIM_DT,
+            effectiveObstacles,
+            room.match.mapId,
+          );
           player.lastInputSeq = item.seq;
         }
         room.missedInputTicks[player.id] = 0;
@@ -687,7 +727,13 @@ setInterval(() => {
         const stepsToRun = Math.min(queue.length, Math.max(1, Math.min(3, 1 + missed + (queue.length > 4 ? 1 : 0))));
         for (let s = 0; s < stepsToRun; s++) {
           const item = queue.shift()!;
-          stepSingleGhostMotion(ghost, item.input, FIXED_SIM_DT, effectiveObstacles);
+          stepSingleGhostMotion(
+            ghost,
+            item.input,
+            FIXED_SIM_DT,
+            effectiveObstacles,
+            room.match.mapId,
+          );
           ghost.lastInputSeq = item.seq;
         }
         room.missedInputTicks[cid] = 0;
@@ -709,6 +755,7 @@ setInterval(() => {
       timeRemaining: room.match.timeRemaining,
       elapsed: room.match.elapsed,
       phase: room.match.phase,
+      devFreezeGhosts: room.match.devFreezeGhosts,
       players: room.match.players,
       ghosts: room.match.ghosts,
       items: room.match.items,

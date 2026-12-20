@@ -1,4 +1,11 @@
-import type { ElevatedDeck, InteractableProp, Obstacle, ObstacleKind, RampZone } from './types';
+import type {
+  ElevatedDeck,
+  InteractableProp,
+  MapId,
+  Obstacle,
+  ObstacleKind,
+  RampZone,
+} from './types';
 
 export const ARENA_HALF = 120; // 240m x 240m enclosed indoor factory & warehouse (4x previous area)
 export const PLAYABLE_HALF = 117.2;
@@ -100,7 +107,8 @@ export const GHOST_SPAWN_ANCHORS: Point2D[] = [
   { x: -44, z: 102 },
 ];
 
-export function getFloorIndex(y = 0): 0 | 1 {
+export function getFloorIndex(y = 0, mapId: MapId = 'factory'): 0 | 1 {
+  if (mapId === 'ancient_village') return 0;
   return y >= FLOOR_2_Y * 0.5 ? 1 : 0;
 }
 
@@ -116,7 +124,12 @@ export function isPointOnAnyDeck(x: number, z: number): boolean {
 }
 
 /** Compute authoritative ground elevation at (x, z) given current entity elevation */
-export function getElevationAt(x: number, z: number, currentY = 0): number {
+export function getElevationAt(x: number, z: number, currentY = 0, mapId: MapId = 'factory'): number {
+  // Ruined Ancient Chinese Village is a sprawling single-elevation outdoor valley
+  if (mapId === 'ancient_village') {
+    return 0;
+  }
+
   // 1. Check ramps first — smooth linear interpolation from yLow to yHigh
   for (let i = 0; i < RAMP_ZONES.length; i++) {
     const r = RAMP_ZONES[i];
@@ -158,8 +171,11 @@ export function aabbOverlap(
   );
 }
 
-/** Generate a dense, chaotic, 240m x 240m 2-floor abandoned factory & warehouse map */
-export function generateMapObstacles(seed: number): Obstacle[] {
+/** Generate obstacles for the chosen map ('factory' or 'ancient_village') */
+export function generateMapObstacles(seed: number, mapId: MapId = 'factory'): Obstacle[] {
+  if (mapId === 'ancient_village') {
+    return generateAncientVillageObstacles(seed);
+  }
   const rng = createRng(seed);
   const obstacles: Obstacle[] = [];
   let idx = 0;
@@ -407,10 +423,296 @@ export function generateMapObstacles(seed: number): Obstacle[] {
   return obstacles;
 }
 
-/** Generate 12 interactive factory/warehouse props (4 blast shutters, 4 oil braziers, 4 alarm gongs) */
-export function generateMapInteractables(_seed: number): InteractableProp[] {
+/**
+ * Generate a 240m x 240m dilapidated Ancient Chinese Village (破敗古村):
+ * - Central Ancestral Square (clear spawn area) overlooking the ruined Ancestral Hall to the North
+ * - Four village quarters of decaying tile-roofed dwellings, grey-brick courtyard walls,
+ *   stone archways, ancient well, roadside earth-god shrines, weathered gravestones & dead bamboo groves.
+ */
+function generateAncientVillageObstacles(seed: number): Obstacle[] {
+  const rng = createRng(seed ^ 0x51a7c3);
+  const obstacles: Obstacle[] = [];
+  let idx = 0;
+
+  const pushObstacle = (
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    h: number,
+    kind: ObstacleKind,
+    variant = 0,
+  ) => {
+    obstacles.push({ id: `v_obs_${idx++}`, x, z, w, d, h, kind, variant, floor: 0 });
+  };
+
+  // 1. Focal Landmark directly North of spawn (0, 22 -> looking North toward 0, -34):
+  //    The Ruined Ancestral Hall (荒村宗祠) framed by twin Stone Paifang Arch Pillars
+  pushObstacle(0, -40, 18, 10, 8.2, 'ancestral_hall', 0);
+  // Twin weathered village entrance pillars flanking the central northern vista
+  pushObstacle(-9.5, -14, 2.2, 2.2, 5.4, 'village_arch', 0);
+  pushObstacle(9.5, -14, 2.2, 2.2, 5.4, 'village_arch', 1);
+  // Ancient mossy village well off-center in the plaza (never blocking center spawn!)
+  pushObstacle(-11.5, 5.5, 3.2, 3.2, 3.2, 'well', 0);
+  // Weathered guardian stone lion & incense burner east of plaza
+  pushObstacle(11.5, 5.5, 2.6, 2.6, 3.4, 'statue', 0);
+
+  // 2. Four Village Gate Barricade Arch Piers matching the 4 village barricade interactables
+  const gateCenters: Point2D[] = [
+    { x: -46, z: -46 },
+    { x: 46, z: -46 },
+    { x: 46, z: 46 },
+    { x: -46, z: 46 },
+  ];
+  for (let q = 0; q < gateCenters.length; q++) {
+    const gc = gateCenters[q];
+    const horiz = q % 2 === 0;
+    if (horiz) {
+      pushObstacle(gc.x - 4.4, gc.z, 2.2, 2.4, 5.2, 'village_arch', q);
+      pushObstacle(gc.x + 4.4, gc.z, 2.2, 2.4, 5.2, 'village_arch', q);
+    } else {
+      pushObstacle(gc.x, gc.z - 4.4, 2.4, 2.2, 5.2, 'village_arch', q);
+      pushObstacle(gc.x, gc.z + 4.4, 2.4, 2.2, 5.2, 'village_arch', q);
+    }
+  }
+
+  // 3. Curated Inner Village Courtyard Compounds framing the N-S & E-W stone main roads
+  //    (Guarantees dramatic traditional Chinese silhouettes in the first frame & every turn!)
+  const signatureCompounds: Array<[number, number, number, number, number, ObstacleKind, number]> = [
+    // Flanking the Southern approach & central crossroads
+    [-25, 18, 12, 8.5, 5.2, 'village_house', 0],
+    [25, 18, 11.5, 8.5, 5.0, 'village_house', 1],
+    [-26, -18, 11.5, 8.5, 5.2, 'village_house', 2],
+    [26, -18, 12, 8.5, 5.4, 'village_house', 3],
+    // Courtyard walls wrapping inner alleys
+    [-19, 34, 12, 1.5, 3.3, 'village_wall', 0],
+    [19, 34, 12, 1.5, 3.3, 'village_wall', 1],
+    [-38, 18, 1.5, 12, 3.3, 'village_wall', 2],
+    [38, -18, 1.5, 12, 3.3, 'village_wall', 3],
+    // Outer prominent ruined manor houses in each of the four village quarters
+    [-68, -68, 15, 10, 5.8, 'village_house', 0],
+    [-88, -50, 11, 8.5, 5.0, 'village_house', 2],
+    [68, -68, 14.5, 9.5, 5.6, 'village_house', 1],
+    [88, -52, 11, 8.5, 5.0, 'village_house', 3],
+    [68, 68, 15, 10, 5.8, 'village_house', 2],
+    [88, 48, 11, 8.5, 5.0, 'village_house', 0],
+    [-68, 68, 14.5, 9.5, 5.6, 'village_house', 3],
+    [-88, 50, 11, 8.5, 5.0, 'village_house', 1],
+    // Ancestral graveyard ruins & earth-god shrines along outer edges
+    [-64, 18, 5.5, 4.5, 2.8, 'gravestone_cluster', 0],
+    [64, -18, 5.5, 4.5, 2.8, 'gravestone_cluster', 1],
+    [20, -76, 4.6, 4.6, 4.2, 'shrine', 0],
+    [-20, 76, 4.6, 4.6, 4.2, 'shrine', 1],
+  ];
+  for (const [x, z, w, d, h, kind, variant] of signatureCompounds) {
+    pushObstacle(x, z, w, d, h, kind, variant);
+  }
+
+  // Keep village main crossroads (x=0, z=0 corridors), spawn rings, and interactables strictly clear
+  const propZones: Point2D[] = [
+    { x: -28, z: -28 },
+    { x: 28, z: -28 },
+    { x: 28, z: 28 },
+    { x: -28, z: 28 },
+    { x: -34, z: 4 },
+    { x: 34, z: -4 },
+    { x: 4, z: 34 },
+    { x: -4, z: -30 },
+    { x: -46, z: -46 },
+    { x: 46, z: -46 },
+    { x: 46, z: 46 },
+    { x: -46, z: 46 },
+  ];
+
+  const canPlaceVillage = (x: number, z: number, w: number, d: number): boolean => {
+    const marginFromBoundary = 6.5;
+    if (
+      Math.abs(x) + w * 0.5 > PLAYABLE_HALF - marginFromBoundary ||
+      Math.abs(z) + d * 0.5 > PLAYABLE_HALF - marginFromBoundary
+    ) {
+      return false;
+    }
+    // Keep central ancestral plaza & direct N-S/E-W village main road clear (width ~10m)
+    if (Math.abs(x) < 16 && Math.abs(z) < 16) return false;
+    if (Math.abs(x) - w * 0.5 < 5.6 && Math.abs(z) < PLAYABLE_HALF) return false;
+    if (Math.abs(z) - d * 0.5 < 5.6 && Math.abs(x) < PLAYABLE_HALF) return false;
+
+    for (const sp of PLAYER_SPAWN_ZONES) {
+      if (Math.hypot(x - sp.x, z - sp.z) < Math.max(w, d) * 0.5 + 5.2) return false;
+    }
+    for (const gp of GHOST_SPAWN_ANCHORS) {
+      if (Math.hypot(x - gp.x, z - gp.z) < Math.max(w, d) * 0.5 + 4.8) return false;
+    }
+    for (const pz of propZones) {
+      if (Math.hypot(x - pz.x, z - pz.z) < Math.max(w, d) * 0.5 + 4.4) return false;
+    }
+    for (const existing of obstacles) {
+      if (aabbOverlap(x, z, w, d, existing.x, existing.z, existing.w, existing.d, 4.0)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // 4. Procedural Village Dwellings, Cracked Brick Walls, Bamboo Groves, Shrines & Ruined Carts
+  let attempts = 0;
+  let placed = 0;
+  const targetCount = 92;
+  while (placed < targetCount && attempts < 2600) {
+    attempts++;
+    const x = (rng() * 2 - 1) * (PLAYABLE_HALF - 8);
+    const z = (rng() * 2 - 1) * (PLAYABLE_HALF - 8);
+    const roll = rng();
+
+    let kind: ObstacleKind;
+    let w: number;
+    let d: number;
+    let h: number;
+
+    if (roll < 0.30) {
+      // Ruined Ancient Chinese Tile-Roofed Dwelling
+      kind = 'village_house';
+      const wide = rng() < 0.55;
+      const longSide = 8.5 + rng() * 5.0;
+      const shortSide = 6.2 + rng() * 2.6;
+      w = wide ? longSide : shortSide;
+      d = wide ? shortSide : longSide;
+      h = 4.5 + rng() * 1.4;
+    } else if (roll < 0.54) {
+      // Broken Grey-Brick Courtyard Wall with clay tile coping
+      kind = 'village_wall';
+      const horiz = rng() < 0.5;
+      const len = 6.5 + rng() * 8.0;
+      w = horiz ? len : 1.5;
+      d = horiz ? 1.5 : len;
+      h = 2.8 + rng() * 1.0;
+    } else if (roll < 0.70) {
+      // Withered Dark Bamboo & Dead Tree Grove
+      kind = 'bamboo_grove';
+      w = 3.8 + rng() * 2.6;
+      d = 3.8 + rng() * 2.6;
+      h = 5.2 + rng() * 2.4;
+    } else if (roll < 0.81) {
+      // Overgrown Village Graveyard Steles
+      kind = 'gravestone_cluster';
+      w = 4.0 + rng() * 1.8;
+      d = 3.2 + rng() * 1.6;
+      h = 2.2 + rng() * 0.9;
+    } else if (roll < 0.89) {
+      // Abandoned Wooden Ox-Cart & Supply Crates
+      kind = 'crates';
+      w = 3.2 + rng() * 2.0;
+      d = 2.6 + rng() * 1.6;
+      h = 2.0 + rng() * 0.8;
+    } else if (roll < 0.95) {
+      // Roadside Earth-God Mini Shrine (土地廟)
+      kind = 'shrine';
+      w = 3.4;
+      d = 3.2;
+      h = 3.5 + rng() * 0.6;
+    } else {
+      // Ancient Stone Well or Mossy Stone Lantern
+      kind = rng() < 0.5 ? 'well' : 'statue';
+      w = 2.8;
+      d = 2.8;
+      h = 3.0 + rng() * 0.8;
+    }
+
+    const rx = Math.round(x * 10) / 10;
+    const rz = Math.round(z * 10) / 10;
+    const rw = Math.round(w * 10) / 10;
+    const rd = Math.round(d * 10) / 10;
+    const rh = Math.round(h * 10) / 10;
+
+    if (canPlaceVillage(rx, rz, rw, rd)) {
+      pushObstacle(rx, rz, rw, rd, rh, kind, Math.floor(rng() * 4));
+      placed++;
+    }
+  }
+
+  return obstacles;
+}
+
+/** Generate 12 interactive props tailored to the chosen map */
+export function generateMapInteractables(_seed: number, mapId: MapId = 'factory'): InteractableProp[] {
   const props: InteractableProp[] = [];
   let idx = 0;
+
+  if (mapId === 'ancient_village') {
+    // 1. 4 Heavy Timber Village Gate Barricades matching the 4 village archways
+    const gateCenters: Point2D[] = [
+      { x: -46, z: -46 },
+      { x: 46, z: -46 },
+      { x: 46, z: 46 },
+      { x: -46, z: 46 },
+    ];
+    gateCenters.forEach((gc, q) => {
+      const horiz = q % 2 === 0;
+      props.push({
+        id: `prop_${idx++}`,
+        kind: 'barricade',
+        x: gc.x,
+        z: gc.z,
+        w: horiz ? 6.4 : 1.4,
+        d: horiz ? 1.4 : 6.4,
+        yaw: horiz ? 0 : Math.PI / 2,
+        activeTimer: 0,
+        cooldownTimer: 0,
+        stunCharges: 0,
+        floor: 0,
+      });
+    });
+
+    // 2. 4 Ritual Fire Braziers at village inner courtyard junctions
+    const braziers: Point2D[] = [
+      { x: -28, z: -28 },
+      { x: 28, z: -28 },
+      { x: 28, z: 28 },
+      { x: -28, z: 28 },
+    ];
+    braziers.forEach((b, i) => {
+      props.push({
+        id: `prop_${idx++}`,
+        kind: 'brazier',
+        x: b.x,
+        z: b.z,
+        w: 1.5,
+        d: 1.5,
+        yaw: (i * Math.PI) / 4,
+        activeTimer: 0,
+        cooldownTimer: 0,
+        stunCharges: 0,
+        floor: 0,
+      });
+    });
+
+    // 3. 4 Ancestral Temple Bronze Ward Gongs along the village main roads
+    const gongs: Array<{ x: number; z: number; yaw: number }> = [
+      { x: -34, z: 4, yaw: Math.PI / 2 },
+      { x: 34, z: -4, yaw: -Math.PI / 2 },
+      { x: 4, z: 34, yaw: 0 },
+      { x: -4, z: -30, yaw: Math.PI },
+    ];
+    gongs.forEach((g) => {
+      props.push({
+        id: `prop_${idx++}`,
+        kind: 'ward_gong',
+        x: g.x,
+        z: g.z,
+        w: 1.6,
+        d: 1.2,
+        yaw: g.yaw,
+        activeTimer: 0,
+        cooldownTimer: 0,
+        stunCharges: 0,
+        floor: 0,
+      });
+    });
+
+    return props;
+  }
+
+  // Factory map default: 4 blast shutters, 4 oil braziers, 4 alarm gongs
 
   // 1. 4 Heavy Steel Blast-Gate Barricades matching quadrant arch frames
   const quadCenters: Point2D[] = [

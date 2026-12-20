@@ -9,6 +9,9 @@ export interface ProceduralTexturePack {
   woodColor: THREE.CanvasTexture;
   boundaryWard: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
+  villageGroundColor: THREE.CanvasTexture;
+  villageWallColor: THREE.CanvasTexture;
+  villageRoofColor: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -184,6 +187,103 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const contactShadow = new THREE.CanvasTexture(cCanvas);
   contactShadow.needsUpdate = true;
 
+  // 7. Dilapidated Ancient Chinese Village Ground (muddy dark soil, cracked slate flagstones & moss)
+  const [vgCanvas, vgCtx] = makeCanvas(512);
+  vgCtx.fillStyle = '#1b1915';
+  vgCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 420; i++) {
+    const px = (i * 73) % 512;
+    const py = (i * 139) % 512;
+    const rad = 10 + (i % 24);
+    const v = 24 + (i % 18);
+    vgCtx.fillStyle =
+      i % 5 === 0
+        ? `rgba(${v + 4}, ${v + 16}, ${v + 4}, 0.34)` // damp moss patch
+        : `rgba(${v + 10}, ${v + 6}, ${v}, 0.28)`; // muddy earth patch
+    vgCtx.beginPath();
+    vgCtx.ellipse(px, py, rad, rad * 0.72, (i % 7) * 0.45, 0, Math.PI * 2);
+    vgCtx.fill();
+  }
+  // Scattered cracked weathered slate stones & dead twigs
+  for (let i = 0; i < 65; i++) {
+    const sx = (i * 113) % 490;
+    const sy = (i * 191) % 490;
+    const sw = 18 + (i % 28);
+    const sh = 14 + ((i * 3) % 22);
+    const lum = 44 + (i % 20);
+    vgCtx.fillStyle = `rgba(${lum}, ${lum + 2}, ${lum + 5}, 0.55)`;
+    vgCtx.fillRect(sx, sy, sw, sh);
+    vgCtx.strokeStyle = 'rgba(12, 10, 9, 0.7)';
+    vgCtx.lineWidth = 2;
+    vgCtx.strokeRect(sx, sy, sw, sh);
+  }
+  const villageGroundColor = configureTexture(vgCanvas, true, 34, 34, maxAniso);
+
+  // 8. Aged Chinese Grey-Brick & Peeling Lime-Plaster Wall (青磚殘牆)
+  const [vwCanvas, vwCtx] = makeCanvas(512);
+  vwCtx.fillStyle = '#33312e';
+  vwCtx.fillRect(0, 0, 512, 512);
+  const vRows = 12;
+  const vCols = 6;
+  const vbw = 512 / vCols;
+  const vbh = 512 / vRows;
+  for (let r = 0; r < vRows; r++) {
+    const shift = (r % 2) * (vbw * 0.5);
+    for (let c = -1; c <= vCols; c++) {
+      const bx = c * vbw + shift;
+      const by = r * vbh;
+      const shade = 70 + ((r * 23 + c * 41) & 27);
+      vwCtx.fillStyle = `rgb(${shade}, ${shade + 2}, ${shade + 4})`;
+      vwCtx.fillRect(bx + 2, by + 2, vbw - 4, vbh - 4);
+    }
+  }
+  // Peeling yellowed-ash lime plaster patches across mid-upper wall
+  for (let i = 0; i < 18; i++) {
+    const px = (i * 97) % 460;
+    const py = 40 + ((i * 71) % 300);
+    const pw = 65 + (i % 70);
+    const ph = 42 + ((i * 13) % 58);
+    vwCtx.fillStyle = 'rgba(164, 152, 132, 0.42)';
+    vwCtx.fillRect(px, py, pw, ph);
+  }
+  // Damp dark moss/water-stain gradient rising from wall bottom
+  const dampGrad = vwCtx.createLinearGradient(0, 320, 0, 512);
+  dampGrad.addColorStop(0, 'rgba(18, 22, 16, 0)');
+  dampGrad.addColorStop(1, 'rgba(16, 22, 14, 0.72)');
+  vwCtx.fillStyle = dampGrad;
+  vwCtx.fillRect(0, 320, 512, 192);
+  const villageWallColor = configureTexture(vwCanvas, true, 2, 1, maxAniso);
+
+  // 9. Dark Charcoal Chinese Clay Roof Tiles (黛瓦)
+  const [vrCanvas, vrCtx] = makeCanvas(512);
+  vrCtx.fillStyle = '#1b1f27';
+  vrCtx.fillRect(0, 0, 512, 512);
+  const tileCols = 16;
+  const tileRows = 12;
+  const tw = 512 / tileCols;
+  const th = 512 / tileRows;
+  for (let r = 0; r < tileRows; r++) {
+    for (let c = 0; c < tileCols; c++) {
+      const tx = c * tw;
+      const ty = r * th;
+      const shade = 36 + ((r * 11 + c * 17) & 15);
+      vrCtx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
+      vrCtx.fillRect(tx + 2, ty + 2, tw - 4, th - 4);
+      // Curved cylindrical tile highlight ridge
+      vrCtx.fillStyle = 'rgba(130, 148, 172, 0.16)';
+      vrCtx.fillRect(tx + tw * 0.35, ty + 2, 4, th - 4);
+      // Horizontal lip shadow
+      vrCtx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      vrCtx.fillRect(tx, ty + th - 5, tw, 5);
+      // Occasional weathered moss fleck on dilapidated tiles
+      if ((r * 13 + c * 7) % 11 === 0) {
+        vrCtx.fillStyle = 'rgba(52, 74, 48, 0.42)';
+        vrCtx.fillRect(tx + 4, ty + 6, tw - 8, 9);
+      }
+    }
+  }
+  const villageRoofColor = configureTexture(vrCanvas, true, 2, 2, maxAniso);
+
   return {
     groundColor,
     groundBump,
@@ -193,6 +293,9 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     woodColor,
     boundaryWard,
     contactShadow,
+    villageGroundColor,
+    villageWallColor,
+    villageRoofColor,
     dispose: () => {
       groundColor.dispose();
       groundBump.dispose();
@@ -202,6 +305,9 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
       woodColor.dispose();
       boundaryWard.dispose();
       contactShadow.dispose();
+      villageGroundColor.dispose();
+      villageWallColor.dispose();
+      villageRoofColor.dispose();
     },
   };
 }

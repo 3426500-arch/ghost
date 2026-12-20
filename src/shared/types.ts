@@ -1,3 +1,71 @@
+export type MapId = 'factory' | 'ancient_village';
+
+export interface MapMeta {
+  id: MapId;
+  name: string;
+  subtitle: string;
+  desc: string;
+  tags: string[];
+  isOutdoor: boolean;
+  maxFlyY: number;
+}
+
+export const MAP_CATALOG: Record<MapId, MapMeta> = {
+  factory: {
+    id: 'factory',
+    name: '廢棄工廠',
+    subtitle: '雙層封閉倉儲',
+    desc: '陰冷封閉的雙層工業廠房，鋼架天橋、八條斜坡與昏暗紅燈交錯。',
+    tags: ['雙層立體', '室內封閉', '鋼架天橋'],
+    isOutdoor: false,
+    maxFlyY: 10.2,
+  },
+  ancient_village: {
+    id: 'ancient_village',
+    name: '荒村古宅',
+    subtitle: '破敗中國古代村莊',
+    desc: '月夜濃霧籠罩的破敗古村，殘破祠堂、飛簷青磚巷、枯井荒塚與血色燈籠。',
+    tags: ['室外迷霧', '古代村莊', '祠堂巷戰'],
+    isOutdoor: true,
+    maxFlyY: 32,
+  },
+};
+
+export interface DevModeState {
+  enabled: boolean;
+  godMode: boolean;
+  flyMode: boolean;
+  unlimitedItems: boolean;
+  superSpeed: boolean;
+  freezeGhosts: boolean;
+}
+
+export const DEFAULT_DEV_MODE: DevModeState = {
+  enabled: false,
+  godMode: false,
+  flyMode: false,
+  unlimitedItems: false,
+  superSpeed: false,
+  freezeGhosts: false,
+};
+
+export type DevCommand =
+  | {
+      action: 'toggle_flag';
+      flag: 'godMode' | 'flyMode' | 'unlimitedItems' | 'superSpeed' | 'freezeGhosts';
+      value: boolean;
+    }
+  | {
+      action: 'grant_item';
+      itemType: ItemType;
+    }
+  | {
+      action: 'full_restore';
+    }
+  | {
+      action: 'teleport_center';
+    };
+
 export type GhostType = 'A' | 'B' | 'C';
 
 export type PlayerRole = 'human' | 'ghost_A' | 'ghost_B' | 'ghost_C';
@@ -31,7 +99,12 @@ export type ObstacleKind =
   | 'bell_tower_pillar'
   | 'statue'
   | 'well'
-  | 'gravestone_cluster';
+  | 'gravestone_cluster'
+  | 'village_house'
+  | 'village_wall'
+  | 'village_arch'
+  | 'ancestral_hall'
+  | 'bamboo_grove';
 
 export type InteractableKind = 'barricade' | 'brazier' | 'ward_gong';
 
@@ -102,6 +175,8 @@ export interface PlayerInput {
   pitch: number;       // radians
   sprint: boolean;
   crouch: boolean;
+  /** Developer flight vertical axis: +1 ascend, -1 descend, 0 hover */
+  flyAxis?: number;
 }
 
 export interface PlayerState {
@@ -134,6 +209,11 @@ export interface PlayerState {
   sabotagedCount: number;
   lastInputSeq: number;     // last processed client input seq for reconciliation
   teleportSeq: number;      // incremented on server-initiated respawn/swap teleports
+  /** Developer mode active flags synced to client & HUD */
+  devGodMode?: boolean;
+  devFlyMode?: boolean;
+  devUnlimitedItems?: boolean;
+  devSuperSpeed?: boolean;
 }
 
 export interface GhostState {
@@ -250,12 +330,15 @@ export type MatchPhase = 'lobby' | 'playing' | 'victory' | 'defeat';
 
 export interface GameMatchState {
   seed: number;
+  mapId: MapId;
   arenaHalf: number;
   phase: MatchPhase;
   matchDuration: number; // 300s
   timeRemaining: number;
   elapsed: number;
   ghostConfig: GhostConfig;
+  devModeEnabled?: boolean;
+  devFreezeGhosts?: boolean;
   obstacles: Obstacle[];
   interactables: InteractableProp[];
   players: PlayerState[];
@@ -273,6 +356,7 @@ export interface RoomSummary {
   playerCount: number;
   maxPlayers: number;
   phase: MatchPhase;
+  mapId: MapId;
   ghostConfig: GhostConfig;
 }
 
@@ -290,6 +374,8 @@ export interface RoomInfo {
   hostId: string;
   maxPlayers: number;
   phase: MatchPhase;
+  mapId: MapId;
+  devModeEnabled: boolean;
   ghostConfig: GhostConfig;
   seed: number;
   members: LobbyMember[];
@@ -326,10 +412,21 @@ export type ClientMessage =
   | { type: 'add_friend'; targetUid: string }
   | { type: 'invite_friend'; targetUid: string; roomCode: string }
   | { type: 'list_rooms' }
-  | { type: 'create_room'; name: string; ghostConfig?: GhostConfig }
+  | {
+      type: 'create_room';
+      name: string;
+      ghostConfig?: GhostConfig;
+      mapId?: MapId;
+      devModeEnabled?: boolean;
+    }
   | { type: 'join_room'; code: string; name: string }
   | { type: 'leave_room' }
-  | { type: 'update_config'; ghostConfig: GhostConfig }
+  | {
+      type: 'update_config';
+      ghostConfig: GhostConfig;
+      mapId?: MapId;
+      devModeEnabled?: boolean;
+    }
   | { type: 'set_role'; role: PlayerRole }
   | { type: 'start_match' }
   | { type: 'restart_match' }
@@ -337,6 +434,7 @@ export type ClientMessage =
   | { type: 'use_item'; slotIndex: number }
   | { type: 'drop_item'; slotIndex: number }
   | { type: 'interact' }
+  | { type: 'dev_command'; command: DevCommand }
   | { type: 'ping'; t: number };
 
 export type ServerMessage =
@@ -355,6 +453,7 @@ export type ServerMessage =
       timeRemaining: number;
       elapsed: number;
       phase: MatchPhase;
+      devFreezeGhosts?: boolean;
       players: PlayerState[];
       ghosts: GhostState[];
       items: MapItem[];

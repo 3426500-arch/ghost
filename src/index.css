@@ -9,7 +9,7 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0b0f16;
+    background-color: #070608;
     color: #ebe5d9;
     font-family: "Plus Jakarta Sans", "Noto Sans TC", system-ui, -apple-system, sans-serif;
   }
@@ -30,8 +30,48 @@
 
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid #e5a446;
+  outline: 2px solid #c98236;
   outline-offset: 2px;
+}
+
+/* Weathered horror altar surface & recessed soot wells */
+.horror-chamber-panel {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(127, 29, 29, 0.16) 0%, transparent 58%),
+    linear-gradient(180deg, rgba(16, 11, 12, 0.96) 0%, rgba(9, 7, 9, 0.97) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(186, 146, 102, 0.22),
+    inset 0 -18px 36px rgba(0, 0, 0, 0.78),
+    0 28px 72px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(138, 92, 66, 0.28);
+}
+
+.horror-chamber-panel-crimson {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(159, 18, 57, 0.2) 0%, transparent 56%),
+    linear-gradient(180deg, rgba(17, 10, 12, 0.96) 0%, rgba(8, 6, 8, 0.97) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(190, 62, 82, 0.24),
+    inset 0 -18px 36px rgba(0, 0, 0, 0.8),
+    0 28px 72px rgba(0, 0, 0, 0.88),
+    0 0 0 1px rgba(136, 40, 56, 0.34);
+}
+
+.horror-ink-well {
+  background: linear-gradient(180deg, rgba(8, 6, 7, 0.94) 0%, rgba(13, 9, 10, 0.9) 100%);
+  border: 1px solid rgba(154, 122, 92, 0.2);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.72);
+}
+
+.horror-blood-rule {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(127, 29, 29, 0.12) 0%,
+    rgba(159, 18, 57, 0.58) 25%,
+    rgba(186, 148, 104, 0.34) 55%,
+    rgba(127, 29, 29, 0.14) 100%
+  );
 }
 
 @keyframes lantern-flicker {
@@ -76,10 +116,30 @@ input:focus-visible {
   }
 }
 
+@keyframes mist-breathe {
+  0%, 100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.68;
+  }
+}
+
 .lantern-ambient-glow {
   animation: lantern-flicker 3.6s ease-in-out infinite;
 }
 
 .lantern-snuff-glow {
   animation: lantern-snuff 420ms ease-out forwards;
+}
+
+.eerie-mist-pulse {
+  animation: mist-breathe 6.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lantern-ambient-glow,
+  .eerie-mist-pulse {
+    animation: none;
+  }
 }
