@@ -46,15 +46,19 @@ export const GHOST_CATCH_COOLDOWN = 5.0; // 5s pause after catching a player
 export const GHOST_CATCH_DISTANCE = 1.45;
 export const PLAYER_RESPAWN_INVULN = 3.0;
 
-// Jump & Falling Gravity Physics (realistic airborne fall time from 2F/3F ledges & windows!)
-export const PLAYER_JUMP_VELOCITY = 6.6;
-export const PLAYER_GRAVITY = 14.5;
-export const PLAYER_TERMINAL_FALL = -18.0;
+// Jump & Falling Gravity Physics (snappy apex with faster downward fall back to ground)
+export const PLAYER_JUMP_VELOCITY = 7.4;
+export const PLAYER_GRAVITY = 19.5;
+export const PLAYER_FALL_GRAVITY_MULT = 1.85;
+export const PLAYER_TERMINAL_FALL = -28.0;
+
+// Stamina recovery delay after full depletion (must stop moving for 2 seconds)
+export const STAMINA_EXHAUST_RECOVERY_DELAY = 2.0;
 
 // Photography & Malice Breach Constants
 export const PHOTO_RANGE = 13.0;
 export const PHOTO_HALF_FOV = Math.PI / 4.2; // ~43 deg half cone
-export const PHOTO_COOLDOWN = 2.0;
+export const PHOTO_COOLDOWN = 10.0;
 export const PHOTO_FLINCH_STUN = 1.0;
 export const BREACH_SEAL_RADIUS = 3.6;
 export const REMNANT_PICKUP_RADIUS = 1.9;
@@ -212,6 +216,8 @@ export function createMatchState(params: {
       alive: true,
       connected: true,
       stamina: 100,
+      staminaExhausted: false,
+      staminaIdleTimer: 0,
       isMoving: false,
       isSprinting: false,
       isCrouching: false,
@@ -582,6 +588,10 @@ export function activatePlayerItem(
   if (itemType === 'speed') {
     player.speedBoostTimer = SPEED_ITEM_DURATION;
     player.stamina = Math.min(100, player.stamina + 40);
+    if (player.stamina > 0) {
+      player.staminaExhausted = false;
+      player.staminaIdleTimer = 0;
+    }
   } else if (itemType === 'stealth') {
     player.stealthTimer = STEALTH_ITEM_DURATION;
     player.cursedTimer = 0; // Stealth talisman cleanses acoustic curse
@@ -1070,6 +1080,8 @@ export function applyDevCommand(
       player.devSuperSpeed = Boolean(command.value);
       if (player.devSuperSpeed) {
         player.stamina = 100;
+        player.staminaExhausted = false;
+        player.staminaIdleTimer = 0;
       }
     }
     return events;
@@ -1115,6 +1127,8 @@ export function applyDevCommand(
     player.alive = true;
     player.lives = player.maxLives;
     player.stamina = 100;
+    player.staminaExhausted = false;
+    player.staminaIdleTimer = 0;
     player.cursedTimer = 0;
     player.slowTimer = 0;
     player.blindTimer = 0;
@@ -1146,6 +1160,8 @@ export function stepSinglePlayerMotion(
     | 'yaw'
     | 'pitch'
     | 'stamina'
+    | 'staminaExhausted'
+    | 'staminaIdleTimer'
     | 'speedBoostTimer'
     | 'slowTimer'
     | 'stealthTimer'
@@ -1175,18 +1191,42 @@ export function stepSinglePlayerMotion(
   const isFlying = Boolean(player.devFlyMode);
   const isSuper = Boolean(player.devSuperSpeed);
   const isCrouching = !isFlying && Boolean(inp?.crouch);
+  const isExhausted = Boolean(player.staminaExhausted) && !isSuper;
   const wantsSprint =
     Boolean(inp?.sprint) &&
     !isCrouching &&
     (isSuper || player.slowTimer <= 0) &&
     wantsMove &&
-    (isSuper || player.stamina > 3);
+    (isSuper || (!isExhausted && player.stamina > 0));
 
   if (isSuper) {
     player.stamina = 100;
+    player.staminaExhausted = false;
+    player.staminaIdleTimer = 0;
   } else if (wantsSprint && player.speedBoostTimer <= 0 && !isFlying) {
     player.stamina = Math.max(0, player.stamina - 24 * dt);
+    if (player.stamina <= 0) {
+      player.stamina = 0;
+      player.staminaExhausted = true;
+      player.staminaIdleTimer = 0;
+    }
+  } else if (player.staminaExhausted) {
+    if (!wantsMove) {
+      const nextIdle = (player.staminaIdleTimer ?? 0) + dt;
+      if (nextIdle >= STAMINA_EXHAUST_RECOVERY_DELAY) {
+        player.staminaExhausted = false;
+        player.staminaIdleTimer = 0;
+        player.stamina = Math.min(100, player.stamina + 20 * dt);
+      } else {
+        player.staminaIdleTimer = nextIdle;
+        player.stamina = 0;
+      }
+    } else {
+      player.staminaIdleTimer = 0;
+      player.stamina = 0;
+    }
   } else {
+    player.staminaIdleTimer = 0;
     player.stamina = Math.min(100, player.stamina + (wantsMove ? 11 : 20) * dt);
   }
 
@@ -1266,7 +1306,8 @@ export function stepSinglePlayerMotion(
     // stepping off ANY elevated floor, catwalk, or 3F window MUST obey true gravity acceleration!
     const snapDownRamp = onRamp && vy <= 0 && prevY > groundY && prevY - groundY <= 0.65;
     if (vy > 0 || (!snapDownRamp && prevY > groundY + 0.18)) {
-      vy = Math.max(PLAYER_TERMINAL_FALL, vy - PLAYER_GRAVITY * dt);
+      const gravity = vy > 0 ? PLAYER_GRAVITY : PLAYER_GRAVITY * PLAYER_FALL_GRAVITY_MULT;
+      vy = Math.max(PLAYER_TERMINAL_FALL, vy - gravity * dt);
       let nextY = prevY + vy * dt;
       const landGroundY = getElevationAt(player.x, player.z, nextY, mapId);
       if (nextY <= landGroundY) {
@@ -1753,6 +1794,8 @@ export function stepMatchSimulation(
             player.z = respawnPos.z;
             player.teleportSeq += 1;
             player.stamina = 100;
+            player.staminaExhausted = false;
+            player.staminaIdleTimer = 0;
             player.respawnInvulnTimer = PLAYER_RESPAWN_INVULN;
             events.push({
               kind: 'caught',

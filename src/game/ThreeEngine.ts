@@ -163,7 +163,7 @@ export class ThreeGameEngine {
   // Ambient dust motes
   private dustPoints: THREE.Points;
 
-  // Atmospheric darkness & flashlight rig
+  // Atmospheric darkness, handheld lantern & ghost vision rig
   private fog: THREE.FogExp2;
   private hemiLight: THREE.HemisphereLight;
   private bellLight: THREE.PointLight;
@@ -171,6 +171,28 @@ export class ThreeGameEngine {
   private playerFlashlight: THREE.SpotLight;
   private playerFlashlightTarget: THREE.Object3D;
   private dirLight: THREE.DirectionalLight;
+
+  // First-person left-hand lantern viewmodel (rendered in second pass so it never clips walls)
+  private viewmodelScene: THREE.Scene;
+  private viewmodelCamera: THREE.PerspectiveCamera;
+  private lanternRoot: THREE.Group;
+  private lanternBodyPivot: THREE.Group;
+  private lanternFlameCore!: THREE.Mesh;
+  private lanternFlameInner!: THREE.Mesh;
+  private lanternGlassMat!: THREE.MeshStandardMaterial;
+  private lanternFlameMat!: THREE.MeshBasicMaterial;
+  private lanternVmLight!: THREE.PointLight;
+  private lanternGeometries: THREE.BufferGeometry[] = [];
+  private lanternMaterials: THREE.Material[] = [];
+  private lanternFactor = 1.0;
+  private lanternTargetFactor = 1.0;
+  private lanternNextDipAt = 4.2;
+  private lanternDipUntil = 0;
+  private lanternSwayX = 0;
+  private lanternSwayY = 0;
+  private lanternLastYaw = 0;
+  private lanternLastPitch = 0;
+  private _vmHasPrevAngles = false;
 
   // Authoritative state mirror
   private mode: 'tour' | 'playing' | 'paused' | 'gameover' = 'tour';
@@ -207,6 +229,8 @@ export class ThreeGameEngine {
     yaw: 0,
     pitch: 0,
     stamina: 100,
+    staminaExhausted: false,
+    staminaIdleTimer: 0,
     speedBoostTimer: 0,
     slowTimer: 0,
     stealthTimer: 0,
@@ -343,8 +367,9 @@ export class ThreeGameEngine {
     this.bellLight.position.set(0, 8.2, 0);
     this.scene.add(this.bellLight);
 
-    // Tight horror visibility: shorter handheld lantern & narrower flashlight beam
-    this.playerLanternLight = new THREE.PointLight(0xffb566, 3.0, 6.2, 1.9);
+    this.renderer.autoClear = false;
+    // Handheld omnidirectional warm lantern (survivors) + SpotLight (reserved for ghost players)
+    this.playerLanternLight = new THREE.PointLight(0xffbe6f, 38, 28, 1.25);
     this.playerLanternLight.position.set(0, 2, 14);
     this.scene.add(this.playerLanternLight);
 
@@ -352,10 +377,18 @@ export class ThreeGameEngine {
     this.playerFlashlightTarget.position.set(0, 1.5, 0);
     this.scene.add(this.playerFlashlightTarget);
 
-    this.playerFlashlight = new THREE.SpotLight(0xffe9c4, 42, 23, Math.PI / 5.8, 0.68, 1.65);
+    this.playerFlashlight = new THREE.SpotLight(0xffe9c4, 0, 24, Math.PI / 5.4, 0.65, 1.55);
     this.playerFlashlight.position.set(0, 2, 14);
     this.playerFlashlight.target = this.playerFlashlightTarget;
     this.scene.add(this.playerFlashlight);
+
+    // Build first-person left-hand handheld lantern viewmodel scene
+    this.viewmodelScene = new THREE.Scene();
+    this.viewmodelCamera = new THREE.PerspectiveCamera(58, w / h, 0.05, 12);
+    this.lanternRoot = new THREE.Group();
+    this.lanternBodyPivot = new THREE.Group();
+    this.buildLanternViewmodel();
+    this.viewmodelScene.add(this.lanternRoot);
 
     // Procedural textures
     this.textures = createProceduralTextures(this.renderer);
@@ -421,7 +454,7 @@ export class ThreeGameEngine {
 
     // Render first frame immediately so the 3D scene paints at t=0ms
     this.updateTourCamera(0);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
 
     // Start loop
     this.lastTime = performance.now();
@@ -437,9 +470,9 @@ export class ThreeGameEngine {
       this.scene.environmentIntensity = 0.24;
       this.hemiLight.color.setHex(0x4b688f);
       this.hemiLight.groundColor.setHex(0x16120e);
-      this.hemiLight.intensity = 0.56;
+      this.hemiLight.intensity = 0.54;
       this.dirLight.color.setHex(0x8fa9cc);
-      this.dirLight.intensity = 0.72;
+      this.dirLight.intensity = 0.68;
       this.dirLight.position.set(-36, 78, -72);
       this.bellLight.color.setHex(0xd97706);
       this.bellLight.position.set(0, 5.2, 12);
@@ -448,17 +481,217 @@ export class ThreeGameEngine {
       const sky = 0x04060a;
       (this.scene.background as THREE.Color).setHex(sky);
       this.fog.color.setHex(sky);
-      this.fog.density = 0.044;
-      this.scene.environmentIntensity = 0.18;
-      this.hemiLight.color.setHex(0x233046);
-      this.hemiLight.groundColor.setHex(0x0b0908);
-      this.hemiLight.intensity = 0.16;
-      this.dirLight.color.setHex(0x566f94);
-      this.dirLight.intensity = 0.24;
+      this.fog.density = 0.036;
+      this.scene.environmentIntensity = 0.2;
+      this.hemiLight.color.setHex(0x2d3e58);
+      this.hemiLight.groundColor.setHex(0x120e0b);
+      this.hemiLight.intensity = 0.24;
+      this.dirLight.color.setHex(0x647ea3);
+      this.dirLight.intensity = 0.28;
       this.dirLight.position.set(36, 58, 28);
       this.bellLight.color.setHex(0xd97706);
       this.bellLight.position.set(0, 8.2, 0);
       this.bellLight.distance = 22;
+    }
+  }
+
+  private buildLanternViewmodel(): void {
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      this.lanternGeometries.push(g);
+      return g;
+    };
+    const trackMat = <T extends THREE.Material>(m: T): T => {
+      this.lanternMaterials.push(m);
+      return m;
+    };
+
+    // Soft ambient + cool moonlight rim + warm core light inside viewmodel scene
+    const vmAmb = new THREE.AmbientLight(0x4d5d73, 0.72);
+    this.viewmodelScene.add(vmAmb);
+    const vmRim = new THREE.DirectionalLight(0x7d99c2, 0.65);
+    vmRim.position.set(-1.6, 1.8, 1.2);
+    this.viewmodelScene.add(vmRim);
+
+    const brassMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xb0894c,
+        metalness: 0.78,
+        roughness: 0.34,
+      }),
+    );
+    const darkIronMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x262930,
+        metalness: 0.68,
+        roughness: 0.48,
+      }),
+    );
+    const sleeveMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x23262e,
+        metalness: 0.05,
+        roughness: 0.9,
+      }),
+    );
+    const cuffMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b3530,
+        metalness: 0.08,
+        roughness: 0.85,
+      }),
+    );
+    const gloveMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1b1918,
+        metalness: 0.08,
+        roughness: 0.72,
+      }),
+    );
+    this.lanternGlassMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xffd594,
+        emissive: 0xff9f38,
+        emissiveIntensity: 1.55,
+        roughness: 0.16,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+    this.lanternFlameMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfff3c4,
+      }),
+    );
+    const flameOuterMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff9d2e,
+        transparent: true,
+        opacity: 0.86,
+      }),
+    );
+
+    // Position the lantern rig on the right edge of the first-person viewport
+    this.lanternRoot.position.set(0.56, -0.42, -0.92);
+    this.lanternRoot.rotation.set(0.05, -0.24, 0.04);
+
+    // Right forearm coat sleeve entering from bottom-right
+    const sleeve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.072, 0.095, 0.56, 12)), sleeveMat);
+    sleeve.position.set(0.18, -0.14, 0.14);
+    sleeve.rotation.set(0.55, -0.22, 0.98);
+    this.lanternRoot.add(sleeve);
+
+    const cuff = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.078, 0.076, 0.055, 12)), cuffMat);
+    cuff.position.set(0.02, 0.01, 0.05);
+    cuff.rotation.set(0.55, -0.22, 0.98);
+    this.lanternRoot.add(cuff);
+
+    // Gloved hand gripping the lantern bail handle
+    const palm = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.075, 0.09)), gloveMat);
+    palm.position.set(-0.03, 0.055, 0.0);
+    palm.rotation.set(0.1, -0.15, 0.18);
+    this.lanternRoot.add(palm);
+
+    const gripBar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.014, 0.014, 0.13, 10)), brassMat);
+    gripBar.rotation.z = Math.PI * 0.5;
+    gripBar.position.set(-0.025, 0.055, 0.0);
+    this.lanternRoot.add(gripBar);
+
+    // Swinging lantern body hangs directly beneath the gloved grip pivot
+    this.lanternBodyPivot.position.set(-0.025, 0.048, 0.0);
+    this.lanternRoot.add(this.lanternBodyPivot);
+
+    // Bail wire handle arc
+    const bail = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.115, 0.0085, 8, 20, Math.PI)),
+      darkIronMat,
+    );
+    bail.position.set(0, -0.105, 0);
+    this.lanternBodyPivot.add(bail);
+
+    // Top hanging loop & vented chimney cap
+    const topRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.024, 0.006, 8, 14)), brassMat);
+    topRing.position.set(0, -0.095, 0);
+    topRing.rotation.y = Math.PI * 0.5;
+    this.lanternBodyPivot.add(topRing);
+
+    const chimney = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.048, 0.068, 0.095, 12)), darkIronMat);
+    chimney.position.set(0, -0.155, 0);
+    this.lanternBodyPivot.add(chimney);
+
+    const hood = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.145, 0.068, 14)), brassMat);
+    hood.position.set(0, -0.215, 0);
+    this.lanternBodyPivot.add(hood);
+
+    const capRim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.132, 0.136, 0.02, 14)), darkIronMat);
+    capRim.position.set(0, -0.252, 0);
+    this.lanternBodyPivot.add(capRim);
+
+    // Amber glowing glass globe
+    const globe = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.098, 0.088, 0.21, 16, 1, false)),
+      this.lanternGlassMat,
+    );
+    globe.position.set(0, -0.365, 0);
+    this.lanternBodyPivot.add(globe);
+
+    // Flame outer glow + inner bright wick core
+    this.lanternFlameCore = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.032, 0.095, 8)), flameOuterMat);
+    this.lanternFlameCore.position.set(0, -0.375, 0);
+    this.lanternBodyPivot.add(this.lanternFlameCore);
+
+    this.lanternFlameInner = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.018, 8, 8)),
+      this.lanternFlameMat,
+    );
+    this.lanternFlameInner.scale.set(0.85, 1.5, 0.85);
+    this.lanternFlameInner.position.set(0, -0.392, 0);
+    this.lanternBodyPivot.add(this.lanternFlameInner);
+
+    // Four thin iron protective cage struts
+    for (let i = 0; i < 4; i++) {
+      const ang = (i * Math.PI) / 2 + Math.PI / 4;
+      const strut = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.0065, 0.0065, 0.23, 6)), darkIronMat);
+      strut.position.set(Math.cos(ang) * 0.114, -0.365, Math.sin(ang) * 0.114);
+      this.lanternBodyPivot.add(strut);
+    }
+
+    // Middle brass guard band
+    const midRing = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.114, 0.0055, 6, 18)), brassMat);
+    midRing.rotation.x = Math.PI * 0.5;
+    midRing.position.set(0, -0.365, 0);
+    this.lanternBodyPivot.add(midRing);
+
+    // Oil reservoir base & bottom flange
+    const baseTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.118, 0.132, 0.045, 14)), brassMat);
+    baseTop.position.set(0, -0.49, 0);
+    this.lanternBodyPivot.add(baseTop);
+
+    const reservoir = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.132, 0.145, 0.068, 14)),
+      darkIronMat,
+    );
+    reservoir.position.set(0, -0.542, 0);
+    this.lanternBodyPivot.add(reservoir);
+
+    const baseFoot = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.15, 0.154, 0.018, 14)), brassMat);
+    baseFoot.position.set(0, -0.582, 0);
+    this.lanternBodyPivot.add(baseFoot);
+
+    // Warm local light illuminating the sleeve, iron cage, and brass rim
+    this.lanternVmLight = new THREE.PointLight(0xffb55a, 1.8, 1.8, 1.6);
+    this.lanternVmLight.position.set(0, -0.36, 0.04);
+    this.lanternBodyPivot.add(this.lanternVmLight);
+  }
+
+  private renderFrame(): void {
+    this.renderer.clear();
+    this.renderer.render(this.scene, this.camera);
+    const showLantern =
+      (this.mode === 'playing' || this.mode === 'paused') && !this.localIsGhost && this.localAlive;
+    if (showLantern) {
+      this.renderer.clearDepth();
+      this.renderer.render(this.viewmodelScene, this.viewmodelCamera);
     }
   }
 
@@ -590,6 +823,8 @@ export class ThreeGameEngine {
         yaw: me.yaw,
         pitch: 0,
         stamina: me.stamina,
+        staminaExhausted: Boolean(me.staminaExhausted),
+        staminaIdleTimer: me.staminaIdleTimer ?? 0,
         speedBoostTimer: me.speedBoostTimer,
         slowTimer: me.slowTimer,
         stealthTimer: me.stealthTimer,
@@ -605,6 +840,11 @@ export class ThreeGameEngine {
       this.localPitch = 0;
       this.localAlive = me.alive;
       this.localEyeY = EYE_HEIGHT_STAND;
+      this.lanternFactor = 1.0;
+      this.lanternTargetFactor = 1.0;
+      this.lanternDipUntil = 0;
+      this.lanternNextDipAt = performance.now() * 0.001 + 4.2 + Math.random() * 3.0;
+      this._vmHasPrevAngles = false;
     }
 
     this.applySnapshot(
@@ -620,18 +860,29 @@ export class ThreeGameEngine {
       match.escapeRift ?? null,
     );
 
-    // Immediately snap camera & flashlight to local spawn pose and render first frame of the new map
+    // Immediately snap camera & lantern/ghost light to local spawn pose and render first frame of the new map
     const camY = this.localY + this.localEyeY;
     this.camera.position.set(this.localX, camY, this.localZ);
     this._euler.set(this.localPitch, this.localYaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(this._euler);
     this.camera.getWorldDirection(this._lookDir);
-    this.playerLanternLight.position.set(this.localX, camY + 0.15, this.localZ);
-    this.playerFlashlight.position.set(this.localX, camY - 0.08, this.localZ);
-    this.playerFlashlightTarget.position
-      .copy(this.playerFlashlight.position)
-      .addScaledVector(this._lookDir, 12);
-    this.renderer.render(this.scene, this.camera);
+    if (this.localIsGhost) {
+      this.playerLanternLight.position.set(this.localX, camY + 0.15, this.localZ);
+      this.playerFlashlight.position.set(this.localX, camY - 0.08, this.localZ);
+      this.playerFlashlightTarget.position
+        .copy(this.playerFlashlight.position)
+        .addScaledVector(this._lookDir, 12);
+    } else {
+      const sinY = Math.sin(this.localYaw);
+      const cosY = Math.cos(this.localYaw);
+      this.playerLanternLight.position.set(
+        this.localX + cosY * 0.42 - sinY * 0.36,
+        camY - 0.14,
+        this.localZ - sinY * 0.42 - cosY * 0.36,
+      );
+      this.playerFlashlight.intensity = 0;
+    }
+    this.renderFrame();
   }
 
   public applySnapshot(
@@ -765,6 +1016,8 @@ export class ThreeGameEngine {
         this.localMotion.z = me.z;
         this.localMotion.vy = me.vy ?? 0;
         this.localMotion.stamina = me.stamina;
+        this.localMotion.staminaExhausted = Boolean(me.staminaExhausted);
+        this.localMotion.staminaIdleTimer = me.staminaIdleTimer ?? 0;
         this.prevSimX = me.x;
         this.prevSimY = me.y ?? 0;
         this.prevSimZ = me.z;
@@ -796,6 +1049,8 @@ export class ThreeGameEngine {
             z: me.z,
             vy: me.vy ?? 0,
             stamina: me.stamina,
+            staminaExhausted: Boolean(me.staminaExhausted),
+            staminaIdleTimer: me.staminaIdleTimer ?? 0,
           };
           const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
           for (const entry of this.pendingInputs) {
@@ -815,6 +1070,8 @@ export class ThreeGameEngine {
           this.localMotion.z = replayState.z;
           this.localMotion.vy = replayState.vy ?? 0;
           this.localMotion.stamina = replayState.stamina;
+          this.localMotion.staminaExhausted = Boolean(replayState.staminaExhausted);
+          this.localMotion.staminaIdleTimer = replayState.staminaIdleTimer ?? 0;
           this.prevSimX = replayState.x;
           this.prevSimY = replayState.y;
           this.prevSimZ = replayState.z;
@@ -834,6 +1091,8 @@ export class ThreeGameEngine {
           }
         } else {
           this.localMotion.stamina = me.stamina;
+          this.localMotion.staminaExhausted = Boolean(me.staminaExhausted);
+          this.localMotion.staminaIdleTimer = me.staminaIdleTimer ?? 0;
         }
       }
     }
@@ -957,9 +1216,10 @@ export class ThreeGameEngine {
       }
     }
 
-    // Sync Malice Breaches (惡念缺口)
+    // Sync Malice Breaches (惡念缺口) — sealed breaches disappear cleanly once resolved
     const activeBreachIds = new Set<string>();
     for (const b of this.serverBreaches) {
+      if (b.sealed) continue;
       activeBreachIds.add(b.id);
       let mesh = this.breachMeshes.get(b.id);
       if (!mesh) {
@@ -968,7 +1228,7 @@ export class ThreeGameEngine {
         this.scene.add(mesh);
         this.breachMeshes.set(b.id, mesh);
       }
-      mesh.userData.sealed = b.sealed;
+      mesh.userData.sealed = false;
     }
     for (const [id, mesh] of this.breachMeshes.entries()) {
       if (!activeBreachIds.has(id)) {
@@ -1207,7 +1467,7 @@ export class ThreeGameEngine {
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
       !crouch &&
       (this.localMotion.devSuperSpeed || !this.localSlow) &&
-      (this.localMotion.devSuperSpeed || this.localMotion.stamina > 3);
+      (this.localMotion.devSuperSpeed || (!this.localMotion.staminaExhausted && this.localMotion.stamina > 0));
     return {
       moveForward: fwd,
       moveRight: right,
@@ -1310,6 +1570,8 @@ export class ThreeGameEngine {
     const h = Math.max(1, this.container.clientHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.viewmodelCamera.aspect = w / h;
+    this.viewmodelCamera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
   }
 
@@ -1359,7 +1621,7 @@ export class ThreeGameEngine {
     }
 
     this.updateSceneVisuals(dt, now * 0.001);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
     this.scheduleNextTick();
   };
 
@@ -1397,7 +1659,7 @@ export class ThreeGameEngine {
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
       !crouch &&
       (this.localMotion.devSuperSpeed || !this.localSlow) &&
-      (this.localMotion.devSuperSpeed || this.localMotion.stamina > 3);
+      (this.localMotion.devSuperSpeed || (!this.localMotion.staminaExhausted && this.localMotion.stamina > 0));
 
     // Smoothly decay any minor reconciliation offset so camera never snaps backward
     this.visualOffsetX = THREE.MathUtils.damp(this.visualOffsetX, 0, 14, dt);
@@ -1517,14 +1779,24 @@ export class ThreeGameEngine {
       this.camera.position.set(this.localX, camY, this.localZ);
       this._euler.set(this.localPitch + shakePitch, this.localYaw + shakeYaw, 0, 'YXZ');
       this.camera.quaternion.setFromEuler(this._euler);
-      this.playerLanternLight.position.set(this.localX, this.localY + this.localEyeY + 0.15, this.localZ);
 
-      // Update first-person flashlight SpotLight position & aim
-      this.camera.getWorldDirection(this._lookDir);
-      this.playerFlashlight.position.set(this.localX, this.localY + this.localEyeY - 0.08, this.localZ);
-      this.playerFlashlightTarget.position
-        .copy(this.playerFlashlight.position)
-        .addScaledVector(this._lookDir, 12);
+      if (this.localIsGhost) {
+        this.playerLanternLight.position.set(this.localX, this.localY + this.localEyeY + 0.15, this.localZ);
+        this.camera.getWorldDirection(this._lookDir);
+        this.playerFlashlight.position.set(this.localX, this.localY + this.localEyeY - 0.08, this.localZ);
+        this.playerFlashlightTarget.position
+          .copy(this.playerFlashlight.position)
+          .addScaledVector(this._lookDir, 12);
+      } else {
+        // Omnidirectional handheld lantern held in the player's right hand (forward-right offset)
+        const sinY = Math.sin(this.localYaw + shakeYaw);
+        const cosY = Math.cos(this.localYaw + shakeYaw);
+        this.playerLanternLight.position.set(
+          this.localX + cosY * 0.42 - sinY * 0.36,
+          camY - 0.14,
+          this.localZ - sinY * 0.42 - cosY * 0.36,
+        );
+      }
     } else {
       // Spectator mode: smoothly orbit above a surviving teammate (or central hall)
       const aliveMate = this.serverPlayers.find((p) => p.alive);
@@ -1538,6 +1810,7 @@ export class ThreeGameEngine {
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.min(11.2, ty + 6.5), 4, dt);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, sz, 4, dt);
       this.camera.lookAt(tx, ty + 1.4, tz);
+      this.playerLanternLight.position.copy(this.camera.position);
       this.playerFlashlight.position.copy(this.camera.position);
       this.playerFlashlightTarget.position.set(tx, ty + 1.4, tz);
     }
@@ -1583,6 +1856,7 @@ export class ThreeGameEngine {
       if (this.localAlive && !this.localIsGhost) {
         let bestBreachDist = BREACH_SEAL_RADIUS + 0.5;
         for (const b of this.serverBreaches) {
+          if (b.sealed) continue;
           if (Math.abs(b.y - this.localY) > 2.6) continue;
           const d = Math.hypot(b.x - this.localX, b.z - this.localZ);
           if (d <= bestBreachDist) {
@@ -1961,36 +2235,114 @@ export class ThreeGameEngine {
     }
     this.bellLight.intensity = 15 + Math.sin(elapsedSec * 7.3) * 2.2 + Math.cos(elapsedSec * 13.1) * 1.1;
 
-    // Flashlight horror flicker + camera shutter flash + tighter dynamic horror fog
+    // Handheld lantern lighting, occasional sudden dimming, dynamic visibility range & viewmodel sway
     const danger = this.mode === 'playing' ? this.localNearestDanger : 999;
     const berserk = this.mode === 'playing' && this.localAnyBerserk;
-    const baseIntensity = this.localIsGhost ? 58 : 42;
+    const villageOutdoor = this.currentMapId === 'ancient_village';
+    let flashBoost = 0;
     if (this.photoFlashTimer > 0) {
       this.photoFlashTimer = Math.max(0, this.photoFlashTimer - dt);
-      this.playerFlashlight.intensity = baseIntensity + (this.photoFlashTimer / 0.22) * 145;
-    } else if (!this.localIsGhost && (danger < 11 || berserk)) {
-      const flick = Math.sin(elapsedSec * 37) * Math.sin(elapsedSec * 19.3);
-      const minInt = danger < 6.5 ? 6 : 20;
-      this.playerFlashlight.intensity = flick > 0.42 ? minInt : baseIntensity;
-    } else {
-      this.playerFlashlight.intensity = baseIntensity;
+      flashBoost = this.photoFlashTimer / 0.22;
     }
-    const villageOutdoor = this.currentMapId === 'ancient_village';
-    const baseFog = villageOutdoor
-      ? this.localMotion.devFlyMode && this.localY > 4
-        ? 0.011
-        : 0.028
-      : 0.044;
-    const targetFogDensity = this.localIsGhost
-      ? this.localGhostType === 'C' && !this.localGhostMotion.berserk
-        ? baseFog * 0.72
-        : baseFog * 0.9
-      : berserk
-        ? baseFog * 1.24
-        : danger < 12
-          ? baseFog * 1.16
-          : baseFog;
-    this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFogDensity, 3, dt);
+
+    if (this.localIsGhost) {
+      const ghostFlashBase = 58;
+      this.playerFlashlight.intensity = ghostFlashBase + flashBoost * 120;
+      this.playerLanternLight.intensity = 14;
+      this.playerLanternLight.distance = 22;
+      const baseFog = villageOutdoor
+        ? this.localMotion.devFlyMode && this.localY > 4
+          ? 0.011
+          : 0.028
+        : 0.04;
+      const targetFog =
+        this.localGhostType === 'C' && !this.localGhostMotion.berserk ? baseFog * 0.72 : baseFog * 0.9;
+      this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFog, 3, dt);
+    } else if (this.mode === 'playing' && this.localAlive) {
+      // No forward flashlight beam for human survivors — all light comes from the left-hand lantern
+      this.playerFlashlight.intensity = 0;
+
+      // Occasional sudden lantern dips even with no ghost nearby; never drops to pitch black
+      if (elapsedSec >= this.lanternDipUntil && elapsedSec >= this.lanternNextDipAt) {
+        const highDanger = danger < 11 || berserk;
+        const dipMin = highDanger ? 0.34 : 0.4;
+        this.lanternTargetFactor = dipMin + Math.random() * 0.14;
+        this.lanternDipUntil = elapsedSec + (highDanger ? 0.26 + Math.random() * 0.65 : 0.3 + Math.random() * 0.55);
+        this.lanternNextDipAt =
+          this.lanternDipUntil + (highDanger ? 1.8 + Math.random() * 2.5 : 4.2 + Math.random() * 5.0);
+      } else if (elapsedSec >= this.lanternDipUntil) {
+        this.lanternTargetFactor = 1.0;
+      }
+
+      const breath = Math.sin(elapsedSec * 5.4) * 0.032 + Math.sin(elapsedSec * 12.1) * 0.018;
+      const dipJitter =
+        elapsedSec < this.lanternDipUntil ? Math.sin(elapsedSec * 39) * Math.sin(elapsedSec * 17.3) * 0.07 : 0;
+      const desiredFactor = THREE.MathUtils.clamp(this.lanternTargetFactor + breath + dipJitter, 0.34, 1.06);
+      const dampRate = desiredFactor < this.lanternFactor ? 16 : 7.5;
+      this.lanternFactor = THREE.MathUtils.damp(this.lanternFactor, desiredFactor, dampRate, dt);
+
+      const norm = THREE.MathUtils.clamp((this.lanternFactor - 0.34) / 0.66, 0, 1);
+      const minInt = villageOutdoor ? 14.0 : 15.0;
+      const maxInt = villageOutdoor ? 34.0 : 38.0;
+      const minDist = villageOutdoor ? 15.0 : 13.5;
+      const maxDist = villageOutdoor ? 31.0 : 28.0;
+
+      this.playerLanternLight.intensity = THREE.MathUtils.lerp(minInt, maxInt, norm) + flashBoost * 95;
+      this.playerLanternLight.distance = THREE.MathUtils.lerp(minDist, maxDist, norm) + flashBoost * 14;
+      this.playerLanternLight.color.setHex(norm < 0.35 ? 0xf59e42 : 0xffc478);
+
+      // Modulate fog density with lantern brightness so nearby remains visible & distant stays dim
+      const flyClear = villageOutdoor && this.localMotion.devFlyMode && this.localY > 4;
+      const brightFog = flyClear ? 0.011 : villageOutdoor ? 0.023 : 0.032;
+      const dimFog = flyClear ? 0.016 : villageOutdoor ? 0.041 : 0.053;
+      let targetFogDensity = THREE.MathUtils.lerp(dimFog, brightFog, norm);
+      if (berserk) targetFogDensity += 0.008;
+      else if (danger < 12) targetFogDensity += 0.005;
+      this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFogDensity, 4.5, dt);
+
+      // Animate right-hand handheld lantern viewmodel (sway, walk bob, pendulum inertia, flame sync)
+      if (!this._vmHasPrevAngles) {
+        this.lanternLastYaw = this.localYaw;
+        this.lanternLastPitch = this.localPitch;
+        this._vmHasPrevAngles = true;
+      }
+      const dYaw = THREE.MathUtils.clamp(this.localYaw - this.lanternLastYaw, -0.25, 0.25);
+      const dPitch = THREE.MathUtils.clamp(this.localPitch - this.lanternLastPitch, -0.25, 0.25);
+      this.lanternLastYaw = this.localYaw;
+      this.lanternLastPitch = this.localPitch;
+      this.lanternSwayX = THREE.MathUtils.damp(this.lanternSwayX + dYaw * 0.45, 0, 7, dt);
+      this.lanternSwayY = THREE.MathUtils.damp(this.lanternSwayY + dPitch * 0.35, 0, 7, dt);
+
+      const moveAmt = this.localMotion.isMoving ? (this.localMotion.isSprinting ? 1.0 : 0.6) : 0;
+      const bobX = Math.cos(this.localWalkPhase * 0.5) * 0.022 * moveAmt;
+      const bobY = Math.abs(Math.sin(this.localWalkPhase * 0.5)) * 0.028 * moveAmt;
+      const idleBreathY = Math.sin(elapsedSec * 1.9) * 0.008;
+
+      this.lanternRoot.position.set(
+        0.56 + bobX + THREE.MathUtils.clamp(this.lanternSwayX * 0.08, -0.05, 0.05),
+        -0.42 - bobY + idleBreathY + THREE.MathUtils.clamp(this.lanternSwayY * 0.06, -0.04, 0.04),
+        -0.92,
+      );
+      this.lanternBodyPivot.rotation.z =
+        THREE.MathUtils.clamp(-this.lanternSwayX * 0.9, -0.28, 0.28) +
+        Math.sin(elapsedSec * 2.1) * 0.025 +
+        Math.sin(this.localWalkPhase * 0.5) * 0.065 * moveAmt;
+      this.lanternBodyPivot.rotation.x =
+        THREE.MathUtils.clamp(this.lanternSwayY * 0.7, -0.2, 0.2) + 0.04 * moveAmt;
+
+      const flameScale = 0.58 + norm * 0.58 + Math.sin(elapsedSec * 16.5) * 0.08;
+      this.lanternFlameCore.scale.set(0.78 + norm * 0.32, flameScale, 0.78 + norm * 0.32);
+      this.lanternFlameInner.scale.set(0.72 + norm * 0.28, 1.2 + norm * 0.58, 0.72 + norm * 0.28);
+      this.lanternGlassMat.emissiveIntensity = 0.72 + norm * 1.65 + flashBoost * 1.8;
+      this.lanternVmLight.intensity = 0.85 + norm * 2.15 + flashBoost * 2.0;
+    } else {
+      // Tour or spectator mode: keep gentle warm ambient lantern without narrow flashlight beam
+      this.playerFlashlight.intensity = 0;
+      this.playerLanternLight.intensity = 14;
+      this.playerLanternLight.distance = 28;
+      const baseFog = villageOutdoor ? 0.028 : 0.038;
+      this.fog.density = THREE.MathUtils.damp(this.fog.density, baseFog, 3, dt);
+    }
 
     // Update pooled particles
     let anyParticleUpdated = false;
@@ -2041,6 +2393,10 @@ export class ThreeGameEngine {
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.exitPointerLock();
+    for (const g of this.lanternGeometries) g.dispose();
+    for (const m of this.lanternMaterials) m.dispose();
+    this.lanternGeometries = [];
+    this.lanternMaterials = [];
     this.textures.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {

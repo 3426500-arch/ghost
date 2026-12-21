@@ -407,17 +407,9 @@ export function GameHud({
       // Malice Breaches (crimson pulsing diamond inside range, directional rim pip when distant!)
       const pulse = 0.65 + 0.35 * Math.sin(now * 0.006);
       for (const br of s.maliceBreaches) {
+        if (br.sealed) continue;
         const pt = worldToRadar(br.x, br.z);
         const rDist = Math.hypot(pt.rx, pt.ry);
-        if (br.sealed) {
-          if (rDist <= radius - 3) {
-            ctx.fillStyle = 'rgba(52, 211, 153, 0.5)';
-            ctx.beginPath();
-            ctx.arc(pt.rx, pt.ry, 2.3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          continue;
-        }
         if (rDist <= radius - 5) {
           ctx.fillStyle = `rgba(244, 63, 94, ${pulse})`;
           ctx.strokeStyle = 'rgba(255, 228, 230, 0.9)';
@@ -742,13 +734,24 @@ export function GameHud({
 
                 {/* Stamina bar */}
                 <div className="mt-2">
-                  <div className="flex justify-between text-[11px] text-[#a59b87] mb-1">
-                    <span>體力</span>
+                  <div className="flex justify-between gap-2 text-[11px] text-[#a59b87] mb-1">
+                    <span>
+                      體力
+                      {localPlayer?.staminaExhausted && (
+                        <span className="ml-1.5 text-[#fda4af] font-mono-num">
+                          {!localPlayer.isMoving
+                            ? `力竭 · 靜止 ${Math.max(0, 2 - (localPlayer.staminaIdleTimer ?? 0)).toFixed(1)}s`
+                            : '力竭 · 需靜止 2s'}
+                        </span>
+                      )}
+                    </span>
                     <span className="font-mono-num">{Math.round(localPlayer?.stamina ?? 100)}%</span>
                   </div>
                   <div className="h-1.5 w-full bg-[#1a2230] rounded-sm overflow-hidden">
                     <div
-                      className="h-full bg-[#e5a446] transition-transform duration-100 origin-left"
+                      className={`h-full transition-transform duration-100 origin-left ${
+                        localPlayer?.staminaExhausted ? 'bg-[#e11d48]' : 'bg-[#e5a446]'
+                      }`}
                       style={{ transform: `scaleX(${Math.max(0, Math.min(1, (localPlayer?.stamina ?? 100) / 100))})` }}
                     />
                   </div>

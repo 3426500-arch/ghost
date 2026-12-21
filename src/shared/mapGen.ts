@@ -1245,45 +1245,38 @@ export function resolveCircleObstacles(
         rz = pushed.z;
       }
 
-      // 2. Staircase / Ramp side-guardrails & high-underside walls (prevents clipping sideways or walking under stairs!)
+      // 2. Staircase / Ramp side-guardrails (keep underside open & walkable where there is no solid wall mesh)
       const railThick = 0.24;
       for (let i = 0; i < ramps.length; i++) {
         const r = ramps[i];
         if (entityY < r.yLow - 0.4 || entityY > r.yHigh + 1.5) continue;
+        const onLowerFloor = entityY < r.yLow + 1.25;
 
         if (r.axis === 'z') {
-          // Two longitudinal side rails outside the clear staircase width
+          // Two longitudinal side rails outside the clear staircase width.
+          // When on the lower floor, only guard the low section (t ∈ [0, 0.42]) so players can walk under the tall half from the side too.
           const leftRailX = r.x - r.w * 0.5 - railThick * 0.5;
           const rightRailX = r.x + r.w * 0.5 + railThick * 0.5;
-          let p = pushCircleOutOfBox(rx, rz, radius, leftRailX, r.z, railThick, r.d - 0.25);
-          p = pushCircleOutOfBox(p.x, p.z, radius, rightRailX, r.z, railThick, r.d - 0.25);
+          const railLen = onLowerFloor ? Math.max(0.4, r.d * 0.42) : r.d - 0.25;
+          const railCenterZ = onLowerFloor
+            ? r.z - r.dir * (r.d * 0.5 - railLen * 0.5)
+            : r.z;
+          let p = pushCircleOutOfBox(rx, rz, radius, leftRailX, railCenterZ, railThick, railLen);
+          p = pushCircleOutOfBox(p.x, p.z, radius, rightRailX, railCenterZ, railThick, railLen);
           rx = p.x;
           rz = p.z;
-
-          // Solid underside enclosure under the tall half of the stairs (t ∈ [0.48, 1.0]) when entity is still on lower floor
-          if (entityY < r.yLow + 1.25) {
-            const blockLen = r.d * 0.52;
-            const blockCenterZ = r.z + r.dir * (r.d * 0.5 - blockLen * 0.5);
-            const bp = pushCircleOutOfBox(rx, rz, radius, r.x, blockCenterZ, r.w, blockLen);
-            rx = bp.x;
-            rz = bp.z;
-          }
         } else {
           // Axis X ramp (e.g. ancient_village 2F->3F stairs)
           const northRailZ = r.z - r.d * 0.5 - railThick * 0.5;
           const southRailZ = r.z + r.d * 0.5 + railThick * 0.5;
-          let p = pushCircleOutOfBox(rx, rz, radius, r.x, northRailZ, r.w - 0.25, railThick);
-          p = pushCircleOutOfBox(p.x, p.z, radius, r.x, southRailZ, r.w - 0.25, railThick);
+          const railLen = onLowerFloor ? Math.max(0.4, r.w * 0.42) : r.w - 0.25;
+          const railCenterX = onLowerFloor
+            ? r.x - r.dir * (r.w * 0.5 - railLen * 0.5)
+            : r.x;
+          let p = pushCircleOutOfBox(rx, rz, radius, railCenterX, northRailZ, railLen, railThick);
+          p = pushCircleOutOfBox(p.x, p.z, radius, railCenterX, southRailZ, railLen, railThick);
           rx = p.x;
           rz = p.z;
-
-          if (entityY < r.yLow + 1.25) {
-            const blockLen = r.w * 0.52;
-            const blockCenterX = r.x + r.dir * (r.w * 0.5 - blockLen * 0.5);
-            const bp = pushCircleOutOfBox(rx, rz, radius, blockCenterX, r.z, blockLen, r.d);
-            rx = bp.x;
-            rz = bp.z;
-          }
         }
       }
     }

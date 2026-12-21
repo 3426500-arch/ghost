@@ -9,6 +9,7 @@ import {
   GHOST_CATCH_COOLDOWN,
   MATCH_DURATION_SECONDS,
   MIN_TOTAL_GHOSTS,
+  STAMINA_EXHAUST_RECOVERY_DELAY,
   activateInteractableProp,
   activatePlayerItem,
   applyDevCommand,
@@ -23,13 +24,16 @@ import {
   FACTORY_SUPPORT_COLUMNS,
   FLOOR_2_Y,
   PLAYER_SPAWN_ZONES,
+  RAMP_ZONES,
   VILLAGE_3F_WINDOWS,
   VILLAGE_ARENA_HALF,
   VILLAGE_FLOOR_2_Y,
   VILLAGE_FLOOR_3_Y,
+  VILLAGE_RAMP_ZONES,
   getElevationAt,
   getFloorIndex,
   isPositionClear,
+  resolveCircleObstacles,
 } from './mapGen';
 import { OPENING_PROLOGUE_LINES } from './storyContent';
 import type { PlayerInput } from './types';
@@ -562,7 +566,7 @@ test('ancient_village 3-story mansion supports 1F->2F->3F stair climbing and jum
   }
   assert.ok(p.z > -36.5, `Player should exit outdoors past South 3F window (got z=${p.z.toFixed(2)})`);
   assert.ok(
-    airborneTicks >= 15,
+    airborneTicks >= 12,
     `Falling from 3F (9.6m) must take realistic airborne time (got ${airborneTicks} ticks)`,
   );
   assert.equal(p.y, 0, 'Player must land cleanly on outdoor village ground y = 0');
@@ -704,6 +708,7 @@ test('Minimum 3 ghosts & 1:1 Malice Breaches, once-per-ghost photography, death 
   assert.ok(okEv.some((e) => e.kind === 'ghost_photographed' && e.ghostId === g0.id));
   assert.equal(p1.remnants, 1);
   assert.equal(g0.photographed, true);
+  assert.equal(p1.photoCooldown, 10.0);
   assert.ok(g0.stunTimer >= 0.5);
 
   // Repeat photo of same ghost by teammate fails with already_photographed
@@ -820,5 +825,124 @@ test('Factory 1:1 support columns & 2F guardrails collide properly, and falling 
   assert.ok(OPENING_PROLOGUE_LINES[2].includes('想要離開這裡，就必須把散落在這場異度裡的東西，全部找回來。'));
 });
 
+test('Jump falls back faster than it ascends on flat ground', () => {
+  const state = createMatchState({
+    seed: 444,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
+    players: [{ id: 'p1', name: 'Jumper', colorIndex: 0 }],
+  });
+  const p = state.players[0];
+  p.x = 0;
+  p.y = 0;
+  p.vy = 0;
+  p.z = 0;
 
+  let ascentTicks = 0;
+  let descentTicks = 0;
+  let reachedPeak = false;
+  for (let i = 0; i < 60; i++) {
+    stepSinglePlayerMotion(
+      p,
+      { moveForward: 0, moveRight: 0, yaw: 0, pitch: 0, sprint: false, crouch: false, jump: i === 0 },
+      FIXED_SIM_DT,
+      [],
+      'factory',
+    );
+    if ((p.y ?? 0) <= 0.001 && i > 0) break;
+    if ((p.vy ?? 0) > 0 && !reachedPeak) {
+      ascentTicks++;
+    } else {
+      reachedPeak = true;
+      descentTicks++;
+    }
+  }
+  assert.equal(p.y, 0);
+  assert.ok(ascentTicks >= 6, `Expected meaningful jump ascent (got ${ascentTicks} ticks)`);
+  assert.ok(
+    descentTicks < ascentTicks,
+    `Descent (${descentTicks} ticks) should be faster than ascent (${ascentTicks} ticks)`,
+  );
+});
 
+test('Players can pass underneath the tall open half of stairs in factory and ancient_village', () => {
+  // Factory z-axis ramp underside (t = 0.85 where stair slab is well overhead)
+  const fRamp = RAMP_ZONES[0];
+  const fHighZ = fRamp.z + fRamp.dir * (fRamp.d * 0.35);
+  const fRes = resolveCircleObstacles(fRamp.x, fHighZ, 0.48, [], false, 0, 'factory');
+  assert.ok(Math.abs(fRes.x - fRamp.x) < 0.01 && Math.abs(fRes.z - fHighZ) < 0.01);
+  // Entering from the side under the tall half must not be blocked by side guardrails
+  const fSide = resolveCircleObstacles(fRamp.x + fRamp.w * 0.5, fHighZ, 0.48, [], false, 0, 'factory');
+  assert.ok(Math.abs(fSide.x - (fRamp.x + fRamp.w * 0.5)) < 0.01);
+  assert.equal(getElevationAt(fRamp.x, fHighZ, 0, 'factory'), 0);
+
+  // Ancient village x-axis ramp (2F->3F stairs) underside on 2F
+  const vXRamp = VILLAGE_RAMP_ZONES.find((r) => r.axis === 'x');
+  assert.ok(vXRamp, 'Expected an x-axis staircase in ancient_village');
+  const vHighX = vXRamp.x + vXRamp.dir * (vXRamp.w * 0.35);
+  const vRes = resolveCircleObstacles(vHighX, vXRamp.z, 0.48, [], false, vXRamp.yLow, 'ancient_village');
+  assert.ok(Math.abs(vRes.x - vHighX) < 0.01 && Math.abs(vRes.z - vXRamp.z) < 0.01);
+  const vSide = resolveCircleObstacles(vHighX, vXRamp.z + vXRamp.d * 0.5, 0.48, [], false, vXRamp.yLow, 'ancient_village');
+  assert.ok(Math.abs(vSide.z - (vXRamp.z + vXRamp.d * 0.5)) < 0.01);
+  assert.equal(getElevationAt(vHighX, vXRamp.z, vXRamp.yLow, 'ancient_village'), vXRamp.yLow);
+});
+
+test('Exhausted stamina requires stopping continuously for 2 seconds before recovering', () => {
+  const state = createMatchState({
+    seed: 555,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
+    players: [{ id: 'p1', name: 'Runner', colorIndex: 0 }],
+  });
+  const p = state.players[0];
+  p.x = 0;
+  p.y = 0;
+  p.z = 0;
+  p.stamina = 4;
+
+  // Sprint until depleted
+  for (let i = 0; i < 10; i++) {
+    stepSinglePlayerMotion(
+      p,
+      { moveForward: 1, moveRight: 0, yaw: 0, pitch: 0, sprint: true, crouch: false },
+      0.1,
+      [],
+      'factory',
+    );
+  }
+  assert.equal(p.stamina, 0);
+  assert.equal(p.staminaExhausted, true);
+
+  // Continuing to walk without stopping keeps stamina at 0
+  for (let i = 0; i < 15; i++) {
+    stepSinglePlayerMotion(
+      p,
+      { moveForward: 1, moveRight: 0, yaw: 0, pitch: 0, sprint: false, crouch: false },
+      0.1,
+      [],
+      'factory',
+    );
+  }
+  assert.equal(p.stamina, 0);
+  assert.equal(p.staminaExhausted, true);
+
+  // Stopping for 1.5s (< 2s) keeps stamina at 0
+  for (let i = 0; i < 15; i++) {
+    stepSinglePlayerMotion(p, idleInput(), 0.1, [], 'factory');
+  }
+  assert.equal(p.stamina, 0);
+  assert.equal(p.staminaExhausted, true);
+
+  // Moving briefly resets the 2s stationary timer
+  stepSinglePlayerMotion(p, walkForwardInput(), 0.1, [], 'factory');
+  assert.equal(p.staminaIdleTimer, 0);
+  assert.equal(p.stamina, 0);
+
+  // Stopping continuously for full STAMINA_EXHAUST_RECOVERY_DELAY (2.0s) triggers recovery
+  const ticksForDelay = Math.ceil(STAMINA_EXHAUST_RECOVERY_DELAY / 0.1);
+  for (let i = 0; i < ticksForDelay; i++) {
+    stepSinglePlayerMotion(p, idleInput(), 0.1, [], 'factory');
+  }
+  assert.equal(p.staminaExhausted, false);
+  assert.ok(p.stamina > 0, `Stamina should start recovering after 2s stopped (got ${p.stamina})`);
+});

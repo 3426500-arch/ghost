@@ -235,6 +235,8 @@ export interface PlayerState {
   alive: boolean;
   connected: boolean;
   stamina: number;          // 0..100
+  staminaExhausted?: boolean; // true after stamina hits 0; requires 2s stationary before recovering
+  staminaIdleTimer?: number;  // consecutive seconds stopped while exhausted
   isMoving: boolean;
   isSprinting: boolean;
   isCrouching: boolean;
