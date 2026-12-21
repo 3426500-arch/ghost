@@ -876,7 +876,7 @@ export function photographGhost(
     return events;
   }
 
-  player.photoCooldown = 0.7;
+  player.photoCooldown = PHOTO_COOLDOWN;
   events.push({
     kind: 'photo_failed',
     playerId: player.id,

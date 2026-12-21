@@ -205,6 +205,8 @@ export default function App() {
   const [timeRemaining, setTimeRemaining] = useState(300);
   const timeRemainingRef = useRef(300);
   const [players, setPlayers] = useState<PlayerState[]>([]);
+  const playersRef = useRef<PlayerState[]>([]);
+  playersRef.current = players;
   const [ghosts, setGhosts] = useState<GhostState[]>([]);
   const ghostsRef = useRef<GhostState[]>([]);
   const [decoys, setDecoys] = useState<DecoyBell[]>([]);
@@ -512,7 +514,7 @@ export default function App() {
         } else if (ev.kind === 'ghost_photographed') {
           if (ev.playerId === myId) {
             audioRef.current?.playCameraShutter(true);
-            showBanner('拍攝成功！攝取 1 份「殘念」（此鬼魂整局僅可拍攝一次）', 'info', 3400);
+            showBanner('拍攝成功！攝取 1 份「殘念」（此鬼魂整局僅可拍攝一次 · 相機冷卻 10 秒）', 'info', 3400);
           } else {
             showBanner(`${ev.playerName ?? '調查員'} 拍下鬼魂影像，取得 1 份殘念！`, 'info', 2800);
           }
@@ -522,12 +524,12 @@ export default function App() {
         } else if (ev.kind === 'photo_failed' && ev.playerId === myId) {
           audioRef.current?.playCameraShutter(false);
           const msgMap: Record<string, string> = {
-            no_target: '鏡頭未對準可拍攝的鬼魂（需靠近並正對鬼魂）',
-            already_photographed: '此鬼魂已攝取過殘念，無法重複拍攝！',
-            cooldown: '相機快門冷卻中…',
+            no_target: '鏡頭未對準可拍攝的鬼魂（需靠近並正對鬼魂），相機冷卻 10 秒',
+            already_photographed: '此鬼魂已攝取過殘念，無法重複拍攝！（相機冷卻 10 秒）',
+            cooldown: '相機快門冷卻中（需等待 10 秒）…',
             no_remnant: '尚未持有「殘念」！請先靠近鬼魂按 R / 右鍵拍照攝取',
           };
-          showBanner(msgMap[ev.reason ?? 'no_target'] ?? '拍攝失敗', 'danger', 2200);
+          showBanner(msgMap[ev.reason ?? 'no_target'] ?? '拍攝失敗', 'danger', 2400);
         } else if (ev.kind === 'breach_sealed') {
           audioRef.current?.playBreachSealed();
           const sealedNow = ev.sealedCount ?? 1;
@@ -1101,6 +1103,21 @@ export default function App() {
 
   const handlePhotograph = useCallback(() => {
     audioRef.current?.unlock();
+    const myId = playerIdRef.current;
+    if (ghostsRef.current.some((g) => g.controllerId === myId)) return;
+
+    const currentMe =
+      isSoloRef.current && soloMatchRef.current
+        ? soloMatchRef.current.players.find((p) => p.id === SOLO_PLAYER_ID)
+        : playersRef.current.find((p) => p.id === myId);
+    if (!currentMe || !currentMe.alive) return;
+
+    const cd = currentMe.photoCooldown ?? 0;
+    if (cd > 0) {
+      showBanner(`相機冷卻中，請等待 ${cd.toFixed(1)} 秒後再使用`, 'danger', 1600);
+      return;
+    }
+
     engineRef.current?.triggerPhotoFlash();
     setPhotoFlashActive(true);
     if (photoFlashTimerRef.current !== null) clearTimeout(photoFlashTimerRef.current);
@@ -1112,7 +1129,8 @@ export default function App() {
     if (isSoloRef.current && soloMatchRef.current) {
       const m = soloMatchRef.current;
       const ev = photographGhost(m, SOLO_PLAYER_ID, Date.now());
-      setPlayers([...m.players]);
+      playersRef.current = [...m.players];
+      setPlayers(playersRef.current);
       setGhosts([...m.ghosts]);
       ghostsRef.current = m.ghosts;
       engineRef.current?.applySnapshot(
@@ -1137,7 +1155,7 @@ export default function App() {
       return;
     }
     netRef.current?.photographGhost();
-  }, [handleSimEvents]);
+  }, [handleSimEvents, showBanner]);
 
   const handleSendDevCommand = useCallback(
     (cmd: DevCommand) => {

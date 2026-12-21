@@ -713,7 +713,7 @@ test('Minimum 3 ghosts & 1:1 Malice Breaches, once-per-ghost photography, death 
   assert.equal(p1.photoCooldown, 10.0);
   assert.ok(g0.stunTimer >= 0.5);
 
-  // Repeat photo of same ghost by teammate fails with already_photographed
+  // Repeat photo of same ghost by teammate fails with already_photographed and still triggers 10s cooldown
   p2.x = 0;
   p2.y = 0;
   p2.z = 0;
@@ -722,6 +722,20 @@ test('Minimum 3 ghosts & 1:1 Malice Breaches, once-per-ghost photography, death 
   const dupEv = photographGhost(state, 'p2');
   assert.ok(dupEv.some((e) => e.kind === 'photo_failed' && e.reason === 'already_photographed'));
   assert.equal(p2.remnants, 0);
+  assert.equal(p2.photoCooldown, 10.0);
+  // Attempting again during cooldown is ignored and does not reset cooldown
+  p2.photoCooldown = 4.2;
+  assert.equal(photographGhost(state, 'p2').length, 0);
+  assert.equal(p2.photoCooldown, 4.2);
+
+  // Missed photo with no ghost in view still triggers full 10s cooldown
+  p2.photoCooldown = 0;
+  p2.yaw = Math.PI; // looking away from ghost
+  const missEv = photographGhost(state, 'p2');
+  assert.ok(missEv.some((e) => e.kind === 'photo_failed' && e.reason === 'no_target'));
+  assert.equal(p2.photoCooldown, 10.0);
+  assert.equal(photographGhost(state, 'p2').length, 0);
+  p2.photoCooldown = 0;
 
   // 4. Eliminating a remnant-holding player drops remnants on the ground and teammate picks them up
   p1.lives = 1;

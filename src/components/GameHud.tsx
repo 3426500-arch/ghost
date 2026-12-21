@@ -1388,9 +1388,9 @@ export function GameHud({
                   onPhotograph();
                 }}
                 className={`min-w-[114px] sm:min-w-[136px] px-3 py-2 rounded-lg border text-left transition-colors ${
-                  aimedGhost && !aimedGhost.photographed
+                  aimedGhost && !aimedGhost.photographed && (localPlayer?.photoCooldown ?? 0) <= 0
                     ? 'bg-[#2a1908]/95 border-[#fbbf24] hover:bg-[#3b230b] cursor-pointer'
-                    : 'bg-[#110d14]/92 border-[#fbbf24]/45 hover:bg-[#1c1522] cursor-pointer disabled:opacity-60'
+                    : 'bg-[#110d14]/92 border-[#fbbf24]/45 hover:bg-[#1c1522] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5">
