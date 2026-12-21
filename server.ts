@@ -11,6 +11,7 @@ import {
   applyDevCommand,
   createMatchState,
   dropPlayerItem,
+  photographGhost,
   sanitizeGhostConfig,
   sanitizeMapId,
   stepMatchSimulation,
@@ -482,6 +483,10 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       return;
     }
 
+    if (room.match && room.match.phase !== 'playing') {
+      room.match = null;
+    }
+
     if (client.roomCode && client.roomCode !== room.code) {
       removeClientFromRoom(client, false);
     }
@@ -513,8 +518,11 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     const room = rooms.get(client.roomCode);
     if (!room || room.hostId !== client.id) return;
     if (room.match && room.match.phase === 'playing') return;
-    const hasPlayerGhost = room.members.some((m) => m.role !== 'human');
-    room.ghostConfig = sanitizeGhostConfig(msg.ghostConfig, hasPlayerGhost);
+    if (room.match && room.match.phase !== 'playing') {
+      room.match = null;
+    }
+    const ghostMemberCount = room.members.filter((m) => m.role !== 'human').length;
+    room.ghostConfig = sanitizeGhostConfig(msg.ghostConfig, ghostMemberCount);
     if (msg.mapId !== undefined) {
       room.mapId = sanitizeMapId(msg.mapId);
     }
@@ -531,11 +539,16 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     const room = rooms.get(client.roomCode);
     if (!room) return;
     if (room.match && room.match.phase === 'playing') return;
+    if (room.match && room.match.phase !== 'playing') {
+      room.match = null;
+    }
     const member = room.members.find((m) => m.id === client.id);
     if (!member) return;
     const validRoles: PlayerRole[] = ['human', 'ghost_A', 'ghost_B', 'ghost_C'];
     if (!validRoles.includes(msg.role)) return;
     member.role = msg.role;
+    const ghostMemberCount = room.members.filter((m) => m.role !== 'human').length;
+    room.ghostConfig = sanitizeGhostConfig(room.ghostConfig, ghostMemberCount);
     broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
     broadcastRoomListToLobbyViewers();
     return;
@@ -552,16 +565,12 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (humanMembers.length === 0) {
       sendMsg(client.ws, {
         type: 'error',
-        message: '至少需要 1 名玩家擔任「倖存者（人）」才能開始遊戲！',
+        message: '至少需要 1 名玩家擔任「調查員（人）」才能開始遊戲！',
       });
       return;
     }
 
-    const aiTotal = room.ghostConfig.countA + room.ghostConfig.countB + room.ghostConfig.countC;
-    const effectiveConfig = sanitizeGhostConfig(room.ghostConfig, ghostMembers.length > 0);
-    if (aiTotal + ghostMembers.length === 0) {
-      effectiveConfig.countA = 1;
-    }
+    const effectiveConfig = sanitizeGhostConfig(room.ghostConfig, ghostMembers.length);
     room.ghostConfig = effectiveConfig;
 
     room.seed = Math.floor(Math.random() * 1_000_000) + 1;
@@ -609,6 +618,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       pitch: Number.isFinite(msg.input.pitch) ? msg.input.pitch : 0,
       sprint: Boolean(msg.input.sprint),
       crouch: Boolean(msg.input.crouch),
+      jump: Boolean(msg.input.jump),
       flyAxis:
         typeof msg.input.flyAxis === 'number' && Number.isFinite(msg.input.flyAxis)
           ? Math.max(-1, Math.min(1, msg.input.flyAxis))
@@ -660,6 +670,17 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       return;
     }
     const ev = activateInteractableProp(room.match, client.id, Date.now());
+    if (ev.length > 0) {
+      room.pendingEvents.push(...ev);
+    }
+    return;
+  }
+
+  if (msg.type === 'photograph_ghost') {
+    if (!client.roomCode) return;
+    const room = rooms.get(client.roomCode);
+    if (!room || !room.match || room.match.phase !== 'playing') return;
+    const ev = photographGhost(room.match, client.id, Date.now());
     if (ev.length > 0) {
       room.pendingEvents.push(...ev);
     }
@@ -756,12 +777,17 @@ setInterval(() => {
       elapsed: room.match.elapsed,
       phase: room.match.phase,
       devFreezeGhosts: room.match.devFreezeGhosts,
+      maliceAmp: room.match.maliceAmp,
+      storyAct: room.match.storyAct,
       players: room.match.players,
       ghosts: room.match.ghosts,
       items: room.match.items,
       decoys: room.match.decoys,
       traps: room.match.traps,
       mistClouds: room.match.mistClouds,
+      maliceBreaches: room.match.maliceBreaches,
+      droppedRemnants: room.match.droppedRemnants,
+      escapeRift: room.match.escapeRift,
       interactableStates: room.match.interactables.map((p) => ({
         id: p.id,
         activeTimer: p.activeTimer,
@@ -933,6 +959,10 @@ async function startServer() {
       if (client.roomCode) {
         const room = rooms.get(client.roomCode);
         if (room) {
+          // Clear stale directional inputs so disconnected players stop moving immediately
+          delete room.inputs[client.id];
+          delete room.inputQueues[client.id];
+          delete room.missedInputTicks[client.id];
           const member = room.members.find((m) => m.id === client.id);
           if (member) member.connected = false;
           if (room.match) {

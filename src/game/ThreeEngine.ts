@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  BREACH_SEAL_RADIUS,
   FIXED_SIM_DT,
   INTERACT_RADIUS,
+  PHOTO_HALF_FOV,
+  PHOTO_RANGE,
   stepSingleGhostMotion,
   stepSinglePlayerMotion,
 } from '../shared/gameSimulation';
@@ -10,15 +13,21 @@ import {
   buildEffectiveObstacles,
   generateMapInteractables,
   generateMapObstacles,
+  getFloorIndex,
+  getFloorSurfaceY,
+  hasLineOfSight,
 } from '../shared/mapGen';
 import type {
   DecoyBell,
+  DroppedRemnant,
+  EscapeRift,
   GameMatchState,
   GhostState,
   GhostType,
   InteractableKind,
   InteractableProp,
   InteractableStateSync,
+  MaliceBreach,
   MapId,
   MapItem,
   MistCloud,
@@ -32,9 +41,12 @@ import {
   buildMapEnvironment,
   createActiveDecoyMesh,
   createActiveTrapMesh,
+  createDroppedRemnantMesh,
+  createEscapeRiftMesh,
   createGhostMesh,
   createInteractableMesh,
   createItemMesh,
+  createMaliceBreachMesh,
   createMistCloudMesh,
   createRemotePlayerMesh,
   updatePlayerLabelSprite,
@@ -51,9 +63,24 @@ export interface NearbyInteractableInfo {
   activeTimer: number;
 }
 
+export interface NearbyBreachInfo {
+  id: string;
+  sealed: boolean;
+  dist: number;
+  floor: number;
+}
+
+export interface AimedGhostInfo {
+  id: string;
+  type: GhostType;
+  photographed: boolean;
+  dist: number;
+}
+
 export interface EngineCallbacks {
   onSendInput: (input: PlayerInput) => number;
   onInteract: () => void;
+  onPhotograph?: () => void;
   onPointerLockChange: (locked: boolean) => void;
   onUseItemShortcut: (slotIndex: number) => void;
   onDropItemShortcut: (slotIndex: number) => void;
@@ -69,6 +96,8 @@ export interface EngineCallbacks {
     localZ: number,
     localYaw: number,
     nearbyInteractable: NearbyInteractableInfo | null,
+    nearbyBreach?: NearbyBreachInfo | null,
+    aimedGhost?: AimedGhostInfo | null,
   ) => void;
   onAudioSpatialUpdate?: (
     localX: number,
@@ -118,6 +147,9 @@ export class ThreeGameEngine {
   private decoyMeshes = new Map<string, THREE.Group>();
   private trapMeshes = new Map<string, THREE.Group>();
   private mistMeshes = new Map<string, THREE.Group>();
+  private breachMeshes = new Map<string, THREE.Group>();
+  private remnantMeshes = new Map<string, THREE.Group>();
+  private escapeRiftMesh: THREE.Group | null = null;
 
   // Pooled InstancedMesh particles (zero GC in loop)
   private particleMesh: THREE.InstancedMesh;
@@ -150,13 +182,20 @@ export class ThreeGameEngine {
   private serverTraps: TrapHazard[] = [];
   private serverMistClouds: MistCloud[] = [];
   private serverInteractables: InteractableProp[] = [];
+  private serverBreaches: MaliceBreach[] = [];
+  private serverDroppedRemnants: DroppedRemnant[] = [];
+  private serverEscapeRift: EscapeRift | null = null;
 
   // Fixed-step client prediction & sequence reconciliation state
   private simAccumulator = 0;
   private prevSimX = 0;
+  private prevSimY = 0;
   private prevSimZ = 14;
   private currSimX = 0;
+  private currSimY = 0;
   private currSimZ = 14;
+  private jumpQueued = false;
+  private photoFlashTimer = 0;
   private visualOffsetX = 0;
   private visualOffsetZ = 0;
   private lastTeleportSeq = 0;
@@ -164,6 +203,7 @@ export class ThreeGameEngine {
     x: 0,
     y: 0,
     z: 14,
+    vy: 0,
     yaw: 0,
     pitch: 0,
     stamina: 100,
@@ -265,25 +305,25 @@ export class ThreeGameEngine {
     this.scene = new THREE.Scene();
     const skyColor = 0x05070c;
     this.scene.background = new THREE.Color(skyColor);
-    this.fog = new THREE.FogExp2(skyColor, 0.025);
+    this.fog = new THREE.FogExp2(skyColor, 0.044);
     this.scene.fog = this.fog;
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(74, w / h, 0.12, 320);
+    this.camera = new THREE.PerspectiveCamera(74, w / h, 0.12, 420);
     this.renderer.setSize(w, h, false);
 
     // Studio RoomEnvironment PMREM (dimmed for haunted dark atmosphere)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.25;
+    this.scene.environmentIntensity = 0.2;
     pmrem.dispose();
 
     // Dark oppressive midnight lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x283852, 0x0d0b0a, 0.24);
+    this.hemiLight = new THREE.HemisphereLight(0x283852, 0x0d0b0a, 0.16);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight(0x6b86b3, 0.38);
+    this.dirLight = new THREE.DirectionalLight(0x6b86b3, 0.24);
     this.dirLight.position.set(36, 58, 28);
     this.dirLight.castShadow = !this.isSoftwareGl;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -299,12 +339,12 @@ export class ThreeGameEngine {
     this.scene.add(this.dirLight);
 
     // Dim flickering central Bell Tower beacon light
-    this.bellLight = new THREE.PointLight(0xd97706, 18, 28, 1.6);
+    this.bellLight = new THREE.PointLight(0xd97706, 15, 22, 1.7);
     this.bellLight.position.set(0, 8.2, 0);
     this.scene.add(this.bellLight);
 
-    // Subtle close-range handheld lantern + focused first-person Flashlight SpotLight
-    this.playerLanternLight = new THREE.PointLight(0xffb566, 4.5, 9.5, 1.8);
+    // Tight horror visibility: shorter handheld lantern & narrower flashlight beam
+    this.playerLanternLight = new THREE.PointLight(0xffb566, 3.0, 6.2, 1.9);
     this.playerLanternLight.position.set(0, 2, 14);
     this.scene.add(this.playerLanternLight);
 
@@ -312,7 +352,7 @@ export class ThreeGameEngine {
     this.playerFlashlightTarget.position.set(0, 1.5, 0);
     this.scene.add(this.playerFlashlightTarget);
 
-    this.playerFlashlight = new THREE.SpotLight(0xffe9c4, 48, 36, Math.PI / 5.2, 0.68, 1.5);
+    this.playerFlashlight = new THREE.SpotLight(0xffe9c4, 42, 23, Math.PI / 5.8, 0.68, 1.65);
     this.playerFlashlight.position.set(0, 2, 14);
     this.playerFlashlight.target = this.playerFlashlightTarget;
     this.scene.add(this.playerFlashlight);
@@ -390,35 +430,35 @@ export class ThreeGameEngine {
 
   private applyMapAtmosphere(mapId: MapId): void {
     if (mapId === 'ancient_village') {
-      const sky = 0x0a101b;
+      const sky = 0x070c14;
       (this.scene.background as THREE.Color).setHex(sky);
       this.fog.color.setHex(sky);
-      this.fog.density = 0.0145;
-      this.scene.environmentIntensity = 0.36;
-      this.hemiLight.color.setHex(0x6382ad);
-      this.hemiLight.groundColor.setHex(0x211b16);
-      this.hemiLight.intensity = 1.05;
-      this.dirLight.color.setHex(0xb8d0f2);
-      this.dirLight.intensity = 1.45;
-      this.dirLight.position.set(-28, 66, -54);
-      this.bellLight.color.setHex(0xe04f26);
-      this.bellLight.position.set(0, 5.4, -26);
-      this.bellLight.distance = 36;
+      this.fog.density = 0.028;
+      this.scene.environmentIntensity = 0.24;
+      this.hemiLight.color.setHex(0x4b688f);
+      this.hemiLight.groundColor.setHex(0x16120e);
+      this.hemiLight.intensity = 0.56;
+      this.dirLight.color.setHex(0x8fa9cc);
+      this.dirLight.intensity = 0.72;
+      this.dirLight.position.set(-36, 78, -72);
+      this.bellLight.color.setHex(0xd97706);
+      this.bellLight.position.set(0, 5.2, 12);
+      this.bellLight.distance = 26;
     } else {
-      const sky = 0x05070c;
+      const sky = 0x04060a;
       (this.scene.background as THREE.Color).setHex(sky);
       this.fog.color.setHex(sky);
-      this.fog.density = 0.025;
-      this.scene.environmentIntensity = 0.25;
-      this.hemiLight.color.setHex(0x283852);
-      this.hemiLight.groundColor.setHex(0x0d0b0a);
-      this.hemiLight.intensity = 0.24;
-      this.dirLight.color.setHex(0x6b86b3);
-      this.dirLight.intensity = 0.38;
+      this.fog.density = 0.044;
+      this.scene.environmentIntensity = 0.18;
+      this.hemiLight.color.setHex(0x233046);
+      this.hemiLight.groundColor.setHex(0x0b0908);
+      this.hemiLight.intensity = 0.16;
+      this.dirLight.color.setHex(0x566f94);
+      this.dirLight.intensity = 0.24;
       this.dirLight.position.set(36, 58, 28);
       this.bellLight.color.setHex(0xd97706);
       this.bellLight.position.set(0, 8.2, 0);
-      this.bellLight.distance = 28;
+      this.bellLight.distance = 22;
     }
   }
 
@@ -452,7 +492,7 @@ export class ThreeGameEngine {
     this.interactableRigs.clear();
     this.serverInteractables = interactables.map((p) => ({ ...p }));
     for (const prop of this.serverInteractables) {
-      const rig = createInteractableMesh(prop);
+      const rig = createInteractableMesh(prop, this.currentMapId);
       this.scene.add(rig.group);
       this.interactableRigs.set(prop.id, rig);
     }
@@ -492,9 +532,12 @@ export class ThreeGameEngine {
       this.localY = myGhost.y ?? 0;
       this.localZ = myGhost.z;
       this.prevSimX = myGhost.x;
+      this.prevSimY = myGhost.y ?? 0;
       this.prevSimZ = myGhost.z;
       this.currSimX = myGhost.x;
+      this.currSimY = myGhost.y ?? 0;
       this.currSimZ = myGhost.z;
+      this.jumpQueued = false;
       this.visualOffsetX = 0;
       this.visualOffsetZ = 0;
       this.simAccumulator = 0;
@@ -528,9 +571,12 @@ export class ThreeGameEngine {
       this.localY = me.y ?? 0;
       this.localZ = me.z;
       this.prevSimX = me.x;
+      this.prevSimY = me.y ?? 0;
       this.prevSimZ = me.z;
       this.currSimX = me.x;
+      this.currSimY = me.y ?? 0;
       this.currSimZ = me.z;
+      this.jumpQueued = false;
       this.visualOffsetX = 0;
       this.visualOffsetZ = 0;
       this.simAccumulator = 0;
@@ -540,6 +586,7 @@ export class ThreeGameEngine {
         x: me.x,
         y: me.y ?? 0,
         z: me.z,
+        vy: me.vy ?? 0,
         yaw: me.yaw,
         pitch: 0,
         stamina: me.stamina,
@@ -567,6 +614,10 @@ export class ThreeGameEngine {
       match.decoys,
       match.traps ?? [],
       match.mistClouds ?? [],
+      undefined,
+      match.maliceBreaches ?? [],
+      match.droppedRemnants ?? [],
+      match.escapeRift ?? null,
     );
 
     // Immediately snap camera & flashlight to local spawn pose and render first frame of the new map
@@ -591,6 +642,9 @@ export class ThreeGameEngine {
     traps: TrapHazard[] = [],
     mistClouds: MistCloud[] = [],
     interactableStates?: InteractableStateSync[],
+    maliceBreaches?: MaliceBreach[],
+    droppedRemnants?: DroppedRemnant[],
+    escapeRift?: EscapeRift | null,
   ): void {
     this.serverPlayers = players;
     this.serverGhosts = ghosts;
@@ -598,6 +652,9 @@ export class ThreeGameEngine {
     this.serverDecoys = decoys;
     this.serverTraps = traps;
     this.serverMistClouds = mistClouds;
+    if (maliceBreaches !== undefined) this.serverBreaches = maliceBreaches;
+    if (droppedRemnants !== undefined) this.serverDroppedRemnants = droppedRemnants;
+    if (escapeRift !== undefined) this.serverEscapeRift = escapeRift;
 
     if (interactableStates) {
       const stateMap = new Map(interactableStates.map((s) => [s.id, s]));
@@ -634,8 +691,10 @@ export class ThreeGameEngine {
         this.localGhostMotion.y = myGhost.y ?? 0;
         this.localGhostMotion.z = myGhost.z;
         this.prevSimX = myGhost.x;
+        this.prevSimY = myGhost.y ?? 0;
         this.prevSimZ = myGhost.z;
         this.currSimX = myGhost.x;
+        this.currSimY = myGhost.y ?? 0;
         this.currSimZ = myGhost.z;
         this.localX = myGhost.x;
         this.localY = myGhost.y ?? 0;
@@ -675,8 +734,10 @@ export class ThreeGameEngine {
           this.localGhostMotion.y = replayState.y;
           this.localGhostMotion.z = replayState.z;
           this.prevSimX = replayState.x;
+          this.prevSimY = replayState.y;
           this.prevSimZ = replayState.z;
           this.currSimX = replayState.x;
+          this.currSimY = replayState.y;
           this.currSimZ = replayState.z;
           this.visualOffsetX = THREE.MathUtils.clamp(oldRenderX - replayState.x, -2.8, 2.8);
           this.visualOffsetZ = THREE.MathUtils.clamp(oldRenderZ - replayState.z, -2.8, 2.8);
@@ -702,10 +763,13 @@ export class ThreeGameEngine {
         this.localMotion.x = me.x;
         this.localMotion.y = me.y ?? 0;
         this.localMotion.z = me.z;
+        this.localMotion.vy = me.vy ?? 0;
         this.localMotion.stamina = me.stamina;
         this.prevSimX = me.x;
+        this.prevSimY = me.y ?? 0;
         this.prevSimZ = me.z;
         this.currSimX = me.x;
+        this.currSimY = me.y ?? 0;
         this.currSimZ = me.z;
         this.localX = me.x;
         this.localY = me.y ?? 0;
@@ -718,7 +782,7 @@ export class ThreeGameEngine {
         this.pendingInputs = this.pendingInputs.filter((e) => e.seq > ackSeq);
 
         const compareX = acked ? acked.x : this.currSimX;
-        const compareY = acked ? acked.y : this.localMotion.y;
+        const compareY = acked ? acked.y : this.currSimY;
         const compareZ = acked ? acked.z : this.currSimZ;
         const err = Math.hypot(me.x - compareX, (me.y ?? 0) - compareY, me.z - compareZ);
 
@@ -730,6 +794,7 @@ export class ThreeGameEngine {
             x: me.x,
             y: me.y ?? 0,
             z: me.z,
+            vy: me.vy ?? 0,
             stamina: me.stamina,
           };
           const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
@@ -748,10 +813,13 @@ export class ThreeGameEngine {
           this.localMotion.x = replayState.x;
           this.localMotion.y = replayState.y;
           this.localMotion.z = replayState.z;
+          this.localMotion.vy = replayState.vy ?? 0;
           this.localMotion.stamina = replayState.stamina;
           this.prevSimX = replayState.x;
+          this.prevSimY = replayState.y;
           this.prevSimZ = replayState.z;
           this.currSimX = replayState.x;
+          this.currSimY = replayState.y;
           this.currSimZ = replayState.z;
 
           const offX = oldRenderX - replayState.x;
@@ -888,6 +956,64 @@ export class ThreeGameEngine {
         this.mistMeshes.delete(id);
       }
     }
+
+    // Sync Malice Breaches (惡念缺口)
+    const activeBreachIds = new Set<string>();
+    for (const b of this.serverBreaches) {
+      activeBreachIds.add(b.id);
+      let mesh = this.breachMeshes.get(b.id);
+      if (!mesh) {
+        mesh = createMaliceBreachMesh();
+        mesh.position.set(b.x, b.y, b.z);
+        this.scene.add(mesh);
+        this.breachMeshes.set(b.id, mesh);
+      }
+      mesh.userData.sealed = b.sealed;
+    }
+    for (const [id, mesh] of this.breachMeshes.entries()) {
+      if (!activeBreachIds.has(id)) {
+        this.scene.remove(mesh);
+        this.breachMeshes.delete(id);
+      }
+    }
+
+    // Sync Dropped Remnants (死亡掉落殘念)
+    const activeRemnantIds = new Set<string>();
+    for (const rem of this.serverDroppedRemnants) {
+      activeRemnantIds.add(rem.id);
+      if (!this.remnantMeshes.has(rem.id)) {
+        const mesh = createDroppedRemnantMesh();
+        mesh.position.set(rem.x, rem.y, rem.z);
+        this.scene.add(mesh);
+        this.remnantMeshes.set(rem.id, mesh);
+      }
+    }
+    for (const [id, mesh] of this.remnantMeshes.entries()) {
+      if (!activeRemnantIds.has(id)) {
+        this.scene.remove(mesh);
+        this.remnantMeshes.delete(id);
+      }
+    }
+
+    // Sync Act 4 Escape Rift (回歸現實之裂隙)
+    if (this.serverEscapeRift?.active) {
+      if (!this.escapeRiftMesh) {
+        this.escapeRiftMesh = createEscapeRiftMesh();
+        this.scene.add(this.escapeRiftMesh);
+      }
+      this.escapeRiftMesh.position.set(
+        this.serverEscapeRift.x,
+        this.serverEscapeRift.y,
+        this.serverEscapeRift.z,
+      );
+      this.escapeRiftMesh.visible = true;
+    } else if (this.escapeRiftMesh) {
+      this.escapeRiftMesh.visible = false;
+    }
+  }
+
+  public triggerPhotoFlash(): void {
+    this.photoFlashTimer = 0.22;
   }
 
   public spawnBurst(x: number, y: number, z: number, hexColor: number, count = 16): void {
@@ -946,6 +1072,17 @@ export class ThreeGameEngine {
     this.trapMeshes.clear();
     for (const mesh of this.mistMeshes.values()) this.scene.remove(mesh);
     this.mistMeshes.clear();
+    for (const mesh of this.breachMeshes.values()) this.scene.remove(mesh);
+    this.breachMeshes.clear();
+    for (const mesh of this.remnantMeshes.values()) this.scene.remove(mesh);
+    this.remnantMeshes.clear();
+    if (this.escapeRiftMesh) {
+      this.scene.remove(this.escapeRiftMesh);
+      this.escapeRiftMesh = null;
+    }
+    this.serverBreaches = [];
+    this.serverDroppedRemnants = [];
+    this.serverEscapeRift = null;
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -975,6 +1112,7 @@ export class ThreeGameEngine {
         code === 'KeyZ' ||
         code === 'KeyE' ||
         code === 'KeyF' ||
+        code === 'KeyR' ||
         code === 'KeyQ'
       ) {
         e.preventDefault();
@@ -1018,6 +1156,11 @@ export class ThreeGameEngine {
         else if (e.code === 'Digit3') this.callbacks.onUseItemShortcut(2);
         else if (e.code === 'KeyQ') this.callbacks.onDropItemShortcut(0);
         else if (e.code === 'KeyF') this.callbacks.onInteract();
+        else if (e.code === 'KeyR') this.callbacks.onPhotograph?.();
+        else if (e.code === 'Space' && !this.localMotion.devFlyMode) {
+          // Latch quick Space taps so 30Hz step never drops a jump!
+          this.jumpQueued = true;
+        }
       }
     }
 
@@ -1057,6 +1200,7 @@ export class ThreeGameEngine {
     const flyAxis = isFlying
       ? (this.keys.has('Space') ? 1 : 0) - (this.keys.has('KeyC') || this.keys.has('KeyZ') ? 1 : 0)
       : 0;
+    const jump = !this.localIsGhost && !isFlying && this.keys.has('Space');
     const crouch = !this.localIsGhost && !isFlying && (this.keys.has('KeyC') || this.keys.has('KeyZ'));
     const sprint =
       !this.localIsGhost &&
@@ -1072,6 +1216,7 @@ export class ThreeGameEngine {
       sprint,
       crouch,
       flyAxis,
+      jump,
     };
   }
 
@@ -1108,11 +1253,23 @@ export class ThreeGameEngine {
   private onMouseDown = (e: MouseEvent) => {
     if (this.mode !== 'playing') return;
     if (e.target !== this.renderer.domElement) return;
-    if (!this.pointerLocked) {
+    // Right-click triggers investigator ghost camera shutter
+    if (e.button === 2 && !this.localIsGhost) {
+      e.preventDefault();
+      this.callbacks.onPhotograph?.();
+      return;
+    }
+    if (!this.pointerLocked && e.button === 0) {
       this.isMouseDragging = true;
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
       this.requestPointerLock();
+    }
+  };
+
+  private onContextMenu = (e: MouseEvent) => {
+    if (this.mode === 'playing') {
+      e.preventDefault();
     }
   };
 
@@ -1127,6 +1284,7 @@ export class ThreeGameEngine {
 
   private onWindowBlur = () => {
     this.keys.clear();
+    this.jumpQueued = false;
     this.isMouseDragging = false;
   };
 
@@ -1142,6 +1300,7 @@ export class ThreeGameEngine {
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
   }
 
@@ -1231,6 +1390,7 @@ export class ThreeGameEngine {
     const flyAxis = isFlying
       ? (this.keys.has('Space') ? 1 : 0) - (this.keys.has('KeyC') || this.keys.has('KeyZ') ? 1 : 0)
       : 0;
+    const jump = !this.localIsGhost && !isFlying && this.keys.has('Space');
     const crouch = !this.localIsGhost && !isFlying && (this.keys.has('KeyC') || this.keys.has('KeyZ'));
     const sprint =
       !this.localIsGhost &&
@@ -1247,6 +1407,8 @@ export class ThreeGameEngine {
     this.simAccumulator = Math.min(this.simAccumulator + dt, FIXED_SIM_DT * 4);
     while (this.simAccumulator >= FIXED_SIM_DT) {
       this.simAccumulator -= FIXED_SIM_DT;
+      const stepJump = !this.localIsGhost && !isFlying && (this.jumpQueued || jump);
+      this.jumpQueued = false;
       const input: PlayerInput = {
         moveForward: fwd,
         moveRight: right,
@@ -1255,9 +1417,11 @@ export class ThreeGameEngine {
         sprint,
         crouch,
         flyAxis,
+        jump: stepJump,
       };
       if (this.localIsGhost) {
         this.prevSimX = this.currSimX;
+        this.prevSimY = this.currSimY;
         this.prevSimZ = this.currSimZ;
         const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
         stepSingleGhostMotion(
@@ -1268,12 +1432,15 @@ export class ThreeGameEngine {
           this.currentMapId,
         );
         this.currSimX = this.localGhostMotion.x;
+        this.currSimY = this.localGhostMotion.y;
         this.currSimZ = this.localGhostMotion.z;
         const moved = Math.hypot(this.currSimX - this.prevSimX, this.currSimZ - this.prevSimZ);
         this.localWalkPhase += moved * 1.4;
       } else if (this.localAlive) {
         this.prevSimX = this.currSimX;
+        this.prevSimY = this.currSimY;
         this.prevSimZ = this.currSimZ;
+        const prevVy = this.localMotion.vy ?? 0;
         const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
         stepSinglePlayerMotion(
           this.localMotion,
@@ -1282,11 +1449,17 @@ export class ThreeGameEngine {
           effObs,
           this.currentMapId,
         );
+        // Subtle landing camera impact dip when dropping out of elevated decks or 3F Mansion windows!
+        if (prevVy < -7.5 && (this.localMotion.vy ?? 0) === 0 && !isFlying) {
+          this.addCameraTrauma(0.3);
+          this.callbacks.onFootstep(true);
+        }
         this.currSimX = this.localMotion.x;
+        this.currSimY = this.localMotion.y;
         this.currSimZ = this.localMotion.z;
         const moved = Math.hypot(this.currSimX - this.prevSimX, this.currSimZ - this.prevSimZ);
         this.localWalkPhase += moved * 2.1;
-        if (moved > 0.01 && !crouch && !isFlying) {
+        if (moved > 0.01 && !crouch && !isFlying && Math.abs(this.localMotion.vy ?? 0) < 0.2) {
           this.callbacks.onFootstep(this.localMotion.isSprinting);
         }
       }
@@ -1296,7 +1469,7 @@ export class ThreeGameEngine {
           seq,
           input,
           x: this.currSimX,
-          y: this.localIsGhost ? this.localGhostMotion.y : this.localMotion.y,
+          y: this.currSimY,
           z: this.currSimZ,
         });
         if (this.pendingInputs.length > 90) {
@@ -1309,8 +1482,8 @@ export class ThreeGameEngine {
       const alpha = this.simAccumulator / FIXED_SIM_DT;
       this.localX = THREE.MathUtils.lerp(this.prevSimX, this.currSimX, alpha) + this.visualOffsetX;
       this.localZ = THREE.MathUtils.lerp(this.prevSimZ, this.currSimZ, alpha) + this.visualOffsetZ;
-      const targetFloorY = this.localIsGhost ? this.localGhostMotion.y : this.localMotion.y;
-      this.localY = THREE.MathUtils.damp(this.localY, targetFloorY, 16, dt);
+      // Direct fixed-step Y interpolation preserves true parabolic jump & realistic gravity fall curves!
+      this.localY = THREE.MathUtils.lerp(this.prevSimY, this.currSimY, alpha);
 
       const targetEyeY = this.localIsGhost ? 1.88 : crouch ? EYE_HEIGHT_CROUCH : EYE_HEIGHT_STAND;
       this.localEyeY = THREE.MathUtils.damp(this.localEyeY, targetEyeY, 10, dt);
@@ -1390,7 +1563,8 @@ export class ThreeGameEngine {
       if (this.localAlive && !this.localIsGhost) {
         let bestDist = INTERACT_RADIUS;
         for (const prop of this.serverInteractables) {
-          if (Math.abs((prop.floor === 1 ? 5.4 : 0) - this.localY) > 2.4) continue;
+          const propY = getFloorSurfaceY(prop.floor ?? 0, this.currentMapId);
+          if (Math.abs(propY - this.localY) > 2.4) continue;
           const d = Math.hypot(prop.x - this.localX, prop.z - this.localZ);
           if (d <= bestDist) {
             bestDist = d;
@@ -1404,6 +1578,55 @@ export class ThreeGameEngine {
         }
       }
 
+      let nearbyBreach: NearbyBreachInfo | null = null;
+      let aimedGhost: AimedGhostInfo | null = null;
+      if (this.localAlive && !this.localIsGhost) {
+        let bestBreachDist = BREACH_SEAL_RADIUS + 0.5;
+        for (const b of this.serverBreaches) {
+          if (Math.abs(b.y - this.localY) > 2.6) continue;
+          const d = Math.hypot(b.x - this.localX, b.z - this.localZ);
+          if (d <= bestBreachDist) {
+            bestBreachDist = d;
+            nearbyBreach = { id: b.id, sealed: b.sealed, dist: d, floor: b.floor };
+          }
+        }
+
+        // Detect ghost currently framed inside investigator's camera lens
+        const lookX = -Math.sin(this.localYaw);
+        const lookZ = -Math.cos(this.localYaw);
+        const minDot = Math.cos(PHOTO_HALF_FOV);
+        let bestScore = Infinity;
+        const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
+        for (const g of this.serverGhosts) {
+          const gy = g.y ?? 0;
+          if (Math.abs(gy - this.localY) > 3.6) continue;
+          const dx = g.x - this.localX;
+          const dz = g.z - this.localZ;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.4 || dist > PHOTO_RANGE) continue;
+          const dot = (dx * lookX + dz * lookZ) / dist;
+          if (dot < minDot) continue;
+          if (
+            !hasLineOfSight(
+              this.localX,
+              this.localZ,
+              g.x,
+              g.z,
+              effObs,
+              getFloorIndex((this.localY + gy) * 0.5, this.currentMapId),
+              this.currentMapId,
+            )
+          ) {
+            continue;
+          }
+          const score = dist + (g.photographed ? 12 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            aimedGhost = { id: g.id, type: g.type, photographed: Boolean(g.photographed), dist };
+          }
+        }
+      }
+
       this.callbacks.onProximityUpdate(
         nearestDanger,
         anyBerserk,
@@ -1412,6 +1635,8 @@ export class ThreeGameEngine {
         this.localZ,
         this.localYaw,
         nearbyProp,
+        nearbyBreach,
+        aimedGhost,
       );
       this.callbacks.onAudioSpatialUpdate?.(
         this.localX,
@@ -1539,6 +1764,16 @@ export class ThreeGameEngine {
         coneMat.color.setHex(chasing ? 0xff2244 : 0xe05263);
       }
 
+      if (rig.remnantAura) {
+        rig.remnantAura.visible = !g.photographed;
+        if (!g.photographed) {
+          rig.remnantAura.rotation.z += dt * 1.9;
+          rig.remnantAura.position.y = 2.86 + Math.sin(elapsedSec * 4 + g.x) * 0.1;
+          const auraMat = rig.remnantAura.material as THREE.MeshBasicMaterial;
+          auraMat.opacity = 0.62 + Math.sin(elapsedSec * 5.2) * 0.22;
+        }
+      }
+
       // Ghost C: ethereal translucent teal -> burning solid crimson-orange horned demon in Berserk!
       if (rig.type === 'C') {
         const bodyMat = rig.bodyMesh.material as THREE.MeshStandardMaterial;
@@ -1640,6 +1875,78 @@ export class ThreeGameEngine {
       }
     }
 
+    // Animate Malice Breaches (惡念缺口)
+    for (const mesh of this.breachMeshes.values()) {
+      const sealed = Boolean(mesh.userData.sealed);
+      const core = mesh.getObjectByName('core') as THREE.Mesh | undefined;
+      const ring = mesh.getObjectByName('ring') as THREE.Mesh | undefined;
+      const pillar = mesh.getObjectByName('pillar') as THREE.Mesh | undefined;
+      const shards = mesh.getObjectByName('shards') as THREE.Group | undefined;
+      if (core) {
+        core.rotation.y += dt * (sealed ? 0.5 : 2.3);
+        core.position.y = (sealed ? 1.25 : 1.9) + Math.sin(elapsedSec * 3.1 + mesh.position.x) * 0.16;
+        const cMat = core.material as THREE.MeshStandardMaterial;
+        if (sealed) {
+          cMat.emissive.setHex(0x10b981);
+          cMat.emissiveIntensity = 0.65;
+          core.scale.set(0.45, 1.15, 0.25);
+        } else {
+          cMat.emissive.setHex(0xe11d48);
+          cMat.emissiveIntensity = 2.0 + Math.sin(elapsedSec * 5.4) * 0.5;
+          core.scale.set(0.75, 2.35, 0.36);
+        }
+      }
+      if (ring) {
+        ring.rotation.z += dt * (sealed ? 0.4 : -1.8);
+        const rMat = ring.material as THREE.MeshBasicMaterial;
+        rMat.color.setHex(sealed ? 0x34d399 : 0xe11d48);
+        rMat.opacity = sealed ? 0.24 : 0.65 + Math.sin(elapsedSec * 4.2) * 0.18;
+      }
+      if (pillar) {
+        const pMat = pillar.material as THREE.MeshBasicMaterial;
+        pMat.color.setHex(sealed ? 0x10b981 : 0xbe123c);
+        pMat.opacity = sealed ? 0.05 : 0.24 + Math.sin(elapsedSec * 3.8) * 0.06;
+      }
+      if (shards) {
+        shards.visible = !sealed;
+        if (!sealed) {
+          shards.rotation.y -= dt * 1.45;
+        }
+      }
+    }
+
+    // Animate Dropped Remnants (掉落殘念)
+    for (const mesh of this.remnantMeshes.values()) {
+      const orb = mesh.getObjectByName('orb');
+      const halo = mesh.getObjectByName('halo');
+      if (orb) {
+        orb.rotation.y += dt * 2.6;
+        orb.position.y = 1.05 + Math.sin(elapsedSec * 3.6 + mesh.position.x) * 0.18;
+      }
+      if (halo) {
+        halo.rotation.x += dt * 1.8;
+        halo.rotation.y -= dt * 2.1;
+        halo.position.y = 1.05 + Math.sin(elapsedSec * 3.6 + mesh.position.x) * 0.18;
+      }
+    }
+
+    // Animate Act 4 Escape Rift (回歸現實之裂隙)
+    if (this.escapeRiftMesh && this.escapeRiftMesh.visible) {
+      const portalRing = this.escapeRiftMesh.getObjectByName('portalRing');
+      const innerRing = this.escapeRiftMesh.getObjectByName('innerRing');
+      const vortex = this.escapeRiftMesh.getObjectByName('vortex');
+      if (portalRing) portalRing.rotation.y += dt * 1.1;
+      if (innerRing) {
+        innerRing.rotation.y -= dt * 2.1;
+        innerRing.rotation.z += dt * 1.6;
+      }
+      if (vortex) {
+        const s = 0.94 + Math.sin(elapsedSec * 4.5) * 0.07;
+        vortex.scale.setScalar(s);
+        vortex.rotation.y += dt * 1.1;
+      }
+    }
+
     // Animate floating Will-o'-the-Wisps & flickering bell tower light
     if (this.envGroup) {
       const wispGroup = this.envGroup.getObjectByName('wisps');
@@ -1652,15 +1959,18 @@ export class ThreeGameEngine {
         }
       }
     }
-    this.bellLight.intensity = 17 + Math.sin(elapsedSec * 7.3) * 2.5 + Math.cos(elapsedSec * 13.1) * 1.2;
+    this.bellLight.intensity = 15 + Math.sin(elapsedSec * 7.3) * 2.2 + Math.cos(elapsedSec * 13.1) * 1.1;
 
-    // Flashlight horror flicker + dynamic fog tension when ghost is near or berserk
+    // Flashlight horror flicker + camera shutter flash + tighter dynamic horror fog
     const danger = this.mode === 'playing' ? this.localNearestDanger : 999;
     const berserk = this.mode === 'playing' && this.localAnyBerserk;
-    const baseIntensity = this.localIsGhost ? 68 : 48;
-    if (!this.localIsGhost && (danger < 11 || berserk)) {
+    const baseIntensity = this.localIsGhost ? 58 : 42;
+    if (this.photoFlashTimer > 0) {
+      this.photoFlashTimer = Math.max(0, this.photoFlashTimer - dt);
+      this.playerFlashlight.intensity = baseIntensity + (this.photoFlashTimer / 0.22) * 145;
+    } else if (!this.localIsGhost && (danger < 11 || berserk)) {
       const flick = Math.sin(elapsedSec * 37) * Math.sin(elapsedSec * 19.3);
-      const minInt = danger < 6.5 ? 8 : 26;
+      const minInt = danger < 6.5 ? 6 : 20;
       this.playerFlashlight.intensity = flick > 0.42 ? minInt : baseIntensity;
     } else {
       this.playerFlashlight.intensity = baseIntensity;
@@ -1668,17 +1978,17 @@ export class ThreeGameEngine {
     const villageOutdoor = this.currentMapId === 'ancient_village';
     const baseFog = villageOutdoor
       ? this.localMotion.devFlyMode && this.localY > 4
-        ? 0.0105
-        : 0.0145
-      : 0.024;
+        ? 0.011
+        : 0.028
+      : 0.044;
     const targetFogDensity = this.localIsGhost
       ? this.localGhostType === 'C' && !this.localGhostMotion.berserk
         ? baseFog * 0.72
-        : baseFog * 0.92
+        : baseFog * 0.9
       : berserk
-        ? baseFog * 1.32
-        : danger < 14
-          ? baseFog * 1.22
+        ? baseFog * 1.24
+        : danger < 12
+          ? baseFog * 1.16
           : baseFog;
     this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFogDensity, 3, dt);
 
@@ -1728,6 +2038,7 @@ export class ThreeGameEngine {
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.exitPointerLock();
     this.textures.dispose();

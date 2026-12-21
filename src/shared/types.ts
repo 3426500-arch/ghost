@@ -23,11 +23,11 @@ export const MAP_CATALOG: Record<MapId, MapMeta> = {
   ancient_village: {
     id: 'ancient_village',
     name: '荒村古宅',
-    subtitle: '破敗中國古代村莊',
-    desc: '月夜濃霧籠罩的破敗古村，殘破祠堂、飛簷青磚巷、枯井荒塚與血色燈籠。',
-    tags: ['室外迷霧', '古代村莊', '祠堂巷戰'],
+    subtitle: '超大型破敗古村 · 三層古樓',
+    desc: '兩倍幅員的月夜破敗古村，遍布荒草古樹、亭台祠堂與可進入的三層陰宅大樓（三樓窗戶可直接跳出戶外）。',
+    tags: ['兩倍超大圖', '三層可入古宅', '三樓跳窗逃生'],
     isOutdoor: true,
-    maxFlyY: 32,
+    maxFlyY: 42,
   },
 };
 
@@ -58,6 +58,9 @@ export type DevCommand =
   | {
       action: 'grant_item';
       itemType: ItemType;
+    }
+  | {
+      action: 'grant_remnant';
     }
   | {
       action: 'full_restore';
@@ -104,7 +107,15 @@ export type ObstacleKind =
   | 'village_wall'
   | 'village_arch'
   | 'ancestral_hall'
-  | 'bamboo_grove';
+  | 'bamboo_grove'
+  | 'pavilion'
+  | 'watchtower'
+  | 'ancient_tree'
+  | 'mansion_wall'
+  | 'mansion_pillar'
+  | 'mansion_screen'
+  | 'factory_rail'
+  | 'factory_support';
 
 export type InteractableKind = 'barricade' | 'brazier' | 'ward_gong';
 
@@ -114,7 +125,7 @@ export interface ElevatedDeck {
   z: number;
   w: number;
   d: number;
-  y: number; // floor surface elevation (e.g. 5.4m)
+  y: number; // floor surface elevation (e.g. 5.4m, 4.8m, 9.6m)
   label?: string;
 }
 
@@ -139,7 +150,7 @@ export interface Obstacle {
   h: number; // height along Y
   kind: ObstacleKind;
   variant: number;
-  floor?: 0 | 1; // 0 = ground floor (default), 1 = 2nd floor mezzanine
+  floor?: 0 | 1 | 2; // 0 = 1F (default), 1 = 2F, 2 = 3F
 }
 
 export interface InteractableProp {
@@ -153,13 +164,41 @@ export interface InteractableProp {
   activeTimer: number;   // > 0 while active (gate closed / brazier burning / gong ringing)
   cooldownTimer: number; // > 0 until reusable
   stunCharges: number;   // brazier sear stun charges remaining in current burn
-  floor?: 0 | 1;
+  floor?: 0 | 1 | 2;
 }
 
 export interface InteractableStateSync {
   id: string;
   activeTimer: number;
   cooldownTimer: number;
+}
+
+export interface MaliceBreach {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  floor: 0 | 1 | 2;
+  sealed: boolean;
+  sealedBy?: string | null;
+  sealedByName?: string | null;
+  fragmentIndex: number;
+}
+
+export interface DroppedRemnant {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  amount: number;
+  droppedByName: string;
+}
+
+export interface EscapeRift {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface GhostConfig {
@@ -175,6 +214,8 @@ export interface PlayerInput {
   pitch: number;       // radians
   sprint: boolean;
   crouch: boolean;
+  /** Normal-mode Space hop (useful for leaping out 3F windows & obstacles) */
+  jump?: boolean;
   /** Developer flight vertical axis: +1 ascend, -1 descend, 0 hover */
   flyAxis?: number;
 }
@@ -184,7 +225,8 @@ export interface PlayerState {
   name: string;
   colorIndex: number;
   x: number;
-  y?: number; // ground height elevation in meters (0 = 1F, 5.4 = 2F)
+  y?: number; // elevation in meters (0 = 1F, 4.8/5.4 = 2F, 9.6 = 3F)
+  vy?: number; // vertical velocity in m/s for jumping & falling out of 3F windows
   z: number;
   yaw: number;
   pitch: number;
@@ -204,6 +246,10 @@ export interface PlayerState {
   slowTimer: number;        // seconds: trapped (-55% speed, no sprint)
   blindTimer: number;       // seconds: blinded by miasma mist
   inventory: ItemType[];    // max 3 items
+  remnants: number;         // 「殘念」 captured by photographing ghosts; used to seal Malice Breaches
+  photoCooldown: number;    // seconds before next camera shutter shot
+  photosTaken: number;      // total successful ghost photographs taken
+  breachesSealed: number;   // total Malice Breaches sealed by this investigator
   itemsUsed: number;
   timesCaught: number;
   sabotagedCount: number;
@@ -229,6 +275,9 @@ export interface GhostState {
   catchCooldown: number;    // 5.0s after catching a player
   stunTimer: number;        // stunned by flash ward / trap / gong
   slowTimer: number;        // slowed by terrain props (oil brazier / gong)
+  // Remnant photography state (each ghost can only be photographed ONCE per match)
+  photographed: boolean;
+  photographedBy?: string | null;
   // Ghost A specific
   scanTimer: number;        // 5.0s nearest-moving-player detection cycle
   // Ghost B specific
@@ -305,6 +354,12 @@ export type SimEventKind =
   | 'sabotage_swap'
   | 'trap_triggered'
   | 'mist_blinded'
+  | 'ghost_photographed'
+  | 'photo_failed'
+  | 'breach_sealed'
+  | 'remnant_dropped'
+  | 'remnant_picked'
+  | 'escape_rift_opened'
   | 'match_end';
 
 export interface SimEvent {
@@ -317,12 +372,20 @@ export interface SimEvent {
   ghostType?: GhostType;
   itemType?: ItemType;
   propKind?: InteractableKind;
+  breachId?: string;
+  fragmentIndex?: number;
+  sealedCount?: number;
+  totalBreaches?: number;
+  remnantAmount?: number;
+  reason?: string;
   x?: number;
+  y?: number;
   z?: number;
   fromX?: number;
   fromZ?: number;
   livesRemaining?: number;
   outcome?: 'victory' | 'defeat';
+  defeatReason?: 'timeout' | 'eliminated';
   timestamp: number;
 }
 
@@ -341,6 +404,11 @@ export interface GameMatchState {
   devFreezeGhosts?: boolean;
   obstacles: Obstacle[];
   interactables: InteractableProp[];
+  maliceBreaches: MaliceBreach[];
+  droppedRemnants: DroppedRemnant[];
+  escapeRift: EscapeRift;
+  maliceAmp: number; // >= 1.0, scales ghost power over time while breaches remain unsealed
+  storyAct: 1 | 2 | 3 | 4;
   players: PlayerState[];
   ghosts: GhostState[];
   items: MapItem[];
@@ -434,6 +502,7 @@ export type ClientMessage =
   | { type: 'use_item'; slotIndex: number }
   | { type: 'drop_item'; slotIndex: number }
   | { type: 'interact' }
+  | { type: 'photograph_ghost' }
   | { type: 'dev_command'; command: DevCommand }
   | { type: 'ping'; t: number };
 
@@ -454,6 +523,11 @@ export type ServerMessage =
       elapsed: number;
       phase: MatchPhase;
       devFreezeGhosts?: boolean;
+      maliceAmp?: number;
+      storyAct?: 1 | 2 | 3 | 4;
+      maliceBreaches?: MaliceBreach[];
+      droppedRemnants?: DroppedRemnant[];
+      escapeRift?: EscapeRift;
       players: PlayerState[];
       ghosts: GhostState[];
       items: MapItem[];

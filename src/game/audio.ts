@@ -1267,6 +1267,91 @@ export class GameAudio {
     }
   }
 
+  /** Mechanical vintage camera shutter click + flash capacitor whine */
+  public playCameraShutter(success: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const t = ctx.currentTime;
+    // Crisp double mechanical shutter snap
+    this.playNoiseBurst(t, 0.045, 'highpass', 2400, 5200, 2.4, 0.28, 0.18);
+    this.playNoiseBurst(t + 0.055, 0.055, 'bandpass', 1900, 900, 2.0, 0.22, 0.2);
+    if (success) {
+      // High capacitor flash discharge + eerie remnant capture chord
+      const cap = ctx.createOscillator();
+      const cg = ctx.createGain();
+      cap.type = 'sine';
+      cap.frequency.setValueAtTime(1680, t + 0.04);
+      cap.frequency.exponentialRampToValueAtTime(3420, t + 0.42);
+      cg.gain.setValueAtTime(0.0005, t + 0.04);
+      cg.gain.linearRampToValueAtTime(0.055, t + 0.1);
+      cg.gain.exponentialRampToValueAtTime(0.0005, t + 0.46);
+      cap.connect(cg);
+      cg.connect(this.sfxBus);
+      cap.start(t + 0.04);
+      cap.stop(t + 0.48);
+
+      [329.63, 493.88, 659.25].forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, t + 0.06 + idx * 0.045);
+        g.gain.setValueAtTime(0.0005, t + 0.06 + idx * 0.045);
+        g.gain.linearRampToValueAtTime(0.08, t + 0.1 + idx * 0.045);
+        g.gain.exponentialRampToValueAtTime(0.0005, t + 0.65 + idx * 0.05);
+        osc.connect(g);
+        g.connect(this.sfxBus!);
+        if (this.reverbSend) g.connect(this.reverbSend);
+        osc.start(t + 0.06 + idx * 0.045);
+        osc.stop(t + 0.72 + idx * 0.05);
+      });
+    }
+  }
+
+  /** Spatial rift seal resonance: dark malice tearing shut into a clear chime */
+  public playBreachSealed(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const t = ctx.currentTime;
+    this.playNoiseBurst(t, 0.48, 'bandpass', 1200, 260, 2.2, 0.24, 0.55);
+    [196.0, 293.66, 392.0, 587.33].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t + idx * 0.06);
+      g.gain.setValueAtTime(0.0006, t + idx * 0.06);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.14 : 0.085, t + idx * 0.06 + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 1.45);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      if (this.reverbSend) g.connect(this.reverbSend);
+      osc.start(t + idx * 0.06);
+      osc.stop(t + 1.5);
+    });
+  }
+
+  /** Act 4 climax: reality crack shattering open at Central Plaza */
+  public playEscapeRiftOpened(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const t = ctx.currentTime;
+    this.playNoiseBurst(t, 0.9, 'bandpass', 320, 2400, 1.4, 0.3, 0.65);
+    [146.83, 220.0, 293.66, 440.0, 587.33].forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx < 2 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f * 0.96, t + idx * 0.08);
+      osc.frequency.exponentialRampToValueAtTime(f, t + idx * 0.08 + 0.4);
+      g.gain.setValueAtTime(0.0006, t + idx * 0.08);
+      g.gain.linearRampToValueAtTime(0.11, t + idx * 0.08 + 0.16);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 2.6);
+      osc.connect(g);
+      g.connect(this.sfxBus!);
+      if (this.reverbSend) g.connect(this.reverbSend);
+      osc.start(t + idx * 0.08);
+      osc.stop(t + 2.7);
+    });
+  }
+
   public dispose(): void {
     this.stopMusic();
     this.disposeSpatialVoices();

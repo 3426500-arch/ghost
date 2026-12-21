@@ -8,16 +8,30 @@ import {
   GHOST_C_DECISION_INTERVAL,
   GHOST_CATCH_COOLDOWN,
   MATCH_DURATION_SECONDS,
+  MIN_TOTAL_GHOSTS,
   activateInteractableProp,
   activatePlayerItem,
   applyDevCommand,
   canGhostBSeePlayer,
   createMatchState,
   dropPlayerItem,
+  photographGhost,
   stepMatchSimulation,
   stepSinglePlayerMotion,
 } from './gameSimulation';
-import { PLAYER_SPAWN_ZONES, getElevationAt, isPositionClear } from './mapGen';
+import {
+  FACTORY_SUPPORT_COLUMNS,
+  FLOOR_2_Y,
+  PLAYER_SPAWN_ZONES,
+  VILLAGE_3F_WINDOWS,
+  VILLAGE_ARENA_HALF,
+  VILLAGE_FLOOR_2_Y,
+  VILLAGE_FLOOR_3_Y,
+  getElevationAt,
+  getFloorIndex,
+  isPositionClear,
+} from './mapGen';
+import { OPENING_PROLOGUE_LINES } from './storyContent';
 import type { PlayerInput } from './types';
 
 function idleInput(yaw = 0): PlayerInput {
@@ -57,6 +71,7 @@ test('Ghost A only moves when hearing footsteps and re-scans nearest moving play
     ],
   });
   state.obstacles = []; // open test arena
+  state.ghosts = state.ghosts.filter((g) => g.type === 'A').slice(0, 1);
   const ghost = state.ghosts[0];
   ghost.x = 0;
   ghost.z = 0;
@@ -109,6 +124,7 @@ test('Ghost B wanders, chases on sight, and keeps chasing until player is out of
     players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
   });
   state.obstacles = [{ id: 'wall', x: 0, z: 10, w: 20, d: 2, h: 4, kind: 'ruin_wall', variant: 0 }];
+  state.ghosts = state.ghosts.filter((g) => g.type === 'B').slice(0, 1);
   const ghost = state.ghosts[0];
   const player = state.players[0];
   player.respawnInvulnTimer = 0;
@@ -163,6 +179,7 @@ test('Ghost C phases through walls & cannot catch normally; goes Berserk on 10s 
     ],
   });
   state.obstacles = [{ id: 'thick_wall', x: 5, z: 0, w: 3, d: 20, h: 4, kind: 'ruin_wall', variant: 0 }];
+  state.ghosts = state.ghosts.filter((g) => g.type === 'C').slice(0, 1);
   const ghost = state.ghosts[0];
   const p1 = state.players[0];
   const p2 = state.players[1];
@@ -226,6 +243,7 @@ test('Catch triggers 5s ghost cooldown, 2-life random distant respawn, and victo
     ghostConfig: { countA: 1, countB: 0, countC: 0 },
     players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
   });
+  state.ghosts = state.ghosts.filter((g) => g.type === 'A').slice(0, 1);
   const ghost = state.ghosts[0];
   const p1 = state.players[0];
   p1.respawnInvulnTimer = 0;
@@ -265,10 +283,10 @@ test('Catch triggers 5s ghost cooldown, 2-life random distant respawn, and victo
   assert.ok(defeatEvents.some((e) => e.kind === 'match_end' && e.outcome === 'defeat'));
 });
 
-test('5-minute timer expiration triggers victory and Flash item stuns nearby ghosts', () => {
+test('5-minute timer expiration without escaping triggers defeat (timeout) and Flash item stuns nearby ghosts', () => {
   const state = createMatchState({
     seed: 505,
-    ghostConfig: { countA: 1, countB: 0, countC: 0 },
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
     players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
   });
   const ghost = state.ghosts[0];
@@ -283,9 +301,13 @@ test('5-minute timer expiration triggers victory and Flash item stuns nearby gho
   assert.ok(ghost.stunTimer > 3.5);
 
   state.timeRemaining = 0.05;
-  const winEv = stepMatchSimulation(state, { p1: idleInput() }, 0.1);
-  assert.equal(state.phase, 'victory');
-  assert.ok(winEv.some((e) => e.kind === 'match_end' && e.outcome === 'victory'));
+  const timeoutEv = stepMatchSimulation(state, { p1: idleInput() }, 0.1);
+  assert.equal(state.phase, 'defeat');
+  assert.ok(
+    timeoutEv.some(
+      (e) => e.kind === 'match_end' && e.outcome === 'defeat' && e.defeatReason === 'timeout',
+    ),
+  );
 });
 
 test('Sabotage items (curse_bell, swap_talisman, snare_trap, mist_bomb) and dropPlayerItem work deterministically', () => {
@@ -298,6 +320,7 @@ test('Sabotage items (curse_bell, swap_talisman, snare_trap, mist_bomb) and drop
     ],
   });
   state.obstacles = [];
+  state.ghosts = state.ghosts.filter((g) => g.type === 'B').slice(0, 1);
   const p1 = state.players[0];
   const p2 = state.players[1];
   const ghostB = state.ghosts[0];
@@ -414,7 +437,7 @@ test('Interactive terrain props (barricade, brazier, ward_gong) delay/block ghos
   assert.equal(clone.stamina, serverTarget.stamina);
 });
 
-test('ancient_village map generates deterministic ruined Chinese village with clear spawns and flat outdoor ground', () => {
+test('ancient_village map is 2x larger with rich buildings, trees, and 3-story mansion across 3 floors', () => {
   const m1 = createMatchState({
     seed: 8888,
     mapId: 'ancient_village',
@@ -429,26 +452,121 @@ test('ancient_village map generates deterministic ruined Chinese village with cl
   });
 
   assert.equal(m1.mapId, 'ancient_village');
+  assert.equal(m1.arenaHalf, VILLAGE_ARENA_HALF);
+  assert.equal(m1.arenaHalf, 240, 'Ancient village must be 2x larger (480m x 480m)');
   assert.equal(m1.obstacles.length, m2.obstacles.length);
-  assert.ok(m1.obstacles.length >= 60, 'Ancient village should have dense ruined structures');
-  assert.ok(
-    m1.obstacles.some((o) => o.kind === 'ancestral_hall'),
-    'Ancient village must feature an ancestral hall focal landmark',
-  );
-  assert.ok(
-    m1.obstacles.some((o) => o.kind === 'village_house'),
-    'Ancient village must feature dilapidated houses',
-  );
-  assert.ok(
-    m1.obstacles.some((o) => o.kind === 'village_arch'),
-    'Ancient village must feature village gate arches',
-  );
+  assert.ok(m1.obstacles.length >= 200, 'Expanded 2x ancient village must have rich buildings & foliage');
+  assert.ok(m1.obstacles.some((o) => o.kind === 'ancestral_hall'));
+  assert.ok(m1.obstacles.some((o) => o.kind === 'village_house'));
+  assert.ok(m1.obstacles.some((o) => o.kind === 'pavilion'));
+  assert.ok(m1.obstacles.some((o) => o.kind === 'watchtower'));
+  assert.ok(m1.obstacles.some((o) => o.kind === 'ancient_tree'));
+  assert.ok(m1.obstacles.some((o) => o.kind === 'mansion_wall' && (o.floor ?? 0) === 0));
+  assert.ok(m1.obstacles.some((o) => o.kind === 'mansion_wall' && o.floor === 1));
+  assert.ok(m1.obstacles.some((o) => o.kind === 'mansion_wall' && o.floor === 2));
   assert.equal(getElevationAt(0, -14, 0, 'ancient_village'), 0);
-  assert.equal(getElevationAt(20, 20, 0, 'ancient_village'), 0);
-  assert.equal(m1.interactables.length, 12);
+  assert.equal(getElevationAt(0, -46, VILLAGE_FLOOR_2_Y, 'ancient_village'), VILLAGE_FLOOR_2_Y);
+  assert.equal(getElevationAt(0, -46, VILLAGE_FLOOR_3_Y, 'ancient_village'), VILLAGE_FLOOR_3_Y);
+  assert.equal(m1.interactables.length, 16);
   for (const sp of PLAYER_SPAWN_ZONES) {
-    assert.equal(isPositionClear(sp.x, sp.z, 1.0, m1.obstacles), true);
+    assert.equal(isPositionClear(sp.x, sp.z, 1.0, m1.obstacles, 0, 'ancient_village'), true);
   }
+});
+
+test('ancient_village 3-story mansion supports 1F->2F->3F stair climbing and jumping out 3F windows to outdoors', () => {
+  const state = createMatchState({
+    seed: 4242,
+    mapId: 'ancient_village',
+    ghostConfig: { countA: 0, countB: 0, countC: 0 },
+    players: [{ id: 'p1', name: 'Runner', colorIndex: 0 }],
+  });
+  const p = state.players[0];
+
+  // 1. Main 1F South entrance doorway into the 3-story mansion is unobstructed
+  assert.equal(isPositionClear(0, -38.55, 0.55, state.obstacles, 0, 'ancient_village'), true);
+
+  // 2. Climb West 1F -> 2F staircase (x = -16.5, z = -47.5 -> -60.5, facing North yaw = 0)
+  p.x = -16.5;
+  p.y = 0;
+  p.vy = 0;
+  p.z = -47.5;
+  for (let i = 0; i < 80; i++) {
+    stepSinglePlayerMotion(
+      p,
+      { moveForward: 1, moveRight: 0, yaw: 0, pitch: 0, sprint: true, crouch: false },
+      FIXED_SIM_DT,
+      state.obstacles,
+      'ancient_village',
+    );
+  }
+  assert.ok(
+    Math.abs(p.y - VILLAGE_FLOOR_2_Y) < 0.25,
+    `Climbing 1F->2F stair should reach y=${VILLAGE_FLOOR_2_Y} (got y=${p.y.toFixed(2)}, z=${p.z.toFixed(2)})`,
+  );
+  assert.equal(getFloorIndex(p.y, 'ancient_village'), 1);
+
+  // 3. Climb West 2F -> 3F staircase (z = -64, x = -15.2 -> -2.5, facing East yaw = -PI/2)
+  p.x = -15.2;
+  p.y = VILLAGE_FLOOR_2_Y;
+  p.vy = 0;
+  p.z = -64;
+  for (let i = 0; i < 60 && p.x < -2.2; i++) {
+    stepSinglePlayerMotion(
+      p,
+      { moveForward: 1, moveRight: 0, yaw: -Math.PI / 2, pitch: 0, sprint: true, crouch: false },
+      FIXED_SIM_DT,
+      state.obstacles,
+      'ancient_village',
+    );
+  }
+  assert.ok(
+    Math.abs(p.y - VILLAGE_FLOOR_3_Y) < 0.25,
+    `Climbing 2F->3F stair should reach y=${VILLAGE_FLOOR_3_Y} (got y=${p.y.toFixed(2)}, x=${p.x.toFixed(2)})`,
+  );
+  assert.equal(getFloorIndex(p.y, 'ancient_village'), 2);
+
+  // 4. All four 3F jump-out window openings are completely clear on floor 2
+  for (const win of VILLAGE_3F_WINDOWS) {
+    assert.equal(
+      isPositionClear(win.x, win.z, 0.52, state.obstacles, 2, 'ancient_village'),
+      true,
+      `3F window ${win.id} must be open to jump out`,
+    );
+  }
+
+  // 5. Jump out the South 3F window (x = 0, z = -40 -> South yaw = PI) and fall cleanly outdoors to y = 0!
+  p.x = 0;
+  p.y = VILLAGE_FLOOR_3_Y;
+  p.vy = 0;
+  p.z = -40.2;
+  let airborneTicks = 0;
+  for (let i = 0; i < 95; i++) {
+    stepSinglePlayerMotion(
+      p,
+      {
+        moveForward: i < 28 ? 1 : 0,
+        moveRight: 0,
+        yaw: Math.PI,
+        pitch: 0,
+        sprint: true,
+        crouch: false,
+        jump: i < 4,
+      },
+      FIXED_SIM_DT,
+      state.obstacles,
+      'ancient_village',
+    );
+    if (p.z > -37.8 && p.y > 0.5 && p.y < VILLAGE_FLOOR_3_Y) {
+      airborneTicks++;
+    }
+  }
+  assert.ok(p.z > -36.5, `Player should exit outdoors past South 3F window (got z=${p.z.toFixed(2)})`);
+  assert.ok(
+    airborneTicks >= 15,
+    `Falling from 3F (9.6m) must take realistic airborne time (got ${airborneTicks} ticks)`,
+  );
+  assert.equal(p.y, 0, 'Player must land cleanly on outdoor village ground y = 0');
+  assert.equal(p.lives, 2, 'Jumping out 3F window should not harm player');
 });
 
 test('Developer mode provides godMode, 3D flyMode with noclip/safe landing, unlimitedItems, and freezeGhosts', () => {
@@ -536,6 +654,171 @@ test('Developer mode provides godMode, 3D flyMode with noclip/safe landing, unli
   applyDevCommand(state, 'p1', { action: 'teleport_center' });
   assert.equal(p1.x, PLAYER_SPAWN_ZONES[0].x);
   assert.equal(p1.z, PLAYER_SPAWN_ZONES[0].z);
+
+  // 6. Grant remnant dev action
+  const beforeRem = p1.remnants;
+  applyDevCommand(state, 'p1', { action: 'grant_remnant' });
+  assert.equal(p1.remnants, beforeRem + 1);
 });
+
+test('Minimum 3 ghosts & 1:1 Malice Breaches, once-per-ghost photography, death drop/pickup, Act 4 Escape Rift victory, and malice amplification', () => {
+  // 1. Minimum 3 ghosts enforced even if fewer requested; 1:1 breach ratio
+  const minState = createMatchState({
+    seed: 1001,
+    ghostConfig: { countA: 1, countB: 0, countC: 0 },
+    players: [{ id: 'p1', name: 'Inv1', colorIndex: 0 }],
+  });
+  assert.equal(minState.ghosts.length, MIN_TOTAL_GHOSTS);
+  assert.equal(minState.maliceBreaches.length, minState.ghosts.length);
+
+  // 2. 5 ghosts -> 5 Malice Breaches
+  const state = createMatchState({
+    seed: 2025,
+    ghostConfig: { countA: 2, countB: 2, countC: 1 },
+    players: [
+      { id: 'p1', name: 'Inv1', colorIndex: 0 },
+      { id: 'p2', name: 'Inv2', colorIndex: 1 },
+    ],
+  });
+  assert.equal(state.ghosts.length, 5);
+  assert.equal(state.maliceBreaches.length, 5);
+  assert.equal(state.storyAct, 2);
+  assert.equal(state.escapeRift.active, false);
+
+  state.obstacles = [];
+  const p1 = state.players[0];
+  const p2 = state.players[1];
+  p1.respawnInvulnTimer = 0;
+  p2.respawnInvulnTimer = 0;
+
+  // 3. Photographing a ghost gives 1 remnant, stuns ghost, and locks that ghost globally
+  const g0 = state.ghosts[0];
+  p1.x = 0;
+  p1.y = 0;
+  p1.z = 0;
+  p1.yaw = 0; // looking toward -Z
+  g0.x = 0;
+  g0.y = 0;
+  g0.z = -5.5;
+  const okEv = photographGhost(state, 'p1');
+  assert.ok(okEv.some((e) => e.kind === 'ghost_photographed' && e.ghostId === g0.id));
+  assert.equal(p1.remnants, 1);
+  assert.equal(g0.photographed, true);
+  assert.ok(g0.stunTimer >= 0.5);
+
+  // Repeat photo of same ghost by teammate fails with already_photographed
+  p2.x = 0;
+  p2.y = 0;
+  p2.z = 0;
+  p2.yaw = 0;
+  p2.photoCooldown = 0;
+  const dupEv = photographGhost(state, 'p2');
+  assert.ok(dupEv.some((e) => e.kind === 'photo_failed' && e.reason === 'already_photographed'));
+  assert.equal(p2.remnants, 0);
+
+  // 4. Eliminating a remnant-holding player drops remnants on the ground and teammate picks them up
+  p1.lives = 1;
+  p1.remnants = 2;
+  p1.x = 18;
+  p1.z = 18;
+  p2.x = 40;
+  p2.z = 40;
+  const hunter = state.ghosts[1];
+  hunter.type = 'A';
+  hunter.catchCooldown = 0;
+  hunter.stunTimer = 0;
+  hunter.x = 18.2;
+  hunter.z = 18;
+  const dropEv = stepMatchSimulation(state, { p1: idleInput(), p2: idleInput() }, 0.1);
+  assert.equal(p1.alive, false);
+  assert.equal(p1.remnants, 0);
+  assert.ok(dropEv.some((e) => e.kind === 'remnant_dropped' && e.remnantAmount === 2));
+  assert.equal(state.droppedRemnants.length, 1);
+  assert.equal(state.droppedRemnants[0].amount, 2);
+
+  // p2 walks over dropped remnant and collects all 2 remnants
+  p2.x = state.droppedRemnants[0].x;
+  p2.z = state.droppedRemnants[0].z;
+  const pickEv = stepMatchSimulation(state, { p1: idleInput(), p2: idleInput() }, 0.1);
+  assert.ok(pickEv.some((e) => e.kind === 'remnant_picked' && e.playerId === 'p2'));
+  assert.equal(p2.remnants, 2);
+  assert.equal(state.droppedRemnants.length, 0);
+
+  // 5. Time-scaling malice amplification rises over elapsed time while breaches remain open
+  state.elapsed = 120;
+  stepMatchSimulation(state, { p1: idleInput(), p2: idleInput() }, 0.1);
+  assert.ok(state.maliceAmp > 1.15, `Expected maliceAmp > 1.15 at t=120s (got ${state.maliceAmp})`);
+
+  // 6. Sealing all 5 breaches activates Act 4 Escape Rift, and stepping inside wins!
+  p2.remnants = 5;
+  for (let i = 0; i < state.maliceBreaches.length; i++) {
+    const br = state.maliceBreaches[i];
+    p2.x = br.x;
+    p2.y = br.y;
+    p2.z = br.z;
+    const sealEv = activateInteractableProp(state, 'p2');
+    assert.ok(sealEv.some((e) => e.kind === 'breach_sealed'));
+    if (i === state.maliceBreaches.length - 1) {
+      assert.ok(sealEv.some((e) => e.kind === 'escape_rift_opened'));
+    }
+  }
+  assert.equal(state.storyAct, 4);
+  assert.equal(state.escapeRift.active, true);
+  assert.equal(p2.remnants, 0);
+
+  // Enter Escape Rift at (0,0,0) -> Victory!
+  p2.x = state.escapeRift.x;
+  p2.y = 0;
+  p2.z = state.escapeRift.z;
+  const winEv = stepMatchSimulation(state, { p1: idleInput(), p2: idleInput() }, 0.1);
+  assert.equal(state.phase, 'victory');
+  assert.ok(winEv.some((e) => e.kind === 'match_end' && e.outcome === 'victory'));
+});
+
+test('Factory 1:1 support columns & 2F guardrails collide properly, and falling off Factory 2F uses gravity', () => {
+  const state = createMatchState({
+    seed: 333,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
+    players: [{ id: 'p1', name: 'Tester', colorIndex: 0 }],
+  });
+
+  // 1. Factory support columns & 2F rails are present in collision obstacles
+  assert.ok(state.obstacles.some((o) => o.kind === 'factory_support'));
+  assert.ok(state.obstacles.some((o) => o.kind === 'factory_rail' && o.floor === 1));
+
+  // Support column coordinates from FACTORY_SUPPORT_COLUMNS must block player position on 1F
+  const firstCol = FACTORY_SUPPORT_COLUMNS[0];
+  assert.ok(firstCol, 'FACTORY_SUPPORT_COLUMNS must be non-empty');
+  assert.equal(isPositionClear(firstCol.x, firstCol.z, 0.45, state.obstacles, 0, 'factory'), false);
+
+  // 2. Jumping/falling off Factory 2F (5.4m) takes multiple airborne ticks (not instant teleport)
+  const p = state.players[0];
+  p.x = 0;
+  p.y = FLOOR_2_Y;
+  p.vy = 0;
+  p.z = -15.0; // Walk off South open edge of North catwalk into central open air
+  let airborneTicks = 0;
+  for (let i = 0; i < 65; i++) {
+    stepSinglePlayerMotion(
+      p,
+      { moveForward: i < 14 ? 1 : 0, moveRight: 0, yaw: Math.PI, pitch: 0, sprint: true, crouch: false },
+      FIXED_SIM_DT,
+      state.obstacles,
+      'factory',
+    );
+    if (p.y > 0.3 && p.y < FLOOR_2_Y - 0.1) {
+      airborneTicks++;
+    }
+  }
+  assert.ok(airborneTicks >= 12, `Factory 2F drop must take realistic gravity fall ticks (got ${airborneTicks})`);
+  assert.equal(p.y, 0);
+
+  // 3. Verbatim opening narrative text preserved intact
+  assert.equal(OPENING_PROLOGUE_LINES[0], '卷宗上寫著「已結案」，但現場的寂靜裡總覺得少了一塊拼圖。');
+  assert.ok(OPENING_PROLOGUE_LINES[1].includes('指尖剛觸碰到它，周圍的光影突然扭曲'));
+  assert.ok(OPENING_PROLOGUE_LINES[2].includes('想要離開這裡，就必須把散落在這場異度裡的東西，全部找回來。'));
+});
+
 
 

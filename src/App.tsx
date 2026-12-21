@@ -6,7 +6,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameAudio } from './game/audio';
 import { NetClient, type NetConnectionStatus } from './game/netClient';
-import { ThreeGameEngine, type NearbyInteractableInfo } from './game/ThreeEngine';
+import {
+  ThreeGameEngine,
+  type AimedGhostInfo,
+  type NearbyBreachInfo,
+  type NearbyInteractableInfo,
+} from './game/ThreeEngine';
 import {
   FIXED_SIM_DT,
   activateInteractableProp,
@@ -14,12 +19,16 @@ import {
   applyDevCommand,
   createMatchState,
   dropPlayerItem,
+  photographGhost,
   stepMatchSimulation,
 } from './shared/gameSimulation';
+import { CASE_FRAGMENTS } from './shared/storyContent';
 import {
   MAP_CATALOG,
   type DecoyBell,
   type DevCommand,
+  type DroppedRemnant,
+  type EscapeRift,
   type FriendEntry,
   type FriendStatusInfo,
   type GameMatchState,
@@ -27,6 +36,7 @@ import {
   type GhostState,
   type InteractableKind,
   type InteractableProp,
+  type MaliceBreach,
   type MapId,
   type Obstacle,
   type PlayerInput,
@@ -42,6 +52,7 @@ import {
 import { GameHud } from './components/GameHud';
 import { ITEM_META } from './components/ItemIcons';
 import { PauseModal, ResultModal, type FrozenResultSnapshot } from './components/StatusModals';
+import { StoryOverlay } from './components/StoryOverlay';
 import {
   TitleLobbyOverlay,
   type LanternTransitionPhase,
@@ -170,7 +181,26 @@ export default function App() {
   const [traps, setTraps] = useState<TrapHazard[]>([]);
   const [obstacles, setObstacles] = useState<Obstacle[]>([]);
   const [interactables, setInteractables] = useState<InteractableProp[]>([]);
+  const [maliceBreaches, setMaliceBreaches] = useState<MaliceBreach[]>([]);
+  const maliceBreachesRef = useRef<MaliceBreach[]>([]);
+  const [droppedRemnants, setDroppedRemnants] = useState<DroppedRemnant[]>([]);
+  const [escapeRift, setEscapeRift] = useState<EscapeRift | null>(null);
+  const [maliceAmp, setMaliceAmp] = useState(1);
+  const [storyAct, setStoryAct] = useState<1 | 2 | 3 | 4>(2);
+  const [unlockedFragments, setUnlockedFragments] = useState(0);
+  const unlockedFragmentsRef = useRef(0);
   const [nearbyProp, setNearbyProp] = useState<NearbyInteractableInfo | null>(null);
+  const [nearbyBreach, setNearbyBreach] = useState<NearbyBreachInfo | null>(null);
+  const [aimedGhost, setAimedGhost] = useState<AimedGhostInfo | null>(null);
+  const [photoFlashActive, setPhotoFlashActive] = useState(false);
+  const photoFlashTimerRef = useRef<number | null>(null);
+  const [storyModalMode, setStoryModalMode] = useState<'prologue' | 'dossier' | null>(null);
+  const seenPrologueRef = useRef(false);
+  const pendingSoloStartRef = useRef<{
+    cfg: GhostConfig;
+    mapId: MapId;
+    enableDev: boolean;
+  } | null>(null);
   const [localPose, setLocalPose] = useState({ x: 0, y: 0, z: 14, yaw: 0 });
   const [nearestDangerDist, setNearestDangerDist] = useState(999);
   const [anyBerserk, setAnyBerserk] = useState(false);
@@ -189,7 +219,7 @@ export default function App() {
   const [devFreezeGhosts, setDevFreezeGhosts] = useState(false);
 
   const autoRoomParamRef = useRef<string | null>(null);
-  const matchGhostConfigRef = useRef<GhostConfig>({ countA: 1, countB: 1, countC: 1 });
+  const matchGhostConfigRef = useRef<GhostConfig>({ countA: 2, countB: 2, countC: 1 });
   const matchMapIdRef = useRef<MapId>('factory');
   const matchDevModeRef = useRef<boolean>(false);
   const canUseDevToolsRef = useRef<boolean>(false);
@@ -359,22 +389,84 @@ export default function App() {
           if (ev.x !== undefined && ev.z !== undefined) {
             engineRef.current?.spawnBurst(ev.x, 1.2, ev.z, 0x60a5fa, 18);
           }
+        } else if (ev.kind === 'ghost_photographed') {
+          if (ev.playerId === myId) {
+            audioRef.current?.playCameraShutter(true);
+            showBanner('拍攝成功！攝取 1 份「殘念」（此鬼魂整局僅可拍攝一次）', 'info', 3400);
+          } else {
+            showBanner(`${ev.playerName ?? '調查員'} 拍下鬼魂影像，取得 1 份殘念！`, 'info', 2800);
+          }
+          if (ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 1.5, ev.z, 0xfbbf24, 24);
+          }
+        } else if (ev.kind === 'photo_failed' && ev.playerId === myId) {
+          audioRef.current?.playCameraShutter(false);
+          const msgMap: Record<string, string> = {
+            no_target: '鏡頭未對準可拍攝的鬼魂（需靠近並正對鬼魂）',
+            already_photographed: '此鬼魂已攝取過殘念，無法重複拍攝！',
+            cooldown: '相機快門冷卻中…',
+            no_remnant: '尚未持有「殘念」！請先靠近鬼魂按 R / 右鍵拍照攝取',
+          };
+          showBanner(msgMap[ev.reason ?? 'no_target'] ?? '拍攝失敗', 'danger', 2200);
+        } else if (ev.kind === 'breach_sealed') {
+          audioRef.current?.playBreachSealed();
+          const sealedNow = ev.sealedCount ?? 1;
+          const totalNow = ev.totalBreaches ?? Math.max(3, maliceBreachesRef.current.length);
+          unlockedFragmentsRef.current = Math.max(unlockedFragmentsRef.current, sealedNow);
+          setUnlockedFragments(unlockedFragmentsRef.current);
+          if (ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 1.4, ev.z, 0x34d399, 28);
+          }
+          const fragText = CASE_FRAGMENTS[(ev.fragmentIndex ?? sealedNow - 1) % CASE_FRAGMENTS.length];
+          showBanner(
+            `惡念缺口已消解 (${sealedNow}/${totalNow})！${fragText}`,
+            'info',
+            5200,
+          );
+        } else if (ev.kind === 'remnant_dropped') {
+          if (ev.x !== undefined && ev.z !== undefined) {
+            engineRef.current?.spawnBurst(ev.x, 1.0, ev.z, 0xf59e0b, 20);
+          }
+          showBanner(
+            `${ev.playerName ?? '調查員'} 倒下並掉落 ${ev.remnantAmount ?? 1} 份「殘念」，存活隊友可前往撿取！`,
+            'danger',
+            4400,
+          );
+        } else if (ev.kind === 'remnant_picked') {
+          if (ev.playerId === myId) {
+            audioRef.current?.playPickup();
+            showBanner(`撿起隊友遺留的 ${ev.remnantAmount ?? 1} 份「殘念」！`, 'info', 3000);
+          }
+        } else if (ev.kind === 'escape_rift_opened') {
+          audioRef.current?.playEscapeRiftOpened();
+          engineRef.current?.addCameraTrauma(0.5);
+          engineRef.current?.spawnBurst(ev.x ?? 0, 1.6, ev.z ?? 0, 0xfde047, 36);
+          showBanner(
+            '【第四幕：脫離異度】所有惡念缺口已歸位！中央廣場開啟「回歸現實裂隙」，立刻衝入逃脫！',
+            'berserk',
+            6000,
+          );
         } else if (ev.kind === 'eliminated') {
           if (ev.playerId === myId) {
             audioRef.current?.playCaught();
             engineRef.current?.addCameraTrauma(1.0);
             showBanner('生命耗盡！進入隊友觀戰視角', 'danger', 4500);
           } else {
-            showBanner(`${ev.playerName ?? '倖存者'} 已被淘汰！`, 'danger', 3200);
+            showBanner(`${ev.playerName ?? '調查員'} 已被淘汰！`, 'danger', 3200);
           }
         } else if (ev.kind === 'match_end' && ev.outcome) {
           audioRef.current?.stopMusic();
           stopSoloLoop();
           const iWon = myIsGhost ? ev.outcome !== 'victory' : ev.outcome === 'victory';
           audioRef.current?.playMatchEnd(iWon);
+          const curBreaches = maliceBreachesRef.current;
           setFrozenResult({
             outcome: ev.outcome,
+            defeatReason: ev.defeatReason,
             elapsed,
+            breachesSealed: curBreaches.filter((b) => b.sealed).length,
+            totalBreaches: curBreaches.length,
+            unlockedFragments: unlockedFragmentsRef.current,
             players: currentPlayers,
             ghosts: currentGhosts,
             localPlayerId: myId,
@@ -402,7 +494,18 @@ export default function App() {
       setFrozenResult(null);
       setObstacles(st.obstacles);
       setInteractables(st.interactables ?? []);
+      const initialBreaches = st.maliceBreaches ?? [];
+      maliceBreachesRef.current = initialBreaches;
+      setMaliceBreaches(initialBreaches);
+      setDroppedRemnants(st.droppedRemnants ?? []);
+      setEscapeRift(st.escapeRift ?? null);
+      setMaliceAmp(st.maliceAmp ?? 1);
+      setStoryAct(st.storyAct ?? 2);
+      unlockedFragmentsRef.current = 0;
+      setUnlockedFragments(0);
       setNearbyProp(null);
+      setNearbyBreach(null);
+      setAimedGhost(null);
       timeRemainingRef.current = st.timeRemaining;
       setTimeRemaining(st.timeRemaining);
       setPlayers(st.players);
@@ -415,7 +518,7 @@ export default function App() {
       audioRef.current?.startMusic();
       syncScreen('playing');
       (document.activeElement as HTMLElement | null)?.blur?.();
-      showBanner(bannerText, 'info', 4200);
+      showBanner(bannerText, 'info', 4600);
     },
     [showBanner, syncScreen],
   );
@@ -454,8 +557,8 @@ export default function App() {
       applyLocalMatchStart(
         match,
         SOLO_PLAYER_ID,
-        `${mapTitle} · 單人離線模擬開始！${
-          enableDev ? ' 開發者模式已啟用（按 F9 切換面板）' : ' 按 C / Z 靜音潛行 · 按 F9 開啟開發者面板'
+        `${mapTitle} · 【第二幕】共 ${match.maliceBreaches.length} 個惡念缺口！靠近鬼魂按 R/右鍵拍照取殘念，再按 F 消解缺口${
+          enableDev ? '（開發者模式已啟用 · F9）' : ''
         }`,
       );
 
@@ -489,6 +592,13 @@ export default function App() {
         setDecoys([...m.decoys]);
         setTraps([...m.traps]);
         setInteractables(m.interactables.map((p) => ({ ...p })));
+        const nextBreaches = m.maliceBreaches.map((b) => ({ ...b }));
+        maliceBreachesRef.current = nextBreaches;
+        setMaliceBreaches(nextBreaches);
+        setDroppedRemnants(m.droppedRemnants.map((r) => ({ ...r })));
+        setEscapeRift({ ...m.escapeRift });
+        setMaliceAmp(m.maliceAmp);
+        setStoryAct(m.storyAct);
         setDevFreezeGhosts(Boolean(m.devFreezeGhosts));
         if (me) {
           engineRef.current?.setLocalDevFlags(Boolean(me.devFlyMode), Boolean(me.devSuperSpeed));
@@ -506,6 +616,9 @@ export default function App() {
             activeTimer: p.activeTimer,
             cooldownTimer: p.cooldownTimer,
           })),
+          m.maliceBreaches,
+          m.droppedRemnants,
+          m.escapeRift,
         );
 
         if (events.length > 0) {
@@ -648,8 +761,8 @@ export default function App() {
           st,
           myId,
           amGhost
-            ? `${mapTitle} · 獵殺開始！你是鬼魂陣營，捕獲所有倖存者即可獲勝！`
-            : `${mapTitle} · 遊戲開始！存活 5 分鐘 · 按 C / Z 潛行，按 F 啟動機關！`,
+            ? `${mapTitle} · 獵殺開始！你是鬼魂陣營，阻止調查員消解 ${st.maliceBreaches.length} 個惡念缺口！`
+            : `${mapTitle} · 【第二幕】共 ${st.maliceBreaches.length} 個惡念缺口！靠近鬼魂按 R/右鍵拍照取殘念，按 F 消解缺口！`,
         );
         return;
       }
@@ -665,6 +778,14 @@ export default function App() {
         if (msg.devFreezeGhosts !== undefined) {
           setDevFreezeGhosts(msg.devFreezeGhosts);
         }
+        if (msg.maliceAmp !== undefined) setMaliceAmp(msg.maliceAmp);
+        if (msg.storyAct !== undefined) setStoryAct(msg.storyAct);
+        if (msg.maliceBreaches) {
+          maliceBreachesRef.current = msg.maliceBreaches;
+          setMaliceBreaches(msg.maliceBreaches);
+        }
+        if (msg.droppedRemnants) setDroppedRemnants(msg.droppedRemnants);
+        if (msg.escapeRift) setEscapeRift(msg.escapeRift);
         const myPlayer = msg.players.find((p) => p.id === playerIdRef.current);
         if (myPlayer) {
           engineRef.current?.setLocalDevFlags(
@@ -689,6 +810,9 @@ export default function App() {
           msg.traps ?? [],
           msg.mistClouds ?? [],
           msg.interactableStates,
+          msg.maliceBreaches,
+          msg.droppedRemnants,
+          msg.escapeRift,
         );
         if (msg.events.length > 0) {
           handleSimEvents(msg.events, msg.players, msg.ghosts, msg.elapsed);
@@ -779,18 +903,76 @@ export default function App() {
   const handleInteract = useCallback(() => {
     audioRef.current?.unlock();
     if (isSoloRef.current && soloMatchRef.current) {
-      const ev = activateInteractableProp(soloMatchRef.current, SOLO_PLAYER_ID, Date.now());
+      const m = soloMatchRef.current;
+      const ev = activateInteractableProp(m, SOLO_PLAYER_ID, Date.now());
+      const nextBreaches = m.maliceBreaches.map((b) => ({ ...b }));
+      maliceBreachesRef.current = nextBreaches;
+      setMaliceBreaches(nextBreaches);
+      setEscapeRift({ ...m.escapeRift });
+      setStoryAct(m.storyAct);
+      setPlayers([...m.players]);
+      engineRef.current?.applySnapshot(
+        m.players,
+        m.ghosts,
+        m.items,
+        m.decoys,
+        m.traps,
+        m.mistClouds,
+        m.interactables.map((p) => ({
+          id: p.id,
+          activeTimer: p.activeTimer,
+          cooldownTimer: p.cooldownTimer,
+        })),
+        m.maliceBreaches,
+        m.droppedRemnants,
+        m.escapeRift,
+      );
       if (ev.length > 0) {
-        handleSimEvents(
-          ev,
-          [...soloMatchRef.current.players],
-          [...soloMatchRef.current.ghosts],
-          soloMatchRef.current.elapsed,
-        );
+        handleSimEvents(ev, [...m.players], [...m.ghosts], m.elapsed);
       }
       return;
     }
     netRef.current?.interact();
+  }, [handleSimEvents]);
+
+  const handlePhotograph = useCallback(() => {
+    audioRef.current?.unlock();
+    engineRef.current?.triggerPhotoFlash();
+    setPhotoFlashActive(true);
+    if (photoFlashTimerRef.current !== null) clearTimeout(photoFlashTimerRef.current);
+    photoFlashTimerRef.current = window.setTimeout(() => {
+      setPhotoFlashActive(false);
+      photoFlashTimerRef.current = null;
+    }, 150);
+
+    if (isSoloRef.current && soloMatchRef.current) {
+      const m = soloMatchRef.current;
+      const ev = photographGhost(m, SOLO_PLAYER_ID, Date.now());
+      setPlayers([...m.players]);
+      setGhosts([...m.ghosts]);
+      ghostsRef.current = m.ghosts;
+      engineRef.current?.applySnapshot(
+        m.players,
+        m.ghosts,
+        m.items,
+        m.decoys,
+        m.traps,
+        m.mistClouds,
+        m.interactables.map((p) => ({
+          id: p.id,
+          activeTimer: p.activeTimer,
+          cooldownTimer: p.cooldownTimer,
+        })),
+        m.maliceBreaches,
+        m.droppedRemnants,
+        m.escapeRift,
+      );
+      if (ev.length > 0) {
+        handleSimEvents(ev, [...m.players], [...m.ghosts], m.elapsed);
+      }
+      return;
+    }
+    netRef.current?.photographGhost();
   }, [handleSimEvents]);
 
   const handleSendDevCommand = useCallback(
@@ -818,6 +1000,9 @@ export default function App() {
             activeTimer: p.activeTimer,
             cooldownTimer: p.cooldownTimer,
           })),
+          m.maliceBreaches,
+          m.droppedRemnants,
+          m.escapeRift,
         );
         if (ev.length > 0) {
           handleSimEvents(ev, [...m.players], [...m.ghosts], m.elapsed);
@@ -825,6 +1010,8 @@ export default function App() {
           showBanner('已傳送至中央廣場', 'info', 1800);
         } else if (cmd.action === 'full_restore') {
           showBanner('生命與體力已回滿，異常狀態已清除', 'info', 1800);
+        } else if (cmd.action === 'grant_remnant') {
+          showBanner(`已獲得 1 份殘念（目前持有 ${me?.remnants ?? 0} 份）`, 'info', 2000);
         }
         return;
       }
@@ -869,6 +1056,7 @@ export default function App() {
           return netRef.current?.sendInput(inp) ?? 0;
         },
         onInteract: () => handleInteract(),
+        onPhotograph: () => handlePhotograph(),
         onPointerLockChange: (locked) => setPointerLocked(locked),
         onUseItemShortcut: (slot) => handleUseItem(slot),
         onDropItemShortcut: (slot) => handleDropItem(slot),
@@ -880,11 +1068,13 @@ export default function App() {
           }
         },
         onFootstep: (sprinting) => audioRef.current?.playFootstep(sprinting),
-        onProximityUpdate: (dist, berserk, lx, ly, lz, lyaw, prop) => {
+        onProximityUpdate: (dist, berserk, lx, ly, lz, lyaw, prop, breach, aimed) => {
           setNearestDangerDist(dist);
           setAnyBerserk(berserk);
           setLocalPose({ x: lx, y: ly, z: lz, yaw: lyaw });
           setNearbyProp(prop);
+          setNearbyBreach(breach ?? null);
+          setAimedGhost(aimed ?? null);
           const intensity = dist < 20 ? Math.max(0, Math.min(1, (20 - dist) / 16)) : 0;
           audioRef.current?.setMusicTension(intensity, berserk, timeRemainingRef.current);
           if (dist < 20) {
@@ -911,12 +1101,14 @@ export default function App() {
       netRef.current?.dispose();
       netRef.current = null;
       if (alertTimerRef.current !== null) clearTimeout(alertTimerRef.current);
+      if (photoFlashTimerRef.current !== null) clearTimeout(photoFlashTimerRef.current);
     };
   }, [
     clearLanternTimers,
     ensureNetConnected,
     handleDropItem,
     handleInteract,
+    handlePhotograph,
     handleUseItem,
     stopSoloLoop,
     syncScreen,
@@ -931,6 +1123,13 @@ export default function App() {
       audioRef.current?.playLanternExtinguish();
       setErrorMsg(null);
       clearLanternTimers();
+
+      // Critical multiplayer fix: always exit offline solo mode when leaving solo_setup
+      if (target !== 'solo_setup') {
+        stopSoloLoop();
+        isSoloRef.current = false;
+        setIsSolo(false);
+      }
 
       if (target === 'multi_setup') {
         const net = ensureNetConnected();
@@ -960,7 +1159,7 @@ export default function App() {
 
       lanternTimersRef.current = [t1, t2, t3];
     },
-    [clearLanternTimers, ensureNetConnected, lanternPhase, syncScreen],
+    [clearLanternTimers, ensureNetConnected, lanternPhase, stopSoloLoop, syncScreen],
   );
 
   const handleChangeName = (val: string) => {
@@ -1016,6 +1215,11 @@ export default function App() {
     audioRef.current?.unlock();
     setSelectedMapId(mapId);
     setDevModeEnabled(enableDev);
+    if (!seenPrologueRef.current) {
+      pendingSoloStartRef.current = { cfg, mapId, enableDev };
+      setStoryModalMode('prologue');
+      return;
+    }
     startSoloMatch(cfg, mapId, enableDev);
   };
 
@@ -1118,6 +1322,7 @@ export default function App() {
           onSetRole={handleSetRole}
           onStartMatch={handleStartMatch}
           onLeaveRoom={handleLeaveRoom}
+          onOpenDossier={() => setStoryModalMode('dossier')}
         />
       )}
 
@@ -1192,6 +1397,11 @@ export default function App() {
         <GameHud
           mapId={activeMapId}
           timeRemaining={timeRemaining}
+          storyAct={storyAct}
+          maliceAmp={maliceAmp}
+          maliceBreaches={maliceBreaches}
+          droppedRemnants={droppedRemnants}
+          escapeRift={escapeRift}
           localPlayer={localPlayer}
           localGhost={localGhost}
           isSolo={isSolo}
@@ -1202,6 +1412,9 @@ export default function App() {
           obstacles={obstacles}
           interactables={interactables}
           nearbyProp={nearbyProp}
+          nearbyBreach={nearbyBreach}
+          aimedGhost={aimedGhost}
+          photoFlashActive={photoFlashActive}
           connectionStatus={connectionStatus}
           localPose={localPose}
           nearestDangerDist={nearestDangerDist}
@@ -1217,6 +1430,13 @@ export default function App() {
           onUseItem={handleUseItem}
           onDropItem={handleDropItem}
           onInteract={handleInteract}
+          onPhotograph={handlePhotograph}
+          onOpenDossier={() => {
+            if (screenRef.current === 'playing' && isSoloRef.current) {
+              syncScreen('paused');
+            }
+            setStoryModalMode('dossier');
+          }}
           onReconnectNow={() => netRef.current?.reconnectNow()}
           onToggleMute={toggleMute}
           onTogglePause={togglePause}
@@ -1234,7 +1454,31 @@ export default function App() {
             syncScreen('playing');
             engineRef.current?.requestPointerLock();
           }}
+          onOpenDossier={() => setStoryModalMode('dossier')}
           onLeave={handleLeaveRoom}
+        />
+      )}
+
+      {/* Story Prologue & Case Dossier Overlay */}
+      {storyModalMode && (
+        <StoryOverlay
+          mode={storyModalMode}
+          currentAct={screen === 'playing' || screen === 'paused' ? storyAct : 1}
+          unlockedFragments={unlockedFragments}
+          totalBreaches={maliceBreaches.length || 5}
+          onContinuePrologue={() => {
+            seenPrologueRef.current = true;
+            setStoryModalMode(null);
+            const pending = pendingSoloStartRef.current;
+            pendingSoloStartRef.current = null;
+            if (pending) {
+              startSoloMatch(pending.cfg, pending.mapId, pending.enableDev);
+            }
+          }}
+          onClose={() => {
+            pendingSoloStartRef.current = null;
+            setStoryModalMode(null);
+          }}
         />
       )}
 

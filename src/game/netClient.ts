@@ -333,6 +333,10 @@ export class NetClient {
     this.send({ type: 'interact' });
   }
 
+  public photographGhost(): void {
+    this.send({ type: 'photograph_ghost' });
+  }
+
   public sendDevCommand(command: DevCommand): void {
     this.send({ type: 'dev_command', command });
   }

@@ -1,30 +1,48 @@
 import { useEffect, useRef } from 'react';
 import {
+  BookOpen,
+  Camera,
   Compass,
   Feather,
+  Flame,
   HeartPulse,
   Infinity as InfinityIcon,
   Pause,
   Shield,
   Snowflake,
+  Sparkles,
   Volume2,
   VolumeX,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
-import { FLOOR_2_Y, RAMP_ZONES, getFloorIndex } from '../shared/mapGen';
+import {
+  FLOOR_2_Y,
+  RAMP_ZONES,
+  VILLAGE_3F_WINDOWS,
+  VILLAGE_RAMP_ZONES,
+  getFloorIndex,
+} from '../shared/mapGen';
+import { STORY_ACTS } from '../shared/storyContent';
 import { PLAYER_COLORS } from '../game/models';
 import type { NetConnectionStatus } from '../game/netClient';
-import type { NearbyInteractableInfo } from '../game/ThreeEngine';
+import type {
+  AimedGhostInfo,
+  NearbyBreachInfo,
+  NearbyInteractableInfo,
+} from '../game/ThreeEngine';
 import {
   MAP_CATALOG,
   type DecoyBell,
   type DevCommand,
+  type DroppedRemnant,
+  type EscapeRift,
   type GhostState,
   type InteractableKind,
   type InteractableProp,
   type ItemType,
+  type MaliceBreach,
   type MapId,
   type Obstacle,
   type PlayerState,
@@ -52,6 +70,11 @@ const PROP_META: Record<InteractableKind, { name: string; action: string }> = {
 interface GameHudProps {
   mapId: MapId;
   timeRemaining: number;
+  storyAct: 1 | 2 | 3 | 4;
+  maliceAmp: number;
+  maliceBreaches: MaliceBreach[];
+  droppedRemnants: DroppedRemnant[];
+  escapeRift: EscapeRift | null;
   localPlayer: PlayerState | null;
   localGhost: GhostState | null;
   isSolo: boolean;
@@ -62,6 +85,9 @@ interface GameHudProps {
   obstacles: Obstacle[];
   interactables: InteractableProp[];
   nearbyProp: NearbyInteractableInfo | null;
+  nearbyBreach: NearbyBreachInfo | null;
+  aimedGhost: AimedGhostInfo | null;
+  photoFlashActive: boolean;
   connectionStatus: NetConnectionStatus;
   localPose: { x: number; y?: number; z: number; yaw: number };
   nearestDangerDist: number;
@@ -77,6 +103,8 @@ interface GameHudProps {
   onUseItem: (slotIndex: number) => void;
   onDropItem: (slotIndex: number) => void;
   onInteract: () => void;
+  onPhotograph: () => void;
+  onOpenDossier: () => void;
   onReconnectNow: () => void;
   onToggleMute: () => void;
   onTogglePause: () => void;
@@ -93,6 +121,11 @@ function formatClock(sec: number): string {
 export function GameHud({
   mapId,
   timeRemaining,
+  storyAct,
+  maliceAmp,
+  maliceBreaches,
+  droppedRemnants,
+  escapeRift,
   localPlayer,
   localGhost,
   isSolo,
@@ -103,6 +136,9 @@ export function GameHud({
   obstacles,
   interactables,
   nearbyProp,
+  nearbyBreach,
+  aimedGhost,
+  photoFlashActive,
   connectionStatus,
   localPose,
   nearestDangerDist,
@@ -118,6 +154,8 @@ export function GameHud({
   onUseItem,
   onDropItem,
   onInteract,
+  onPhotograph,
+  onOpenDossier,
   onReconnectNow,
   onToggleMute,
   onTogglePause,
@@ -128,6 +166,9 @@ export function GameHud({
     mapId,
     obstacles,
     interactables,
+    maliceBreaches,
+    droppedRemnants,
+    escapeRift,
     traps,
     decoys,
     ghosts,
@@ -140,6 +181,9 @@ export function GameHud({
     mapId,
     obstacles,
     interactables,
+    maliceBreaches,
+    droppedRemnants,
+    escapeRift,
     traps,
     decoys,
     ghosts,
@@ -282,24 +326,46 @@ export function GameHud({
       ctx.save();
       ctx.translate(cx, cy);
 
-      // Ramps highlighted subtly in amber so player can find 1F<->2F stairs (factory map only)
-      if (s.mapId === 'factory') {
-        ctx.fillStyle = 'rgba(217, 159, 64, 0.28)';
-        for (const r of RAMP_ZONES) {
-          if (Math.hypot(r.x - px, r.z - pz) > RADAR_RANGE + 14) continue;
-          const hw = r.w * 0.5;
-          const hd = r.d * 0.5;
-          const p1 = worldToRadar(r.x - hw, r.z - hd);
-          const p2 = worldToRadar(r.x + hw, r.z - hd);
-          const p3 = worldToRadar(r.x + hw, r.z + hd);
-          const p4 = worldToRadar(r.x - hw, r.z + hd);
+      // Ramps / staircases highlighted in amber so players can locate multi-floor stairs quickly
+      const activeRamps = s.mapId === 'ancient_village' ? VILLAGE_RAMP_ZONES : RAMP_ZONES;
+      for (const r of activeRamps) {
+        if (Math.hypot(r.x - px, r.z - pz) > RADAR_RANGE + 14) continue;
+        const connectsMyFloor =
+          s.mapId === 'factory' ||
+          getFloorIndex(r.yLow ?? 0, s.mapId) === myFloor ||
+          getFloorIndex(r.yHigh ?? 4.8, s.mapId) === myFloor;
+        ctx.fillStyle = connectsMyFloor
+          ? 'rgba(217, 159, 64, 0.42)'
+          : 'rgba(217, 159, 64, 0.14)';
+        const hw = r.w * 0.5;
+        const hd = r.d * 0.5;
+        const p1 = worldToRadar(r.x - hw, r.z - hd);
+        const p2 = worldToRadar(r.x + hw, r.z - hd);
+        const p3 = worldToRadar(r.x + hw, r.z + hd);
+        const p4 = worldToRadar(r.x - hw, r.z + hd);
+        ctx.beginPath();
+        ctx.moveTo(p1.rx, p1.ry);
+        ctx.lineTo(p2.rx, p2.ry);
+        ctx.lineTo(p3.rx, p3.ry);
+        ctx.lineTo(p4.rx, p4.ry);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 3F Jump-Out Escape Windows highlighted in glowing cyan when player is on Mansion 3F
+      if (s.mapId === 'ancient_village' && myFloor === 2) {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+        ctx.lineWidth = 2.4;
+        for (const win of VILLAGE_3F_WINDOWS) {
+          if (Math.hypot(win.x - px, win.z - pz) > RADAR_RANGE + 6) continue;
+          const alongX = win.side === 'south' || win.side === 'north';
+          const half = win.width * 0.5;
+          const a = worldToRadar(win.x - (alongX ? half : 0), win.z - (alongX ? 0 : half));
+          const b = worldToRadar(win.x + (alongX ? half : 0), win.z + (alongX ? 0 : half));
           ctx.beginPath();
-          ctx.moveTo(p1.rx, p1.ry);
-          ctx.lineTo(p2.rx, p2.ry);
-          ctx.lineTo(p3.rx, p3.ry);
-          ctx.lineTo(p4.rx, p4.ry);
-          ctx.closePath();
-          ctx.fill();
+          ctx.moveTo(a.rx, a.ry);
+          ctx.lineTo(b.rx, b.ry);
+          ctx.stroke();
         }
       }
 
@@ -336,6 +402,88 @@ export function GameHud({
               ? 'rgba(251, 191, 36, 0.8)'
               : 'rgba(148, 163, 184, 0.25)';
         ctx.fillRect(pt.rx - 2, pt.ry - 2, 4, 4);
+      }
+
+      // Malice Breaches (crimson pulsing diamond inside range, directional rim pip when distant!)
+      const pulse = 0.65 + 0.35 * Math.sin(now * 0.006);
+      for (const br of s.maliceBreaches) {
+        const pt = worldToRadar(br.x, br.z);
+        const rDist = Math.hypot(pt.rx, pt.ry);
+        if (br.sealed) {
+          if (rDist <= radius - 3) {
+            ctx.fillStyle = 'rgba(52, 211, 153, 0.5)';
+            ctx.beginPath();
+            ctx.arc(pt.rx, pt.ry, 2.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          continue;
+        }
+        if (rDist <= radius - 5) {
+          ctx.fillStyle = `rgba(244, 63, 94, ${pulse})`;
+          ctx.strokeStyle = 'rgba(255, 228, 230, 0.9)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(pt.rx, pt.ry - 4.8);
+          ctx.lineTo(pt.rx + 4.2, pt.ry);
+          ctx.lineTo(pt.rx, pt.ry + 4.8);
+          ctx.lineTo(pt.rx - 4.2, pt.ry);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          // Rim directional blip so investigators can always track distant unsealed breaches
+          const edgeR = radius - 4.5;
+          const nx = pt.rx / rDist;
+          const ny = pt.ry / rDist;
+          ctx.fillStyle = `rgba(244, 63, 94, ${0.7 + 0.3 * pulse})`;
+          ctx.beginPath();
+          ctx.arc(nx * edgeR, ny * edgeR, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Dropped Remnants (bright amber beacon, also shown on rim)
+      for (const rem of s.droppedRemnants) {
+        const pt = worldToRadar(rem.x, rem.z);
+        const rDist = Math.hypot(pt.rx, pt.ry);
+        if (rDist <= radius - 4) {
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(pt.rx, pt.ry, 3.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(254, 243, 199, 0.85)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          const edgeR = radius - 5;
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc((pt.rx / rDist) * edgeR, (pt.ry / rDist) * edgeR, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Act 4 Escape Rift Beacon (golden star + rim chevron)
+      if (s.escapeRift && s.escapeRift.active) {
+        const pt = worldToRadar(s.escapeRift.x, s.escapeRift.z);
+        const rDist = Math.hypot(pt.rx, pt.ry);
+        if (rDist <= radius - 5) {
+          ctx.fillStyle = '#fde047';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(pt.rx, pt.ry, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          const edgeR = radius - 6;
+          const nx = pt.rx / rDist;
+          const ny = pt.ry / rDist;
+          ctx.fillStyle = '#fde047';
+          ctx.beginPath();
+          ctx.arc(nx * edgeR, ny * edgeR, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       // Active Decoy Bells
@@ -448,11 +596,16 @@ export function GameHud({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const currentFloorIdx = getFloorIndex(localPose.y ?? 0, mapId);
   const currentFloorLabel =
     mapId === 'ancient_village'
       ? localPlayer?.devFlyMode
         ? `高空 ${(localPose.y ?? 0).toFixed(1)}m`
-        : '荒村'
+        : currentFloorIdx === 2
+          ? '3F 古樓'
+          : currentFloorIdx === 1
+            ? '2F 古樓'
+            : '1F 荒村'
       : (localPose.y ?? 0) >= FLOOR_2_Y * 0.5
         ? '2F'
         : '1F';
@@ -487,6 +640,11 @@ export function GameHud({
               : '移動腳步聲'
             : '靜止無聲';
 
+  const sealedBreachCount = maliceBreaches.filter((b) => b.sealed).length;
+  const totalBreachCount = maliceBreaches.length;
+  const ampPercent = Math.max(0, Math.round((maliceAmp - 1) * 100));
+  const actMeta = STORY_ACTS[storyAct] ?? STORY_ACTS[2];
+
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none">
       {/* Permanent atmospheric dark horror vignette */}
@@ -494,18 +652,25 @@ export function GameHud({
         className="fixed inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at center, transparent 42%, rgba(3, 5, 10, 0.58) 80%, rgba(2, 3, 7, 0.88) 100%)',
+            'radial-gradient(circle at center, transparent 36%, rgba(3, 5, 10, 0.64) 76%, rgba(2, 3, 7, 0.92) 100%)',
         }}
       />
 
-      {/* Miasma Blindness Sabotage Overlay */}
+      {/* Camera Shutter Flash Feedback */}
+      {photoFlashActive && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none bg-[#fffbeb]/70 transition-opacity duration-150"
+        />
+      )}
+
+      {/* Miasma Blindness Sabotage Overlay (no backdrop-filter over WebGL canvas) */}
       {isBlinded && (
         <div
           className="fixed inset-0 pointer-events-none transition-opacity duration-200"
           style={{
             background:
-              'radial-gradient(circle at center, rgba(46, 16, 101, 0.35) 14%, rgba(28, 7, 56, 0.88) 54%, rgba(8, 3, 18, 0.97) 100%)',
-            backdropFilter: 'blur(3px)',
+              'radial-gradient(circle at center, rgba(46, 16, 101, 0.52) 12%, rgba(24, 5, 48, 0.92) 52%, rgba(6, 2, 14, 0.98) 100%)',
           }}
         />
       )}
@@ -624,13 +789,13 @@ export function GameHud({
           )}
         </div>
 
-        {/* Top-Center: 5:00 Survival Countdown + Match Stats */}
+        {/* Top-Center: 5:00 Survival Countdown + Act & Malice Breach Tracker */}
         <div className="flex flex-col items-center shrink-0">
-          <div className="px-3 py-1.5 sm:px-5 sm:py-2 bg-[#0c111a]/88 border border-[#d6c6ae]/22 rounded-lg text-center">
+          <div className="px-3 py-1.5 sm:px-5 sm:py-2 bg-[#0c111a]/90 border border-[#d6c6ae]/22 rounded-lg text-center">
             <div
               data-testid="match-timer"
               className={`font-mono-num text-xl sm:text-3xl font-bold tracking-wider hud-text-shadow ${
-                timeRemaining <= 30 ? 'text-[#fbbf24]' : 'text-[#f8f3e8]'
+                timeRemaining <= 45 ? 'text-[#fb7185]' : 'text-[#f8f3e8]'
               }`}
             >
               {formatClock(timeRemaining)}
@@ -643,6 +808,53 @@ export function GameHud({
               <span>鬼魂 {ghosts.length}</span>
             </div>
           </div>
+
+          {/* Story Act + Malice Breach & Remnant Objective Strip */}
+          {totalBreachCount > 0 && (
+            <div
+              data-testid="mission-tracker"
+              className={`mt-1.5 px-3 py-1.5 rounded-lg border text-center max-w-[340px] sm:max-w-[480px] ${
+                storyAct === 4
+                  ? 'bg-[#2a1f08]/95 border-[#fde047]/80 text-[#fef9c3]'
+                  : 'bg-[#120b0f]/92 border-[#be123c]/45 text-[#f3e6d6]'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold">
+                <span className={storyAct === 4 ? 'text-[#fde047] font-display' : 'text-[#fb7185] font-display'}>
+                  {actMeta.roman} · {actMeta.title}
+                </span>
+                <span aria-hidden="true" className="text-[#786a66]">
+                  |
+                </span>
+                <span data-testid="breach-progress" className="font-mono-num text-[#fda4af]">
+                  惡念缺口 {sealedBreachCount}/{totalBreachCount}
+                </span>
+                {!localGhost && (
+                  <>
+                    <span aria-hidden="true" className="text-[#786a66]">
+                      ·
+                    </span>
+                    <span data-testid="remnant-count" className="font-mono-num text-[#fbbf24]">
+                      持有殘念 {localPlayer?.remnants ?? 0}
+                    </span>
+                  </>
+                )}
+                {ampPercent > 0 && storyAct < 4 && (
+                  <>
+                    <span aria-hidden="true" className="text-[#786a66]">
+                      ·
+                    </span>
+                    <span className="font-mono-num text-[#fb923c]">
+                      惡念增幅 +{ampPercent}%
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="mt-0.5 text-[10px] sm:text-[11px] text-[#d5c8b6] leading-snug">
+                {actMeta.hudDirective}
+              </div>
+            </div>
+          )}
 
           {/* Active Developer Cheats Status Strip */}
           {anyDevCheatActive && (
@@ -721,6 +933,19 @@ export function GameHud({
                 <span>DEV</span>
               </button>
             )}
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-dossier-btn"
+              aria-label="檢視案件卷宗"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenDossier();
+              }}
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center bg-[#0c111a]/88 hover:bg-[#1a2434] text-[#e5a446] border border-[#d6c6ae]/22 rounded-lg cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4" />
+            </button>
             <button
               type="button"
               tabIndex={-1}
@@ -886,7 +1111,7 @@ export function GameHud({
           </div>
 
           {/* Quick Actions */}
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               tabIndex={-1}
@@ -895,10 +1120,10 @@ export function GameHud({
                 e.currentTarget.blur();
                 onSendDevCommand({ action: 'full_restore' });
               }}
-              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-[3px] bg-[#1a1014] hover:bg-[#2c161e] border border-[#9f1239]/38 text-[11px] font-semibold text-[#f3e4d6] cursor-pointer"
+              className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-[3px] bg-[#1a1014] hover:bg-[#2c161e] border border-[#9f1239]/38 text-[10px] font-semibold text-[#f3e4d6] cursor-pointer"
             >
-              <HeartPulse className="w-3.5 h-3.5 text-[#fb7185]" />
-              回滿生命
+              <HeartPulse className="w-3 h-3 text-[#fb7185]" />
+              回血
             </button>
             <button
               type="button"
@@ -908,10 +1133,23 @@ export function GameHud({
                 e.currentTarget.blur();
                 onSendDevCommand({ action: 'teleport_center' });
               }}
-              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-[3px] bg-[#1a1014] hover:bg-[#2c161e] border border-[#9f1239]/38 text-[11px] font-semibold text-[#f3e4d6] cursor-pointer"
+              className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-[3px] bg-[#1a1014] hover:bg-[#2c161e] border border-[#9f1239]/38 text-[10px] font-semibold text-[#f3e4d6] cursor-pointer"
             >
-              <Compass className="w-3.5 h-3.5 text-[#e5a446]" />
-              中央廣場
+              <Compass className="w-3 h-3 text-[#e5a446]" />
+              廣場
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="dev-action-remnant"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSendDevCommand({ action: 'grant_remnant' });
+              }}
+              className="flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-[3px] bg-[#1d130b] hover:bg-[#312011] border border-[#d97706]/50 text-[10px] font-semibold text-[#fef3c7] cursor-pointer"
+            >
+              <Sparkles className="w-3 h-3 text-[#fbbf24]" />
+              +1 殘念
             </button>
           </div>
 
@@ -948,16 +1186,93 @@ export function GameHud({
         </aside>
       )}
 
-      {/* Center Minimal First-Person Reticle */}
+      {/* Center Minimal First-Person Reticle + Camera Viewfinder Lock-on */}
       {localPlayer?.alive && (
-        <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-          <div className="w-2 h-2 rounded-full border border-[#f5efe2]/80 bg-[#0b0f16]/40" />
+        <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center">
+          {aimedGhost && (
+            <div
+              className={`relative w-20 h-14 flex items-center justify-center ${
+                aimedGhost.photographed ? 'opacity-55' : 'opacity-95'
+              }`}
+            >
+              <span
+                className={`absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 ${
+                  aimedGhost.photographed ? 'border-[#94a3b8]' : 'border-[#fbbf24]'
+                }`}
+              />
+              <span
+                className={`absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 ${
+                  aimedGhost.photographed ? 'border-[#94a3b8]' : 'border-[#fbbf24]'
+                }`}
+              />
+              <span
+                className={`absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 ${
+                  aimedGhost.photographed ? 'border-[#94a3b8]' : 'border-[#fbbf24]'
+                }`}
+              />
+              <span
+                className={`absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 ${
+                  aimedGhost.photographed ? 'border-[#94a3b8]' : 'border-[#fbbf24]'
+                }`}
+              />
+              <div className="w-2 h-2 rounded-full border border-[#f5efe2]/85 bg-[#0b0f16]/40" />
+            </div>
+          )}
+          {!aimedGhost && (
+            <div className="w-2 h-2 rounded-full border border-[#f5efe2]/80 bg-[#0b0f16]/40" />
+          )}
+          {aimedGhost && (
+            <div
+              className={`mt-2 px-2.5 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap ${
+                aimedGhost.photographed
+                  ? 'bg-[#11151f]/88 border border-[#64748b]/50 text-[#cbd5e1]'
+                  : 'bg-[#2a1907]/92 border border-[#fbbf24]/75 text-[#fef3c7]'
+              }`}
+            >
+              {aimedGhost.photographed
+                ? `此鬼魂已攝取過殘念 (${aimedGhost.dist.toFixed(1)}m)`
+                : `[R / 右鍵] 拍照攝取殘念 (${aimedGhost.dist.toFixed(1)}m)`}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Nearby Interactive Terrain Prop Prompt */}
-      {localPlayer?.alive && nearbyProp && (
-        <div className="fixed left-1/2 top-[56%] -translate-x-1/2 pointer-events-auto">
+      {/* Nearby Malice Breach Prompt (prioritized over terrain props) */}
+      {localPlayer?.alive && nearbyBreach ? (
+        <div className="fixed left-1/2 top-[58%] -translate-x-1/2 pointer-events-auto">
+          <button
+            type="button"
+            tabIndex={-1}
+            disabled={nearbyBreach.sealed || (localPlayer.remnants ?? 0) <= 0}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              if (!nearbyBreach.sealed && (localPlayer.remnants ?? 0) > 0) onInteract();
+            }}
+            className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-colors ${
+              nearbyBreach.sealed
+                ? 'bg-[#081d18]/85 border-[#34d399]/40 text-[#a7f3d0] cursor-default'
+                : (localPlayer.remnants ?? 0) > 0
+                  ? 'bg-[#2a0c15]/95 border-[#fb7185]/80 text-[#ffe4e6] hover:bg-[#3f111f] cursor-pointer'
+                  : 'bg-[#1a1012]/90 border-[#f59e0b]/45 text-[#fde68a] cursor-default'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5 shrink-0" />
+            {nearbyBreach.sealed ? (
+              <span>此「惡念缺口」已消解</span>
+            ) : (localPlayer.remnants ?? 0) > 0 ? (
+              <>
+                <span className="font-mono-num px-1.5 py-0.5 rounded bg-[#e11d48]/35 text-[#ffe4e6] border border-[#fb7185]/55">
+                  F
+                </span>
+                <span>消解惡念缺口（消耗 1 份殘念）</span>
+              </>
+            ) : (
+              <span>惡念缺口：請先靠近鬼魂按 [R / 右鍵] 拍照取得「殘念」</span>
+            )}
+          </button>
+        </div>
+      ) : localPlayer?.alive && nearbyProp ? (
+        <div className="fixed left-1/2 top-[58%] -translate-x-1/2 pointer-events-auto">
           <button
             type="button"
             tabIndex={-1}
@@ -985,7 +1300,7 @@ export function GameHud({
             </span>
           </button>
         </div>
-      )}
+      ) : null}
 
       {/* Subtle Pointer Lock Re-capture Hint when unlocked during gameplay */}
       {!pointerLocked && (localPlayer?.alive || localGhost) && (
@@ -1032,7 +1347,37 @@ export function GameHud({
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-2 pointer-events-auto">
+            <div className="flex items-stretch gap-2 pointer-events-auto">
+              {/* Investigator Spirit Camera Shutter Button */}
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-photo-btn"
+                disabled={!localPlayer?.alive || (localPlayer?.photoCooldown ?? 0) > 0}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onPhotograph();
+                }}
+                className={`min-w-[114px] sm:min-w-[136px] px-3 py-2 rounded-lg border text-left transition-colors ${
+                  aimedGhost && !aimedGhost.photographed
+                    ? 'bg-[#2a1908]/95 border-[#fbbf24] hover:bg-[#3b230b] cursor-pointer'
+                    : 'bg-[#110d14]/92 border-[#fbbf24]/45 hover:bg-[#1c1522] cursor-pointer disabled:opacity-60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-mono-num text-[11px] text-[#fbbf24]">[R/右鍵]</span>
+                  <Camera className="w-4 h-4 text-[#fbbf24]" />
+                </div>
+                <div className="mt-1 text-xs font-semibold text-[#fef3c7] truncate">
+                  {(localPlayer?.photoCooldown ?? 0) > 0
+                    ? `冷卻 ${(localPlayer?.photoCooldown ?? 0).toFixed(1)}s`
+                    : '靈異相機'}
+                </div>
+                <div className="text-[10px] font-mono-num text-[#e5c27b] truncate">
+                  殘念 ×{localPlayer?.remnants ?? 0} · 拍 {localPlayer?.photosTaken ?? 0}
+                </div>
+              </button>
+
               {[0, 1, 2].map((slotIdx) => {
                 const itemType = localPlayer?.inventory[slotIdx];
                 const meta = itemType ? ITEM_META[itemType] : null;
@@ -1047,7 +1392,7 @@ export function GameHud({
                         e.currentTarget.blur();
                         if (itemType) onUseItem(slotIdx);
                       }}
-                      className={`min-w-[116px] sm:min-w-[148px] px-3 py-2 rounded-lg border text-left transition-colors ${
+                      className={`min-w-[110px] sm:min-w-[144px] h-full px-3 py-2 rounded-lg border text-left transition-colors ${
                         meta
                           ? meta.isSabotage
                             ? 'bg-[#170c14]/94 border-[#f43f5e]/55 hover:bg-[#27121f] cursor-pointer'
@@ -1114,7 +1459,7 @@ export function GameHud({
             <div className="text-[11px] text-[#b8ae99] hud-text-shadow whitespace-nowrap hidden md:block">
               {localPlayer?.devFlyMode
                 ? '飛行中：Space 上升 · C / Z 下降 · WASD 飛行 · Shift 加速 · F9 開發者面板'
-                : 'WASD 移動 · Shift 衝刺 · C / Z 潛行 · F 互動機關 · E / 1-3 使用道具 · Q 捨棄 · F9 開發者面板'}
+                : 'WASD 移動 · Space 跳躍 · R / 右鍵 拍照取殘念 · F 消解缺口 / 機關 · C / Z 潛行 · E / 1-3 道具'}
             </div>
           </>
         )}

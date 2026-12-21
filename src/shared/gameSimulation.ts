@@ -1,17 +1,22 @@
 import {
-  ARENA_HALF,
   GHOST_RADIUS,
-  GHOST_SPAWN_ANCHORS,
   PLAYER_RADIUS,
   PLAYER_SPAWN_ZONES,
+  VILLAGE_FLOOR_2_Y,
+  VILLAGE_FLOOR_3_Y,
   buildEffectiveObstacles,
   createRng,
   findRandomClearPoint,
+  generateMaliceBreaches,
   generateMapInteractables,
   generateMapObstacles,
+  getArenaHalf,
   getElevationAt,
   getFloorIndex,
+  getFloorSurfaceY,
+  getGhostSpawnAnchors,
   hasLineOfSight,
+  isPointOnAnyRamp,
   resolveCircleObstacles,
 } from './mapGen';
 import {
@@ -23,6 +28,7 @@ import {
   type GhostType,
   type InteractableProp,
   type ItemType,
+  type MaliceBreach,
   type MapId,
   type MapItem,
   type Obstacle,
@@ -34,10 +40,25 @@ import {
 export const FIXED_SIM_DT = 1 / 30; // 30Hz authoritative tick & client prediction step
 
 export const MATCH_DURATION_SECONDS = 300; // 5 minutes
+export const MIN_TOTAL_GHOSTS = 3; // At least 3 ghosts & 3 Malice Breaches per match
 export const PLAYER_MAX_LIVES = 2;
 export const GHOST_CATCH_COOLDOWN = 5.0; // 5s pause after catching a player
 export const GHOST_CATCH_DISTANCE = 1.45;
 export const PLAYER_RESPAWN_INVULN = 3.0;
+
+// Jump & Falling Gravity Physics (realistic airborne fall time from 2F/3F ledges & windows!)
+export const PLAYER_JUMP_VELOCITY = 6.6;
+export const PLAYER_GRAVITY = 14.5;
+export const PLAYER_TERMINAL_FALL = -18.0;
+
+// Photography & Malice Breach Constants
+export const PHOTO_RANGE = 13.0;
+export const PHOTO_HALF_FOV = Math.PI / 4.2; // ~43 deg half cone
+export const PHOTO_COOLDOWN = 2.0;
+export const PHOTO_FLINCH_STUN = 1.0;
+export const BREACH_SEAL_RADIUS = 3.6;
+export const REMNANT_PICKUP_RADIUS = 1.9;
+export const ESCAPE_RIFT_RADIUS = 3.8;
 
 // Movement speeds (m/s)
 export const PLAYER_WALK_SPEED = 5.8;
@@ -125,7 +146,7 @@ export function sanitizeMapId(raw: unknown): MapId {
 
 export function sanitizeGhostConfig(
   cfg?: Partial<GhostConfig>,
-  allowZeroAi = false,
+  playerGhostCountOrAllowZero: number | boolean = 0,
 ): GhostConfig {
   const clamp = (v: unknown, def: number) => {
     const n = typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : def;
@@ -134,8 +155,26 @@ export function sanitizeGhostConfig(
   let countA = clamp(cfg?.countA, 1);
   let countB = clamp(cfg?.countB, 1);
   let countC = clamp(cfg?.countC, 1);
-  if (!allowZeroAi && countA + countB + countC === 0) {
-    countA = 1;
+
+  const playerGhosts =
+    typeof playerGhostCountOrAllowZero === 'number'
+      ? Math.max(0, Math.floor(playerGhostCountOrAllowZero))
+      : playerGhostCountOrAllowZero
+        ? 1
+        : 0;
+  const minAiRequired = Math.max(0, MIN_TOTAL_GHOSTS - playerGhosts);
+
+  // Enforce at least MIN_TOTAL_GHOSTS (3) total ghosts in every match!
+  while (countA + countB + countC < minAiRequired) {
+    if (countA <= countB && countA <= countC && countA < MAX_AI_GHOST_PER_TYPE) {
+      countA++;
+    } else if (countB <= countC && countB < MAX_AI_GHOST_PER_TYPE) {
+      countB++;
+    } else if (countC < MAX_AI_GHOST_PER_TYPE) {
+      countC++;
+    } else {
+      break;
+    }
   }
   return { countA, countB, countC };
 }
@@ -152,7 +191,7 @@ export function createMatchState(params: {
   const rng = createRng(params.seed);
   const mapId = sanitizeMapId(params.mapId);
   const ghostPlayers = params.ghostPlayers ?? [];
-  const ghostConfig = sanitizeGhostConfig(params.ghostConfig, ghostPlayers.length > 0);
+  const ghostConfig = sanitizeGhostConfig(params.ghostConfig, ghostPlayers.length);
   const obstacles = generateMapObstacles(params.seed, mapId);
   const interactables = generateMapInteractables(params.seed, mapId);
 
@@ -164,6 +203,7 @@ export function createMatchState(params: {
       colorIndex: p.colorIndex,
       x: spawn.x,
       y: 0,
+      vy: 0,
       z: spawn.z,
       yaw: spawn.yaw,
       pitch: 0,
@@ -183,6 +223,10 @@ export function createMatchState(params: {
       slowTimer: 0,
       blindTimer: 0,
       inventory: [],
+      remnants: 0,
+      photoCooldown: 0,
+      photosTaken: 0,
+      breachesSealed: 0,
       itemsUsed: 0,
       timesCaught: 0,
       sabotagedCount: 0,
@@ -198,13 +242,14 @@ export function createMatchState(params: {
   ];
 
   const ghosts: GhostState[] = [];
+  const ghostAnchors = getGhostSpawnAnchors(mapId);
   let ghostSpawnIdx = 0;
 
   // Player-controlled ghosts (optional in multiplayer)
   for (const gp of ghostPlayers) {
-    const anchor = GHOST_SPAWN_ANCHORS[ghostSpawnIdx % GHOST_SPAWN_ANCHORS.length];
+    const anchor = ghostAnchors[ghostSpawnIdx % ghostAnchors.length];
     ghostSpawnIdx += 1;
-    const clearPos = resolveCircleObstacles(anchor.x, anchor.z, GHOST_RADIUS, obstacles, false);
+    const clearPos = resolveCircleObstacles(anchor.x, anchor.z, GHOST_RADIUS, obstacles, false, 0, mapId);
     ghosts.push({
       id: `ghost_p_${gp.id}`,
       type: gp.type,
@@ -217,6 +262,8 @@ export function createMatchState(params: {
       catchCooldown: 0,
       stunTimer: 0,
       slowTimer: 0,
+      photographed: false,
+      photographedBy: null,
       scanTimer: 0,
       lostSightTimer: 0,
       lastKnownX: clearPos.x,
@@ -241,10 +288,10 @@ export function createMatchState(params: {
 
   // AI system-controlled ghosts
   ghostTypes.forEach((type, idx) => {
-    const anchor = GHOST_SPAWN_ANCHORS[ghostSpawnIdx % GHOST_SPAWN_ANCHORS.length];
+    const anchor = ghostAnchors[ghostSpawnIdx % ghostAnchors.length];
     ghostSpawnIdx += 1;
-    const clearPos = resolveCircleObstacles(anchor.x, anchor.z, GHOST_RADIUS, obstacles, false, 0);
-    const wp = findRandomClearPoint(obstacles, rng, GHOST_RADIUS);
+    const clearPos = resolveCircleObstacles(anchor.x, anchor.z, GHOST_RADIUS, obstacles, false, 0, mapId);
+    const wp = findRandomClearPoint(obstacles, rng, GHOST_RADIUS, [], mapId);
     ghosts.push({
       id: `ghost_${type}_${idx}`,
       type,
@@ -257,6 +304,8 @@ export function createMatchState(params: {
       catchCooldown: 0,
       stunTimer: 0,
       slowTimer: 0,
+      photographed: false,
+      photographedBy: null,
       scanTimer: 0,
       lostSightTimer: 0,
       lastKnownX: clearPos.x,
@@ -275,26 +324,57 @@ export function createMatchState(params: {
     });
   });
 
-  // Spawn 32 mystery tactical & sabotage items distributed across the larger 240x240m factory/warehouse
+  // Spawn mystery tactical & sabotage items across the map (48 on 2x expanded ancient_village + mansion floors, 32 on factory)
   const items: MapItem[] = [];
   const itemAvoid: Array<{ x: number; z: number; minDist: number }> = [];
-  for (let i = 0; i < 32; i++) {
-    const pos = findRandomClearPoint(obstacles, rng, 0.7, itemAvoid);
-    itemAvoid.push({ x: pos.x, z: pos.z, minDist: 12.0 });
+  let itemIdx = 0;
+
+  if (mapId === 'ancient_village') {
+    // Guaranteed tactical loot inside all 3 floors of the Grand Ancient Mansion!
+    const mansionLoot: Array<{ x: number; y: number; z: number; type: ItemType }> = [
+      { x: -11, y: 0, z: -55, type: 'speed' },
+      { x: 11, y: 0, z: -55, type: 'flash' },
+      { x: -10, y: VILLAGE_FLOOR_2_Y, z: -48, type: 'stealth' },
+      { x: 10, y: VILLAGE_FLOOR_2_Y, z: -48, type: 'decoy' },
+      { x: -7, y: VILLAGE_FLOOR_3_Y, z: -42, type: 'flash' },
+      { x: 7, y: VILLAGE_FLOOR_3_Y, z: -42, type: 'speed' },
+    ];
+    for (const ml of mansionLoot) {
+      items.push({
+        id: `item_${itemIdx++}`,
+        type: ml.type,
+        x: ml.x,
+        y: ml.y,
+        z: ml.z,
+        active: true,
+        respawnTimer: 0,
+      });
+    }
+  }
+
+  const totalGroundItems = mapId === 'ancient_village' ? 42 : 32;
+  const minSpacing = mapId === 'ancient_village' ? 18.0 : 12.0;
+  for (let i = 0; i < totalGroundItems; i++) {
+    const pos = findRandomClearPoint(obstacles, rng, 0.7, itemAvoid, mapId);
+    itemAvoid.push({ x: pos.x, z: pos.z, minDist: minSpacing });
     items.push({
-      id: `item_${i}`,
+      id: `item_${itemIdx++}`,
       type: ITEM_POOL[i % ITEM_POOL.length],
       x: pos.x,
+      y: 0,
       z: pos.z,
       active: true,
       respawnTimer: 0,
     });
   }
 
+  // Generate Malice Breaches (惡念缺口) strictly 1:1 with total ghost count (min 3)!
+  const maliceBreaches = generateMaliceBreaches(params.seed, mapId, ghosts.length, obstacles);
+
   return {
     seed: params.seed,
     mapId,
-    arenaHalf: ARENA_HALF,
+    arenaHalf: getArenaHalf(mapId),
     phase: 'playing',
     matchDuration: MATCH_DURATION_SECONDS,
     timeRemaining: MATCH_DURATION_SECONDS,
@@ -304,6 +384,11 @@ export function createMatchState(params: {
     devFreezeGhosts: false,
     obstacles,
     interactables,
+    maliceBreaches,
+    droppedRemnants: [],
+    escapeRift: { active: false, x: 0, y: 0, z: 0 },
+    maliceAmp: 1.0,
+    storyAct: 2,
     players,
     ghosts,
     items,
@@ -329,6 +414,7 @@ function moveGhostWithObstacles(
   dt: number,
   obstacles: GameMatchState['obstacles'],
   ignoreObstacles: boolean,
+  mapId: MapId = 'factory',
 ): void {
   const dx = targetX - ghost.x;
   const dz = targetZ - ghost.z;
@@ -337,13 +423,15 @@ function moveGhostWithObstacles(
 
   const step = Math.min(dist, speed * dt);
   const desiredYaw = Math.atan2(dx, dz);
+  const gy = ghost.y ?? 0;
 
   if (ignoreObstacles) {
     const nx = ghost.x + (dx / dist) * step;
     const nz = ghost.z + (dz / dist) * step;
-    const resolved = resolveCircleObstacles(nx, nz, GHOST_RADIUS, obstacles, true);
+    const resolved = resolveCircleObstacles(nx, nz, GHOST_RADIUS, obstacles, true, gy, mapId);
     ghost.x = resolved.x;
     ghost.z = resolved.z;
+    ghost.y = getElevationAt(ghost.x, ghost.z, gy, mapId);
     ghost.yaw = desiredYaw;
     return;
   }
@@ -351,12 +439,13 @@ function moveGhostWithObstacles(
   // Try direct movement first
   const directX = ghost.x + (dx / dist) * step;
   const directZ = ghost.z + (dz / dist) * step;
-  const directResolved = resolveCircleObstacles(directX, directZ, GHOST_RADIUS, obstacles, false);
+  const directResolved = resolveCircleObstacles(directX, directZ, GHOST_RADIUS, obstacles, false, gy, mapId);
   const directProgress = Math.hypot(directResolved.x - ghost.x, directResolved.z - ghost.z);
 
   if (directProgress >= step * 0.65) {
     ghost.x = directResolved.x;
     ghost.z = directResolved.z;
+    ghost.y = getElevationAt(ghost.x, ghost.z, gy, mapId);
     ghost.yaw = desiredYaw;
     return;
   }
@@ -372,7 +461,7 @@ function moveGhostWithObstacles(
     const yaw = desiredYaw + offset;
     const tx = ghost.x + Math.sin(yaw) * step;
     const tz = ghost.z + Math.cos(yaw) * step;
-    const res = resolveCircleObstacles(tx, tz, GHOST_RADIUS, obstacles, false);
+    const res = resolveCircleObstacles(tx, tz, GHOST_RADIUS, obstacles, false, gy, mapId);
     const moved = Math.hypot(res.x - ghost.x, res.z - ghost.z);
     if (moved < step * 0.35) continue;
     const newDist = Math.hypot(targetX - res.x, targetZ - res.z);
@@ -388,6 +477,7 @@ function moveGhostWithObstacles(
 
   ghost.x = bestX;
   ghost.z = bestZ;
+  ghost.y = getElevationAt(ghost.x, ghost.z, gy, mapId);
   ghost.yaw = bestYaw;
 }
 
@@ -397,8 +487,11 @@ export function canGhostBSeePlayer(
   player: PlayerState,
   obstacles: GameMatchState['obstacles'],
   mistClouds: GameMatchState['mistClouds'] = [],
+  mapId: MapId = 'factory',
+  maliceAmp = 1.0,
 ): boolean {
   if (!player.alive || player.stealthTimer > 0) return false;
+  if (Math.abs((player.y ?? 0) - (ghost.y ?? 0)) > 2.8) return false;
   // Miasma mist cloud hides players inside it from Ghost B's sight
   for (let i = 0; i < mistClouds.length; i++) {
     const mc = mistClouds[i];
@@ -409,7 +502,8 @@ export function canGhostBSeePlayer(
   const dx = player.x - ghost.x;
   const dz = player.z - ghost.z;
   const dist = Math.hypot(dx, dz);
-  if (dist > GHOST_B_VISION_RANGE) return false;
+  const effectiveRange = GHOST_B_VISION_RANGE * (1 + (maliceAmp - 1) * 0.45);
+  if (dist > effectiveRange) return false;
   if (dist > 4.2) {
     const angleToPlayer = Math.atan2(dx, dz);
     const diff = Math.abs(normalizeAngle(angleToPlayer - ghost.yaw));
@@ -421,7 +515,8 @@ export function canGhostBSeePlayer(
     player.x,
     player.z,
     obstacles,
-    getFloorIndex(ghost.y ?? 0),
+    getFloorIndex(ghost.y ?? 0, mapId),
+    mapId,
   );
 }
 
@@ -535,9 +630,13 @@ export function activatePlayerItem(
       });
     } else {
       // Solo fallback: throw an acoustic distraction bell away from player
-      const farPos = findRandomClearPoint(state.obstacles, Math.random, 0.7, [
-        { x: player.x, z: player.z, minDist: 18 },
-      ]);
+      const farPos = findRandomClearPoint(
+        state.obstacles,
+        Math.random,
+        0.7,
+        [{ x: player.x, z: player.z, minDist: 18 }],
+        state.mapId,
+      );
       state.decoys.push({
         id: `decoy_${now}_${Math.floor(Math.random() * 1000)}`,
         x: farPos.x,
@@ -550,12 +649,18 @@ export function activatePlayerItem(
     const victim = findNearestOtherAlivePlayer(state, player);
     if (victim) {
       const oldX = player.x;
+      const oldY = player.y ?? 0;
       const oldZ = player.z;
       const newX = victim.x;
+      const newY = victim.y ?? 0;
       const newZ = victim.z;
       player.x = newX;
+      player.y = newY;
+      player.vy = 0;
       player.z = newZ;
       victim.x = oldX;
+      victim.y = oldY;
+      victim.vy = 0;
       victim.z = oldZ;
       player.teleportSeq += 1;
       victim.teleportSeq += 1;
@@ -581,8 +686,10 @@ export function activatePlayerItem(
         { x: oldX, z: oldZ, minDist: 16 },
         ...state.ghosts.map((g) => ({ x: g.x, z: g.z, minDist: 18 })),
       ];
-      const tp = findRandomClearPoint(state.obstacles, Math.random, PLAYER_RADIUS, avoid);
+      const tp = findRandomClearPoint(state.obstacles, Math.random, PLAYER_RADIUS, avoid, state.mapId);
       player.x = tp.x;
+      player.y = 0;
+      player.vy = 0;
       player.z = tp.z;
       player.teleportSeq += 1;
       player.respawnInvulnTimer = Math.max(player.respawnInvulnTimer, SWAP_SHIELD_DURATION);
@@ -647,7 +754,112 @@ export function activatePlayerItem(
   return events;
 }
 
-/** Trigger the nearest ready interactive terrain prop (barricade, brazier, ward_gong) */
+/**
+ * Investigator camera shutter: photograph a nearby ghost in front of the player to capture 1 Remnant (殘念).
+ * Each ghost can ONLY be photographed ONCE per match across all investigators!
+ */
+export function photographGhost(
+  state: GameMatchState,
+  playerId: string,
+  now = Date.now(),
+): SimEvent[] {
+  const events: SimEvent[] = [];
+  if (state.phase !== 'playing') return events;
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || !player.alive) return events;
+  if ((player.photoCooldown ?? 0) > 0) return events;
+
+  // Player forward horizontal unit vector matching Three.js camera (-sin(yaw), -cos(yaw))
+  const fwdX = -Math.sin(player.yaw);
+  const fwdZ = -Math.cos(player.yaw);
+  const minDot = Math.cos(PHOTO_HALF_FOV);
+  const effObs = buildEffectiveObstacles(state.obstacles, state.interactables ?? []);
+
+  let bestFresh: GhostState | null = null;
+  let bestFreshDist = PHOTO_RANGE + 0.01;
+  let sawAlreadyPhotographed = false;
+
+  for (const ghost of state.ghosts) {
+    const dy = Math.abs((ghost.y ?? 0) - (player.y ?? 0));
+    if (dy > 3.6) continue;
+    const dx = ghost.x - player.x;
+    const dz = ghost.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > PHOTO_RANGE) continue;
+
+    // Must be inside camera viewfinder cone (or point-blank < 2.2m)
+    if (dist > 2.2) {
+      const dot = (dx * fwdX + dz * fwdZ) / dist;
+      if (dot < minDot) continue;
+    }
+
+    // Must have clear line of sight (unless Ghost C phasing)
+    const phasing = ghost.type === 'C' && !ghost.berserk;
+    if (
+      !phasing &&
+      !hasLineOfSight(
+        player.x,
+        player.z,
+        ghost.x,
+        ghost.z,
+        effObs,
+        getFloorIndex(player.y ?? 0, state.mapId),
+        state.mapId,
+      )
+    ) {
+      continue;
+    }
+
+    if (ghost.photographed) {
+      sawAlreadyPhotographed = true;
+      continue;
+    }
+
+    if (dist < bestFreshDist) {
+      bestFreshDist = dist;
+      bestFresh = ghost;
+    }
+  }
+
+  if (bestFresh) {
+    bestFresh.photographed = true;
+    bestFresh.photographedBy = player.id;
+    player.remnants = (player.remnants ?? 0) + 1;
+    player.photosTaken = (player.photosTaken ?? 0) + 1;
+    player.photoCooldown = PHOTO_COOLDOWN;
+    // Brief camera flash flinch so investigator has a split-second escape window
+    bestFresh.stunTimer = Math.max(bestFresh.stunTimer, PHOTO_FLINCH_STUN);
+    if (bestFresh.catchCooldown <= 0) {
+      bestFresh.state = 'stunned';
+    }
+    events.push({
+      kind: 'ghost_photographed',
+      playerId: player.id,
+      playerName: player.name,
+      ghostId: bestFresh.id,
+      ghostType: bestFresh.type,
+      x: bestFresh.x,
+      y: bestFresh.y ?? 0,
+      z: bestFresh.z,
+      timestamp: now,
+    });
+    return events;
+  }
+
+  player.photoCooldown = 0.7;
+  events.push({
+    kind: 'photo_failed',
+    playerId: player.id,
+    playerName: player.name,
+    reason: sawAlreadyPhotographed ? 'already_photographed' : 'no_target',
+    x: player.x,
+    z: player.z,
+    timestamp: now,
+  });
+  return events;
+}
+
+/** Seal a nearby Malice Breach (惡念缺口) or trigger the nearest ready interactive terrain prop */
 export function activateInteractableProp(
   state: GameMatchState,
   playerId: string,
@@ -658,10 +870,81 @@ export function activateInteractableProp(
   const player = state.players.find((p) => p.id === playerId);
   if (!player || !player.alive) return events;
 
+  // Priority 1: Check nearby unsealed Malice Breach!
+  let nearestBreach: MaliceBreach | null = null;
+  let bestBreachDist = BREACH_SEAL_RADIUS;
+  for (const breach of state.maliceBreaches ?? []) {
+    if (breach.sealed) continue;
+    if (Math.abs(breach.y - (player.y ?? 0)) > 2.6) continue;
+    const d = Math.hypot(breach.x - player.x, breach.z - player.z);
+    if (d <= bestBreachDist) {
+      bestBreachDist = d;
+      nearestBreach = breach;
+    }
+  }
+
+  if (nearestBreach) {
+    if ((player.remnants ?? 0) <= 0) {
+      events.push({
+        kind: 'photo_failed',
+        playerId: player.id,
+        playerName: player.name,
+        reason: 'no_remnant',
+        x: nearestBreach.x,
+        y: nearestBreach.y,
+        z: nearestBreach.z,
+        timestamp: now,
+      });
+      return events;
+    }
+
+    player.remnants -= 1;
+    player.breachesSealed = (player.breachesSealed ?? 0) + 1;
+    nearestBreach.sealed = true;
+    nearestBreach.sealedBy = player.id;
+    nearestBreach.sealedByName = player.name;
+
+    const sealedCount = state.maliceBreaches.filter((b) => b.sealed).length;
+    events.push({
+      kind: 'breach_sealed',
+      playerId: player.id,
+      playerName: player.name,
+      breachId: nearestBreach.id,
+      fragmentIndex: nearestBreach.fragmentIndex,
+      sealedCount,
+      totalBreaches: state.maliceBreaches.length,
+      x: nearestBreach.x,
+      y: nearestBreach.y,
+      z: nearestBreach.z,
+      timestamp: now,
+    });
+
+    const remainingUnsealed = state.maliceBreaches.filter((b) => !b.sealed).length;
+    if (remainingUnsealed === 0) {
+      state.escapeRift = { active: true, x: 0, y: 0, z: 0 };
+      state.storyAct = 4;
+      events.push({
+        kind: 'escape_rift_opened',
+        playerId: player.id,
+        playerName: player.name,
+        x: 0,
+        y: 0,
+        z: 0,
+        timestamp: now,
+      });
+    } else if (state.storyAct < 3) {
+      state.storyAct = 3;
+    }
+    return events;
+  }
+
+  // Priority 2: Standard interactive terrain props (barricade, brazier, ward_gong)
   let nearest: InteractableProp | null = null;
   let bestDist = INTERACT_RADIUS;
   for (const prop of state.interactables) {
     if (prop.activeTimer > 0 || prop.cooldownTimer > 0) continue;
+    const propY = getFloorSurfaceY(prop.floor ?? 0, state.mapId);
+    if (Math.abs(propY - (player.y ?? 0)) > 2.4) continue;
     const d = Math.hypot(prop.x - player.x, prop.z - player.z);
     if (d <= bestDist) {
       bestDist = d;
@@ -677,7 +960,7 @@ export function activateInteractableProp(
     // Push any overlapping players & non-phasing ghosts smoothly clear of the slammed gate
     for (const p of state.players) {
       if (!p.alive) continue;
-      const pushed = resolveCircleObstacles(p.x, p.z, PLAYER_RADIUS, eff, false);
+      const pushed = resolveCircleObstacles(p.x, p.z, PLAYER_RADIUS, eff, false, p.y ?? 0, state.mapId);
       if (Math.hypot(pushed.x - p.x, pushed.z - p.z) > 0.05) {
         p.x = pushed.x;
         p.z = pushed.z;
@@ -686,7 +969,7 @@ export function activateInteractableProp(
     }
     for (const g of state.ghosts) {
       if (g.type === 'C' && !g.berserk) continue;
-      const pushed = resolveCircleObstacles(g.x, g.z, GHOST_RADIUS, eff, false);
+      const pushed = resolveCircleObstacles(g.x, g.z, GHOST_RADIUS, eff, false, g.y ?? 0, state.mapId);
       g.x = pushed.x;
       g.z = pushed.z;
     }
@@ -762,13 +1045,23 @@ export function applyDevCommand(
       }
     } else if (command.flag === 'flyMode') {
       player.devFlyMode = Boolean(command.value);
+      player.vy = 0;
       if (!player.devFlyMode) {
         const eff = buildEffectiveObstacles(state.obstacles, state.interactables ?? []);
         const groundY = getElevationAt(player.x, player.z, player.y ?? 0, state.mapId);
-        const safe = resolveCircleObstacles(player.x, player.z, PLAYER_RADIUS, eff, false, groundY);
+        const safe = resolveCircleObstacles(
+          player.x,
+          player.z,
+          PLAYER_RADIUS,
+          eff,
+          false,
+          groundY,
+          state.mapId,
+        );
         player.x = safe.x;
         player.z = safe.z;
         player.y = getElevationAt(safe.x, safe.z, groundY, state.mapId);
+        player.vy = 0;
         player.teleportSeq += 1;
       }
     } else if (command.flag === 'unlimitedItems') {
@@ -803,6 +1096,21 @@ export function applyDevCommand(
     return events;
   }
 
+  if (command.action === 'grant_remnant') {
+    player.remnants = (player.remnants ?? 0) + 1;
+    events.push({
+      kind: 'remnant_picked',
+      playerId: player.id,
+      playerName: player.name,
+      remnantAmount: 1,
+      x: player.x,
+      y: player.y ?? 0,
+      z: player.z,
+      timestamp: now,
+    });
+    return events;
+  }
+
   if (command.action === 'full_restore') {
     player.alive = true;
     player.lives = player.maxLives;
@@ -817,6 +1125,7 @@ export function applyDevCommand(
     const spawn = PLAYER_SPAWN_ZONES[0];
     player.x = spawn.x;
     player.y = 0;
+    player.vy = 0;
     player.z = spawn.z;
     player.yaw = spawn.yaw;
     player.teleportSeq += 1;
@@ -826,12 +1135,13 @@ export function applyDevCommand(
   return events;
 }
 
-/** Shared deterministic player motion & stamina step (used by both server & client prediction) */
+/** Shared deterministic player motion, jump/gravity fall & stamina step (used by both server & client prediction) */
 export function stepSinglePlayerMotion(
   player: Pick<
     PlayerState,
     | 'x'
     | 'y'
+    | 'vy'
     | 'z'
     | 'yaw'
     | 'pitch'
@@ -912,6 +1222,7 @@ export function stepSinglePlayerMotion(
         effectiveObstacles,
         true,
         prevY,
+        mapId,
       );
       player.x = next.x;
       player.z = next.z;
@@ -919,27 +1230,55 @@ export function stepSinglePlayerMotion(
     const maxFlyY = MAP_CATALOG[mapId]?.maxFlyY ?? 10.2;
     const vertSpeed = DEV_FLY_VERTICAL_SPEED * (isSuper ? 1.5 : 1);
     player.y = Math.max(0, Math.min(maxFlyY, prevY + flyAxis * vertSpeed * dt));
-  } else if (wantsMove) {
-    const nf = moveFwd / inputMag;
-    const nr = moveRight / inputMag;
-    const sinY = Math.sin(player.yaw);
-    const cosY = Math.cos(player.yaw);
-    const vx = (-sinY * nf + cosY * nr) * speed;
-    const vz = (-cosY * nf - sinY * nr) * speed;
-
-    const next = resolveCircleObstacles(
-      player.x + vx * dt,
-      player.z + vz * dt,
-      PLAYER_RADIUS,
-      effectiveObstacles,
-      false,
-      prevY,
-    );
-    player.x = next.x;
-    player.z = next.z;
-    player.y = getElevationAt(player.x, player.z, prevY, mapId);
+    player.vy = 0;
   } else {
-    player.y = getElevationAt(player.x, player.z, prevY, mapId);
+    if (wantsMove) {
+      const nf = moveFwd / inputMag;
+      const nr = moveRight / inputMag;
+      const sinY = Math.sin(player.yaw);
+      const cosY = Math.cos(player.yaw);
+      const vx = (-sinY * nf + cosY * nr) * speed;
+      const vz = (-cosY * nf - sinY * nr) * speed;
+
+      const next = resolveCircleObstacles(
+        player.x + vx * dt,
+        player.z + vz * dt,
+        PLAYER_RADIUS,
+        effectiveObstacles,
+        false,
+        prevY,
+        mapId,
+      );
+      player.x = next.x;
+      player.z = next.z;
+    }
+
+    // Smooth staircase tracking + realistic gravity falling (NEVER instant landing off ledges/windows!)
+    const groundY = getElevationAt(player.x, player.z, prevY, mapId);
+    const onRamp = isPointOnAnyRamp(player.x, player.z, prevY, mapId);
+    let vy = player.vy ?? 0;
+    const isGrounded = prevY <= groundY + 0.16 && vy <= 0.05;
+    if (isGrounded && inp?.jump && !isCrouching) {
+      vy = PLAYER_JUMP_VELOCITY;
+    }
+
+    // Only snap downward smoothly onto stairs when actively walking down a ramp;
+    // stepping off ANY elevated floor, catwalk, or 3F window MUST obey true gravity acceleration!
+    const snapDownRamp = onRamp && vy <= 0 && prevY > groundY && prevY - groundY <= 0.65;
+    if (vy > 0 || (!snapDownRamp && prevY > groundY + 0.18)) {
+      vy = Math.max(PLAYER_TERMINAL_FALL, vy - PLAYER_GRAVITY * dt);
+      let nextY = prevY + vy * dt;
+      const landGroundY = getElevationAt(player.x, player.z, nextY, mapId);
+      if (nextY <= landGroundY) {
+        nextY = landGroundY;
+        vy = 0;
+      }
+      player.y = nextY;
+      player.vy = vy;
+    } else {
+      player.y = groundY;
+      player.vy = 0;
+    }
   }
 
   const movedDist = Math.hypot(player.x - prevX, player.z - prevZ, (player.y ?? 0) - prevY);
@@ -964,6 +1303,7 @@ export function stepSingleGhostMotion(
   dt: number,
   effectiveObstacles: Obstacle[],
   mapId: MapId = 'factory',
+  maliceAmp = 1.0,
 ): void {
   if (inp) {
     ghost.yaw = inp.yaw;
@@ -987,6 +1327,7 @@ export function stepSingleGhostMotion(
   if (ghost.type === 'B') baseSpeed = GHOST_PLAYER_B_SPEED;
   else if (ghost.type === 'C') baseSpeed = ghost.berserk ? GHOST_PLAYER_C_BERSERK_SPEED : GHOST_PLAYER_C_DRIFT_SPEED;
 
+  baseSpeed *= 1 + (maliceAmp - 1) * 0.6;
   if (ghost.slowTimer > 0) baseSpeed *= GHOST_SLOW_MULT;
 
   if (ghost.type === 'C') {
@@ -1010,6 +1351,7 @@ export function stepSingleGhostMotion(
       effectiveObstacles,
       canPhase,
       prevY,
+      mapId,
     );
     ghost.x = next.x;
     ghost.z = next.z;
@@ -1036,7 +1378,15 @@ export function activateGhostAbility(
   ghost.berserkTimer = GHOST_C_BERSERK_DURATION;
   ghost.abilityCooldown = GHOST_C_BERSERK_DURATION + GHOST_C_ABILITY_COOLDOWN;
   ghost.state = 'berserk';
-  const pushed = resolveCircleObstacles(ghost.x, ghost.z, GHOST_RADIUS, effectiveObstacles, false);
+  const pushed = resolveCircleObstacles(
+    ghost.x,
+    ghost.z,
+    GHOST_RADIUS,
+    effectiveObstacles,
+    false,
+    ghost.y ?? 0,
+    state.mapId,
+  );
   ghost.x = pushed.x;
   ghost.z = pushed.z;
   ghost.teleportSeq = (ghost.teleportSeq ?? 0) + 1;
@@ -1068,6 +1418,14 @@ export function stepMatchSimulation(
   const clampedDt = Math.min(Math.max(dt, 0), 0.1);
   state.elapsed += clampedDt;
   state.timeRemaining = Math.max(0, state.timeRemaining - clampedDt);
+
+  // Compute time-scaling Malice Breach amplification (unsealed breaches continuously empower ghosts over time!)
+  const breaches = state.maliceBreaches ?? [];
+  const totalBreaches = Math.max(1, breaches.length);
+  const unsealedCount = breaches.filter((b) => !b.sealed).length;
+  const timeRatio = Math.min(1, state.elapsed / Math.max(1, state.matchDuration));
+  const breachPressure = unsealedCount / totalBreaches;
+  state.maliceAmp = Number((1 + timeRatio * 0.42 * (0.35 + 0.65 * breachPressure)).toFixed(3));
 
   const interactables = state.interactables ?? [];
   for (const prop of interactables) {
@@ -1199,6 +1557,9 @@ export function stepMatchSimulation(
   for (const player of state.players) {
     if (player.speedBoostTimer > 0) player.speedBoostTimer = Math.max(0, player.speedBoostTimer - clampedDt);
     if (player.stealthTimer > 0) player.stealthTimer = Math.max(0, player.stealthTimer - clampedDt);
+    if ((player.photoCooldown ?? 0) > 0) {
+      player.photoCooldown = Math.max(0, (player.photoCooldown ?? 0) - clampedDt);
+    }
     if (player.respawnInvulnTimer > 0) {
       player.respawnInvulnTimer = Math.max(0, player.respawnInvulnTimer - clampedDt);
     }
@@ -1224,10 +1585,32 @@ export function stepMatchSimulation(
       stepSinglePlayerMotion(player, inputs[player.id], clampedDt, effectiveObstacles, state.mapId);
     }
 
-    // 3. Item pickup check
+    // 2B. Pick up Dropped Remnants (殘念) left behind by eliminated teammates
+    const dropped = state.droppedRemnants ?? [];
+    for (let i = dropped.length - 1; i >= 0; i--) {
+      const rem = dropped[i];
+      if (Math.abs(rem.y - (player.y ?? 0)) > 2.4) continue;
+      if (Math.hypot(rem.x - player.x, rem.z - player.z) <= REMNANT_PICKUP_RADIUS) {
+        player.remnants = (player.remnants ?? 0) + rem.amount;
+        dropped.splice(i, 1);
+        events.push({
+          kind: 'remnant_picked',
+          playerId: player.id,
+          playerName: player.name,
+          remnantAmount: rem.amount,
+          x: rem.x,
+          y: rem.y,
+          z: rem.z,
+          timestamp: now,
+        });
+      }
+    }
+
+    // 3. Item pickup check (floor-aware)
     if (player.inventory.length < 3) {
       for (const item of state.items) {
         if (!item.active) continue;
+        if (Math.abs((item.y ?? 0) - (player.y ?? 0)) > 2.2) continue;
         if (Math.hypot(item.x - player.x, item.z - player.z) <= ITEM_PICKUP_RADIUS) {
           item.active = false;
           item.respawnTimer = ITEM_RESPAWN_TIME;
@@ -1252,9 +1635,13 @@ export function stepMatchSimulation(
     if (!item.active) {
       item.respawnTimer -= clampedDt;
       if (item.respawnTimer <= 0) {
-        const pos = findRandomClearPoint(state.obstacles, rng, 0.7);
-        item.x = pos.x;
-        item.z = pos.z;
+        // Keep mansion upstairs items respawning in place; respawn ground items across map
+        if ((item.y ?? 0) <= 0.5) {
+          const pos = findRandomClearPoint(state.obstacles, rng, 0.7, [], state.mapId);
+          item.x = pos.x;
+          item.y = 0;
+          item.z = pos.z;
+        }
         item.type = ITEM_POOL[Math.floor(rng() * ITEM_POOL.length)];
         item.active = true;
         item.respawnTimer = 0;
@@ -1312,6 +1699,7 @@ export function stepMatchSimulation(
           clampedDt,
           effectiveObstacles,
           state.mapId,
+          state.maliceAmp ?? 1.0,
         );
       }
     } else if (state.devFreezeGhosts) {
@@ -1352,9 +1740,16 @@ export function stepMatchSimulation(
               { x: player.x, z: player.z, minDist: 22.0 },
               ...state.ghosts.map((g) => ({ x: g.x, z: g.z, minDist: 24.0 })),
             ];
-            const respawnPos = findRandomClearPoint(effectiveObstacles, rng, PLAYER_RADIUS, avoid);
+            const respawnPos = findRandomClearPoint(
+              effectiveObstacles,
+              rng,
+              PLAYER_RADIUS,
+              avoid,
+              state.mapId,
+            );
             player.x = respawnPos.x;
             player.y = 0;
+            player.vy = 0;
             player.z = respawnPos.z;
             player.teleportSeq += 1;
             player.stamina = 100;
@@ -1374,6 +1769,30 @@ export function stepMatchSimulation(
             player.alive = false;
             player.isMoving = false;
             player.makingNoise = false;
+            // Drop all held Remnants (殘念) on the ground so surviving investigators can recover them!
+            if ((player.remnants ?? 0) > 0) {
+              const dropAmount = player.remnants;
+              player.remnants = 0;
+              if (!state.droppedRemnants) state.droppedRemnants = [];
+              state.droppedRemnants.push({
+                id: `rem_${now}_${Math.floor(rng() * 10000)}`,
+                x: player.x,
+                y: player.y ?? 0,
+                z: player.z,
+                amount: dropAmount,
+                droppedByName: player.name,
+              });
+              events.push({
+                kind: 'remnant_dropped',
+                playerId: player.id,
+                playerName: player.name,
+                remnantAmount: dropAmount,
+                x: player.x,
+                y: player.y ?? 0,
+                z: player.z,
+                timestamp: now,
+              });
+            }
             events.push({
               kind: 'eliminated',
               playerId: player.id,
@@ -1393,13 +1812,30 @@ export function stepMatchSimulation(
   }
 
   // 7. Check Match Win / Loss conditions
+  //    - Act 4 Escape Rift Victory: all Malice Breaches sealed AND any surviving investigator reaches Central Rift
+  //    - Defeat (Eliminated): all investigators eliminated
+  //    - Defeat (Timeout): 5:00 runs out before completing all Malice Breaches & escaping!
   const anyAlive = state.players.some((p) => p.alive);
+  if (state.escapeRift?.active) {
+    const escaped = state.players.some(
+      (p) =>
+        p.alive &&
+        Math.abs((p.y ?? 0) - state.escapeRift.y) <= 2.8 &&
+        Math.hypot(p.x - state.escapeRift.x, p.z - state.escapeRift.z) <= ESCAPE_RIFT_RADIUS,
+    );
+    if (escaped) {
+      state.phase = 'victory';
+      events.push({ kind: 'match_end', outcome: 'victory', timestamp: now });
+      return events;
+    }
+  }
+
   if (!anyAlive && state.players.length > 0) {
     state.phase = 'defeat';
-    events.push({ kind: 'match_end', outcome: 'defeat', timestamp: now });
+    events.push({ kind: 'match_end', outcome: 'defeat', defeatReason: 'eliminated', timestamp: now });
   } else if (state.timeRemaining <= 0) {
-    state.phase = 'victory';
-    events.push({ kind: 'match_end', outcome: 'victory', timestamp: now });
+    state.phase = 'defeat';
+    events.push({ kind: 'match_end', outcome: 'defeat', defeatReason: 'timeout', timestamp: now });
   }
 
   return events;
@@ -1483,8 +1919,9 @@ function updateGhostA(
 
   if (tx !== null && tz !== null) {
     ghost.state = 'chasing';
-    const spd = GHOST_A_SPEED * (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1);
-    moveGhostWithObstacles(ghost, tx, tz, spd, dt, effectiveObstacles, false);
+    const amp = state.maliceAmp ?? 1.0;
+    const spd = GHOST_A_SPEED * amp * (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1);
+    moveGhostWithObstacles(ghost, tx, tz, spd, dt, effectiveObstacles, false, state.mapId);
   } else {
     ghost.state = 'listening';
   }
@@ -1502,12 +1939,13 @@ function updateGhostB(
   rng: () => number,
   effectiveObstacles: Obstacle[],
 ): void {
-  const slowMult = ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1;
+  const amp = state.maliceAmp ?? 1.0;
+  const slowMult = (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1) * amp;
   // Check visible players
   let nearestVisible: PlayerState | null = null;
   let nearestVisDist = Infinity;
   for (const p of alivePlayers) {
-    if (canGhostBSeePlayer(ghost, p, effectiveObstacles, state.mistClouds)) {
+    if (canGhostBSeePlayer(ghost, p, effectiveObstacles, state.mistClouds, state.mapId, amp)) {
       const d = Math.hypot(p.x - ghost.x, p.z - ghost.z);
       if (d < nearestVisDist) {
         nearestVisDist = d;
@@ -1523,7 +1961,14 @@ function updateGhostB(
       ghost.lostSightTimer = 0;
       ghost.state = 'wandering';
     } else {
-      const seesTarget = canGhostBSeePlayer(ghost, target, effectiveObstacles, state.mistClouds);
+      const seesTarget = canGhostBSeePlayer(
+        ghost,
+        target,
+        effectiveObstacles,
+        state.mistClouds,
+        state.mapId,
+        amp,
+      );
       if (seesTarget) {
         ghost.lostSightTimer = 0;
         ghost.lastKnownX = target.x;
@@ -1541,7 +1986,7 @@ function updateGhostB(
           ghost.targetId = null;
           ghost.lostSightTimer = 0;
           ghost.state = 'wandering';
-          const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS);
+          const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
           ghost.waypointX = wp.x;
           ghost.waypointZ = wp.z;
         }
@@ -1554,7 +1999,16 @@ function updateGhostB(
         const distToDest = Math.hypot(destX - ghost.x, destZ - ghost.z);
         const chaseX = distToDest < 1.2 ? target.x : destX;
         const chaseZ = distToDest < 1.2 ? target.z : destZ;
-        moveGhostWithObstacles(ghost, chaseX, chaseZ, GHOST_B_CHASE_SPEED * slowMult, dt, effectiveObstacles, false);
+        moveGhostWithObstacles(
+          ghost,
+          chaseX,
+          chaseZ,
+          GHOST_B_CHASE_SPEED * slowMult,
+          dt,
+          effectiveObstacles,
+          false,
+          state.mapId,
+        );
         return;
       }
     }
@@ -1572,6 +2026,7 @@ function updateGhostB(
       dt,
       effectiveObstacles,
       false,
+      state.mapId,
     );
     return;
   }
@@ -1586,13 +2041,13 @@ function updateGhostB(
     ghost.lastCheckZ = ghost.z;
     ghost.stuckTimer = 0;
     if (moved < 1.0) {
-      const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS);
+      const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
       ghost.waypointX = wp.x;
       ghost.waypointZ = wp.z;
     }
   }
   if (distToWp < 2.2) {
-    const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS);
+    const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
     ghost.waypointX = wp.x;
     ghost.waypointZ = wp.z;
   }
@@ -1604,6 +2059,7 @@ function updateGhostB(
     dt,
     effectiveObstacles,
     false,
+    state.mapId,
   );
 }
 
@@ -1622,7 +2078,9 @@ function updateGhostC(
   now: number,
   effectiveObstacles: Obstacle[],
 ): void {
-  const slowMult = ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1;
+  const amp = state.maliceAmp ?? 1.0;
+  const slowMult = (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1) * amp;
+  const bound = getArenaHalf(state.mapId) - 6;
   if (ghost.berserk) {
     ghost.berserkTimer -= dt;
     if (ghost.berserkTimer <= 0) {
@@ -1632,7 +2090,6 @@ function updateGhostC(
       ghost.targetId = null;
       ghost.state = 'phase_wander';
       ghost.decisionTimer = GHOST_C_DECISION_INTERVAL;
-      const bound = ARENA_HALF - 4;
       ghost.waypointX = (rng() * 2 - 1) * bound;
       ghost.waypointZ = (rng() * 2 - 1) * bound;
       events.push({
@@ -1656,6 +2113,7 @@ function updateGhostC(
           dt,
           effectiveObstacles,
           false, // CANNOT pass through walls during berserk!
+          state.mapId,
         );
       } else {
         // Locked target died during berserk; keep running toward last waypoint without switching targets
@@ -1667,6 +2125,7 @@ function updateGhostC(
           dt,
           effectiveObstacles,
           false,
+          state.mapId,
         );
       }
       return;
@@ -1678,12 +2137,12 @@ function updateGhostC(
   ghost.decisionTimer -= dt;
   if (ghost.decisionTimer <= 0) {
     ghost.decisionTimer = GHOST_C_DECISION_INTERVAL;
-    const bound = ARENA_HALF - 4;
     ghost.waypointX = (rng() * 2 - 1) * bound;
     ghost.waypointZ = (rng() * 2 - 1) * bound;
 
-    // Roll for Berserk (if at least 1 alive player exists)
-    if (alivePlayers.length > 0 && rng() < GHOST_C_BERSERK_CHANCE) {
+    // Roll for Berserk (chance escalates with Malice Breach amplification!)
+    const effectiveBerserkChance = Math.min(0.72, GHOST_C_BERSERK_CHANCE + (amp - 1) * 0.5);
+    if (alivePlayers.length > 0 && rng() < effectiveBerserkChance) {
       // Lock onto nearest cursed player if any exist, otherwise nearest alive player
       const cursedPool = alivePlayers.filter((p) => p.cursedTimer > 0);
       const pool = cursedPool.length > 0 ? cursedPool : alivePlayers;
@@ -1701,7 +2160,15 @@ function updateGhostC(
       ghost.targetId = nearest.id;
       ghost.state = 'berserk';
       // Push out of any obstacle immediately since berserk Ghost C cannot phase through walls
-      const pushed = resolveCircleObstacles(ghost.x, ghost.z, GHOST_RADIUS, effectiveObstacles, false);
+      const pushed = resolveCircleObstacles(
+        ghost.x,
+        ghost.z,
+        GHOST_RADIUS,
+        effectiveObstacles,
+        false,
+        ghost.y ?? 0,
+        state.mapId,
+      );
       ghost.x = pushed.x;
       ghost.z = pushed.z;
 
@@ -1728,5 +2195,6 @@ function updateGhostC(
     dt,
     effectiveObstacles,
     true, // CAN pass through walls in normal state!
+    state.mapId,
   );
 }

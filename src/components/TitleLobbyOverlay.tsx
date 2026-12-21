@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   Compass,
   Copy,
@@ -15,7 +16,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { MAX_AI_GHOST_PER_TYPE } from '../shared/gameSimulation';
+import { MAX_AI_GHOST_PER_TYPE, MIN_TOTAL_GHOSTS } from '../shared/gameSimulation';
 import {
   MAP_CATALOG,
   type FriendStatusInfo,
@@ -36,7 +37,7 @@ export type LanternTransitionPhase = 'idle' | 'snuffing' | 'dark' | 'revealing';
 const COVER_BG_URL = '/src/assets/images/cover_corridor_bg_1797756052360.jpg';
 
 const ROLE_OPTIONS: Array<{ role: PlayerRole; label: string; short: string; accent: string }> = [
-  { role: 'human', label: '倖存者（人）', short: '倖存者', accent: '#e5a446' },
+  { role: 'human', label: '調查員（人）', short: '調查員', accent: '#e5a446' },
   { role: 'ghost_A', label: '鬼 A · 聽音鬼', short: '聽音鬼', accent: '#a78bfa' },
   { role: 'ghost_B', label: '鬼 B · 凝視鬼', short: '凝視鬼', accent: '#f43f5e' },
   { role: 'ghost_C', label: '鬼 C · 穿牆狂暴鬼', short: '狂暴鬼', accent: '#2dd4bf' },
@@ -78,6 +79,7 @@ interface TitleLobbyOverlayProps {
   onSetRole: (role: PlayerRole) => void;
   onStartMatch: () => void;
   onLeaveRoom: () => void;
+  onOpenDossier: () => void;
 }
 
 function HorrorCornerClasps({ tone = 'amber' }: { tone?: 'amber' | 'crimson' }) {
@@ -377,13 +379,14 @@ export function TitleLobbyOverlay({
   onSetRole,
   onStartMatch,
   onLeaveRoom,
+  onOpenDossier,
 }: TitleLobbyOverlayProps) {
   const [joinCode, setJoinCode] = useState('');
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
   const [coverImgFailed, setCoverImgFailed] = useState(false);
   const [localGhostConfig, setLocalGhostConfig] = useState<GhostConfig>({
-    countA: 1,
-    countB: 1,
+    countA: 2,
+    countB: 2,
     countC: 1,
   });
 
@@ -395,6 +398,7 @@ export function TitleLobbyOverlay({
 
   const lobbyHumans = room ? room.members.filter((m) => m.role === 'human').length : 0;
   const lobbyPlayerGhosts = room ? room.members.filter((m) => m.role !== 'human').length : 0;
+  const totalGhostsInMatch = totalAiGhosts + (mode === 'lobby' ? lobbyPlayerGhosts : 0);
   const myMember = room?.members.find((m) => m.id === playerId) ?? null;
   const isTransitioning = lanternPhase !== 'idle';
 
@@ -412,14 +416,23 @@ export function TitleLobbyOverlay({
     }
   };
 
+  const applyGhostPreset = (preset: GhostConfig) => {
+    if (mode === 'lobby' && room) {
+      if (!isHost) return;
+      onUpdateConfig(preset, room.mapId, room.devModeEnabled);
+    } else {
+      setLocalGhostConfig(preset);
+    }
+  };
+
   const adjustGhost = (key: keyof GhostConfig, delta: number) => {
-    const allowZero = mode === 'lobby' && lobbyPlayerGhosts > 0;
+    const playerGhosts = mode === 'lobby' ? lobbyPlayerGhosts : 0;
     const next: GhostConfig = {
       ...activeConfig,
       [key]: Math.max(0, Math.min(MAX_AI_GHOST_PER_TYPE, activeConfig[key] + delta)),
     };
-    const nextTotal = next.countA + next.countB + next.countC;
-    if (!allowZero && nextTotal < 1) return;
+    const nextTotal = next.countA + next.countB + next.countC + playerGhosts;
+    if (nextTotal < MIN_TOTAL_GHOSTS) return;
     if (mode === 'lobby' && room) {
       onUpdateConfig(next, room.mapId, room.devModeEnabled);
     } else {
@@ -693,6 +706,16 @@ export function TitleLobbyOverlay({
                   多人模擬
                 </span>
               </button>
+
+              <button
+                type="button"
+                data-testid="open-dossier-btn"
+                onClick={onOpenDossier}
+                className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-xs sm:text-sm font-display font-semibold tracking-[0.2em] text-[#d6c4ab] hover:text-[#fff3da] bg-[#120c0e]/88 hover:bg-[#1e1316]/95 border border-[#9c6c30]/42 hover:border-[#e5a446]/70 rounded-[3px] transition-colors cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4 text-[#e5a446]" />
+                <span>案件卷宗 · 世界觀與劇情</span>
+              </button>
             </div>
           </div>
         )}
@@ -716,15 +739,25 @@ export function TitleLobbyOverlay({
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={isTransitioning}
-                onClick={() => onNavigateWithLantern('title')}
-                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#261618] border border-[#8c644c]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                返回封面
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenDossier}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e5c89b] hover:text-[#fff5e4] bg-[#19110e] hover:bg-[#2a1b14] border border-[#9c6c30]/40 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[#e5a446]" />
+                  案件卷宗
+                </button>
+                <button
+                  type="button"
+                  disabled={isTransitioning}
+                  onClick={() => onNavigateWithLantern('title')}
+                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#261618] border border-[#8c644c]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  返回封面
+                </button>
+              </div>
             </div>
 
             <div className="horror-blood-rule" aria-hidden="true" />
@@ -765,13 +798,37 @@ export function TitleLobbyOverlay({
             <DevModeToggleRow enabled={devModeEnabled} onToggle={handleToggleDev} />
 
             <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs text-[#b5a48f]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#b5a48f]">
                 <span className="font-display tracking-wider">
-                  鎮廊煞靈編制（每種 0–{MAX_AI_GHOST_PER_TYPE} 隻）
+                  鎮廊煞靈編制（總計至少 {MIN_TOTAL_GHOSTS} 隻，與惡念缺口 1:1 對應）
                 </span>
-                <span className="font-mono-num text-[#e5a446] font-semibold">
-                  共 {totalAiGhosts} 隻鬼魂
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => applyGhostPreset({ countA: 1, countB: 1, countC: 1 })}
+                    className={`px-2 py-0.5 text-[11px] rounded-[2px] border cursor-pointer ${
+                      totalAiGhosts === 3
+                        ? 'bg-[#3b1c0e] border-[#e5a446]/65 text-[#fef3c7]'
+                        : 'bg-[#140d0e] border-[#8a6554]/30 text-[#b5a48f] hover:text-[#f5ebd9]'
+                    }`}
+                  >
+                    3 鬼 / 3 缺口
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyGhostPreset({ countA: 2, countB: 2, countC: 1 })}
+                    className={`px-2 py-0.5 text-[11px] rounded-[2px] border cursor-pointer ${
+                      totalAiGhosts === 5
+                        ? 'bg-[#3b1c0e] border-[#e5a446]/65 text-[#fef3c7]'
+                        : 'bg-[#140d0e] border-[#8a6554]/30 text-[#b5a48f] hover:text-[#f5ebd9]'
+                    }`}
+                  >
+                    5 鬼 / 5 缺口
+                  </button>
+                  <span className="font-mono-num text-[#e5a446] font-semibold">
+                    {totalAiGhosts} 鬼 · {totalAiGhosts} 缺口
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -802,7 +859,7 @@ export function TitleLobbyOverlay({
                           type="button"
                           aria-label={`減少${meta.name}`}
                           onClick={() => adjustGhost(key, -1)}
-                          disabled={localGhostConfig[key] <= 0 || totalAiGhosts <= 1}
+                          disabled={localGhostConfig[key] <= 0 || totalAiGhosts <= MIN_TOTAL_GHOSTS}
                           className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#1a1112] text-[#ede2cf] border border-[#8a6554]/30 hover:bg-[#2c1a1c] hover:border-[#c98236]/55 disabled:opacity-30 cursor-pointer transition-colors"
                         >
                           <Minus className="w-4 h-4" />
@@ -874,15 +931,25 @@ export function TitleLobbyOverlay({
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={isTransitioning}
-                onClick={() => onNavigateWithLantern('title')}
-                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#281519] border border-[#9a5c65]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                返回封面
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenDossier}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e5c89b] hover:text-[#fff5e4] bg-[#191012] hover:bg-[#2a171b] border border-[#9c6c30]/40 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[#e5a446]" />
+                  案件卷宗
+                </button>
+                <button
+                  type="button"
+                  disabled={isTransitioning}
+                  onClick={() => onNavigateWithLantern('title')}
+                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#281519] border border-[#9a5c65]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  返回封面
+                </button>
+              </div>
             </div>
 
             <div className="horror-blood-rule" aria-hidden="true" />
@@ -1098,7 +1165,8 @@ export function TitleLobbyOverlay({
                   選擇你的身份（鬼不必強求玩家擔任，可全部交由系統 AI）
                 </span>
                 <span className="font-mono-num text-[#d8c4b8]">
-                  倖存者 {lobbyHumans} · 玩家鬼 {lobbyPlayerGhosts} · AI 鬼 {totalAiGhosts}
+                  調查員 {lobbyHumans} · 玩家鬼 {lobbyPlayerGhosts} · AI 鬼 {totalAiGhosts} · 惡念缺口{' '}
+                  {Math.max(MIN_TOTAL_GHOSTS, totalGhostsInMatch)}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1216,11 +1284,39 @@ export function TitleLobbyOverlay({
 
             {/* AI Ghost Configuration Panel */}
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs text-[#b5a398]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#b5a398]">
                 <span className="font-display tracking-wider">
-                  系統 AI 鬼魂數量{isHost ? '（房主可自由調整，有玩家當鬼時可設為 0）' : '（由房主調整）'}
+                  系統 AI 鬼魂數量{isHost ? `（全場總鬼數至少 ${MIN_TOTAL_GHOSTS} 隻，與惡念缺口 1:1 對應）` : '（由房主調整）'}
                 </span>
-                <span className="font-mono-num text-[#e5a446]">AI 共 {totalAiGhosts} 隻</span>
+                <div className="flex items-center gap-2">
+                  {isHost && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyGhostPreset({
+                            countA: Math.max(0, 1 - Math.max(0, lobbyPlayerGhosts - 2)),
+                            countB: Math.max(0, 1 - Math.max(0, lobbyPlayerGhosts - 1)),
+                            countC: Math.max(0, 1 - Math.min(1, lobbyPlayerGhosts)),
+                          })
+                        }
+                        className="px-2 py-0.5 text-[11px] rounded-[2px] border bg-[#160d10] border-[#9a5c65]/35 text-[#d4beb4] hover:text-white cursor-pointer"
+                      >
+                        3 鬼 / 3 缺口
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyGhostPreset({ countA: 2, countB: 2, countC: 1 })}
+                        className="px-2 py-0.5 text-[11px] rounded-[2px] border bg-[#160d10] border-[#9a5c65]/35 text-[#d4beb4] hover:text-white cursor-pointer"
+                      >
+                        5 鬼 / 5 缺口
+                      </button>
+                    </>
+                  )}
+                  <span className="font-mono-num text-[#e5a446]">
+                    總計 {totalGhostsInMatch} 鬼 · {Math.max(MIN_TOTAL_GHOSTS, totalGhostsInMatch)} 缺口
+                  </span>
+                </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {(['A', 'B', 'C'] as const).map((gType) => {
@@ -1252,7 +1348,7 @@ export function TitleLobbyOverlay({
                           disabled={
                             !isHost ||
                             room.ghostConfig[key] <= 0 ||
-                            (lobbyPlayerGhosts === 0 && totalAiGhosts <= 1)
+                            totalGhostsInMatch <= MIN_TOTAL_GHOSTS
                           }
                           onClick={() => adjustGhost(key, -1)}
                           className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#1a1113] text-[#ede2cf] border border-[#8a5d58]/30 hover:bg-[#2d181c] disabled:opacity-30 cursor-pointer transition-colors"
@@ -1306,7 +1402,7 @@ export function TitleLobbyOverlay({
                   }}
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  {lobbyHumans === 0 ? '至少需 1 名倖存者' : '開始 5 分鐘對局'}
+                  {lobbyHumans === 0 ? '至少需 1 名調查員' : '開始 5 分鐘尋跡對局'}
                 </button>
               ) : (
                 <div className="text-sm text-[#c7b5a8]">等待房主開始遊戲…</div>
@@ -1321,13 +1417,13 @@ export function TitleLobbyOverlay({
         <div className="relative z-10 text-xs text-[#9c8c80] hud-text-shadow flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <span>WASD / 方向鍵 移動</span>
           <span aria-hidden="true">·</span>
-          <span>滑鼠移動視角</span>
+          <span>Space 跳躍</span>
           <span aria-hidden="true">·</span>
-          <span>Shift 衝刺</span>
+          <span>R / 右鍵 拍照取殘念</span>
+          <span aria-hidden="true">·</span>
+          <span>F 消解惡念缺口 / 機關</span>
           <span aria-hidden="true">·</span>
           <span>C / Z 潛行</span>
-          <span aria-hidden="true">·</span>
-          <span>F 互動機關 / 鬼魂狂暴</span>
           <span aria-hidden="true">·</span>
           <span>E / 1-3 使用道具（Q 捨棄）</span>
           <span aria-hidden="true">·</span>
