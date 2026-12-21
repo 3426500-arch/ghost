@@ -241,6 +241,107 @@ function broadcastToRoom(room: GameRoom, msg: ServerMessage): void {
   }
 }
 
+function isPlayerControllingGhost(match: GameMatchState | null, playerId: string): boolean {
+  if (!match) return false;
+  return match.ghosts.some((g) => g.controllerId === playerId);
+}
+
+function buildMatchStateForRecipient(match: GameMatchState, recipientId: string): GameMatchState {
+  if (!isPlayerControllingGhost(match, recipientId)) return match;
+  // Player-controlled ghosts must NEVER receive Malice Breach coordinates!
+  return {
+    ...match,
+    maliceBreaches: [],
+  };
+}
+
+function broadcastMatchStartedToRoom(room: GameRoom): void {
+  if (!room.match) return;
+  for (const m of room.members) {
+    const client = clientsById.get(m.id);
+    if (!client?.ws || client.ws.readyState !== WebSocket.OPEN) continue;
+    sendMsg(client.ws, {
+      type: 'match_started',
+      state: buildMatchStateForRecipient(room.match, m.id),
+    });
+  }
+}
+
+function sanitizeEventsForGhost(events: SimEvent[]): SimEvent[] {
+  if (events.length === 0) return events;
+  return events.map((ev) => {
+    if (ev.kind === 'breach_sealed') {
+      return {
+        kind: ev.kind,
+        playerId: ev.playerId,
+        playerName: ev.playerName,
+        sealedCount: ev.sealedCount,
+        totalBreaches: ev.totalBreaches,
+        timestamp: ev.timestamp,
+      };
+    }
+    return ev;
+  });
+}
+
+function broadcastSnapshotToRoom(room: GameRoom, allEvents: SimEvent[]): void {
+  if (!room.match) return;
+  const baseSnapshot = {
+    type: 'state_snapshot' as const,
+    timeRemaining: room.match.timeRemaining,
+    elapsed: room.match.elapsed,
+    phase: room.match.phase,
+    devFreezeGhosts: room.match.devFreezeGhosts,
+    maliceAmp: room.match.maliceAmp,
+    storyAct: room.match.storyAct,
+    players: room.match.players,
+    ghosts: room.match.ghosts,
+    items: room.match.items,
+    decoys: room.match.decoys,
+    traps: room.match.traps,
+    mistClouds: room.match.mistClouds,
+    droppedRemnants: room.match.droppedRemnants,
+    escapeRift: room.match.escapeRift,
+    interactableStates: room.match.interactables.map((p) => ({
+      id: p.id,
+      activeTimer: p.activeTimer,
+      cooldownTimer: p.cooldownTimer,
+    })),
+  };
+
+  let humanPayload: string | null = null;
+  let ghostPayload: string | null = null;
+
+  for (const m of room.members) {
+    const client = clientsById.get(m.id);
+    if (!client?.ws || client.ws.readyState !== WebSocket.OPEN) continue;
+    const isGhost = isPlayerControllingGhost(room.match, m.id);
+    try {
+      if (isGhost) {
+        if (!ghostPayload) {
+          ghostPayload = JSON.stringify({
+            ...baseSnapshot,
+            maliceBreaches: [],
+            events: sanitizeEventsForGhost(allEvents),
+          });
+        }
+        client.ws.send(ghostPayload);
+      } else {
+        if (!humanPayload) {
+          humanPayload = JSON.stringify({
+            ...baseSnapshot,
+            maliceBreaches: room.match.maliceBreaches,
+            events: allEvents,
+          });
+        }
+        client.ws.send(humanPayload);
+      }
+    } catch {
+      // Ignore socket write failures
+    }
+  }
+}
+
 function broadcastRoomListToLobbyViewers(): void {
   const msg: ServerMessage = { type: 'room_list', rooms: getRoomSummaries() };
   const payload = JSON.stringify(msg);
@@ -320,6 +421,44 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
 
   if (msg.type === 'ping') {
     sendMsg(client.ws, { type: 'pong', t: msg.t, serverTime: Date.now() });
+    return;
+  }
+
+  if (msg.type === 'sync_identity') {
+    const requestedUid = sanitizeUid(msg.uid);
+    const oldUid = client.uid;
+    if (requestedUid.length >= 6 && requestedUid !== oldUid) {
+      const occupant = clientsByUid.get(requestedUid);
+      if (!occupant || occupant.id === client.id) {
+        if (clientsByUid.get(oldUid) === client) {
+          clientsByUid.delete(oldUid);
+        }
+        client.uid = requestedUid;
+        clientsByUid.set(requestedUid, client);
+        notifySubscribersOfUid(oldUid);
+      }
+    }
+    if (msg.name) {
+      client.name = sanitizeName(msg.name);
+    }
+    knownUsersByUid.set(client.uid, { uid: client.uid, name: client.name });
+    if (client.roomCode) {
+      const room = rooms.get(client.roomCode);
+      if (room) {
+        const member = room.members.find((m) => m.id === client.id);
+        if (member) {
+          member.name = client.name;
+          broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
+        }
+      }
+    }
+    sendMsg(client.ws, {
+      type: 'welcome',
+      playerId: client.id,
+      sessionToken: client.sessionToken,
+      uid: client.uid,
+    });
+    notifySubscribersOfUid(client.uid);
     return;
   }
 
@@ -468,7 +607,10 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       if (room.match) {
         const mp = room.match.players.find((p) => p.id === client.id);
         if (mp) mp.connected = true;
-        sendMsg(client.ws, { type: 'match_started', state: room.match });
+        sendMsg(client.ws, {
+          type: 'match_started',
+          state: buildMatchStateForRecipient(room.match, client.id),
+        });
       }
       broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
       return;
@@ -544,9 +686,15 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     }
     const member = room.members.find((m) => m.id === client.id);
     if (!member) return;
-    const validRoles: PlayerRole[] = ['human', 'ghost_A', 'ghost_B', 'ghost_C'];
-    if (!validRoles.includes(msg.role)) return;
-    member.role = msg.role;
+    const rawRole = String(msg.role);
+    const normalizedRole: PlayerRole | null =
+      rawRole === 'human'
+        ? 'human'
+        : rawRole === 'ghost_P' || rawRole === 'ghost_A' || rawRole === 'ghost_B' || rawRole === 'ghost_C'
+          ? 'ghost_P'
+          : null;
+    if (!normalizedRole) return;
+    member.role = normalizedRole;
     const ghostMemberCount = room.members.filter((m) => m.role !== 'human').length;
     room.ghostConfig = sanitizeGhostConfig(room.ghostConfig, ghostMemberCount);
     broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
@@ -590,7 +738,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       ghostPlayers: ghostMembers.map((m) => ({
         id: m.id,
         name: m.name,
-        type: m.role.slice(6) as GhostType,
+        type: 'P' as GhostType,
       })),
       isSolo: false,
       devModeEnabled: room.devModeEnabled,
@@ -598,7 +746,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     room.lastTickTime = Date.now();
 
     broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
-    broadcastToRoom(room, { type: 'match_started', state: room.match });
+    broadcastMatchStartedToRoom(room);
     broadcastRoomListToLobbyViewers();
     for (const m of room.members) {
       const c = clientsById.get(m.id);
@@ -771,30 +919,7 @@ setInterval(() => {
     const allEvents = room.pendingEvents.length > 0 ? [...room.pendingEvents, ...events] : events;
     room.pendingEvents = [];
 
-    broadcastToRoom(room, {
-      type: 'state_snapshot',
-      timeRemaining: room.match.timeRemaining,
-      elapsed: room.match.elapsed,
-      phase: room.match.phase,
-      devFreezeGhosts: room.match.devFreezeGhosts,
-      maliceAmp: room.match.maliceAmp,
-      storyAct: room.match.storyAct,
-      players: room.match.players,
-      ghosts: room.match.ghosts,
-      items: room.match.items,
-      decoys: room.match.decoys,
-      traps: room.match.traps,
-      mistClouds: room.match.mistClouds,
-      maliceBreaches: room.match.maliceBreaches,
-      droppedRemnants: room.match.droppedRemnants,
-      escapeRift: room.match.escapeRift,
-      interactableStates: room.match.interactables.map((p) => ({
-        id: p.id,
-        activeTimer: p.activeTimer,
-        cooldownTimer: p.cooldownTimer,
-      })),
-      events: allEvents,
-    });
+    broadcastSnapshotToRoom(room, allEvents);
 
     if (room.match.phase !== 'playing') {
       broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
@@ -897,7 +1022,10 @@ async function startServer() {
                   if (room.match) {
                     const mp = room.match.players.find((p) => p.id === existing.id);
                     if (mp) mp.connected = true;
-                    sendMsg(ws, { type: 'match_started', state: room.match });
+                    sendMsg(ws, {
+                      type: 'match_started',
+                      state: buildMatchStateForRecipient(room.match, existing.id),
+                    });
                   }
                   broadcastToRoom(room, { type: 'room_updated', room: serializeRoomInfo(room) });
                 } else {

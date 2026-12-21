@@ -7,9 +7,11 @@ import {
   GHOST_C_BERSERK_DURATION,
   GHOST_C_DECISION_INTERVAL,
   GHOST_CATCH_COOLDOWN,
+  ITEM_RESPAWN_TIME,
   MATCH_DURATION_SECONDS,
   MIN_TOTAL_GHOSTS,
   STAMINA_EXHAUST_RECOVERY_DELAY,
+  activateGhostAbility,
   activateInteractableProp,
   activatePlayerItem,
   applyDevCommand,
@@ -946,3 +948,158 @@ test('Exhausted stamina requires stopping continuously for 2 seconds before reco
   assert.equal(p.staminaExhausted, false);
   assert.ok(p.stamina > 0, `Stamina should start recovering after 2s stopped (got ${p.stamina})`);
 });
+
+test('Picked-up map items respawn after 30s at a valid random clear location', () => {
+  assert.equal(ITEM_RESPAWN_TIME, 30.0);
+  const state = createMatchState({
+    seed: 777,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
+    players: [{ id: 'p1', name: 'Collector', colorIndex: 0 }],
+  });
+  // Freeze ghosts so the stationary collector stays alive across the 30s respawn window
+  state.devFreezeGhosts = true;
+  for (const g of state.ghosts) {
+    g.x = 30;
+    g.z = 30;
+  }
+
+  const targetItem = state.items[0];
+  assert.ok(targetItem && targetItem.active);
+  const origX = targetItem.x;
+  const origZ = targetItem.z;
+
+  // Move player onto item to pick it up
+  const p = state.players[0];
+  p.x = origX;
+  p.y = targetItem.y;
+  p.z = origZ;
+
+  let t = 1000;
+  const pickupEvents = stepMatchSimulation(state, { p1: idleInput() }, 0.1, () => 0.42, t);
+  assert.ok(pickupEvents.some((e) => e.kind === 'pickup' && e.playerId === 'p1'));
+  assert.equal(targetItem.active, false);
+  assert.equal(p.itemsPicked, 1);
+  assert.ok(targetItem.respawnTimer > 29.0 && targetItem.respawnTimer <= ITEM_RESPAWN_TIME);
+
+  // Move player away and advance 29s — item should still be inactive
+  p.x = 0;
+  p.y = 0;
+  p.z = 0;
+  for (let i = 0; i < 290; i++) {
+    t += 100;
+    stepMatchSimulation(state, { p1: idleInput() }, 0.1, () => 0.37, t);
+  }
+  assert.equal(targetItem.active, false, 'Item must not respawn before 30s elapses');
+
+  // Advance another 1.5s — item must respawn at a clear spot
+  let rngTick = 0.13;
+  const deterministicRng = () => {
+    rngTick = (rngTick * 1.6180339 + 0.27) % 1;
+    return rngTick;
+  };
+  for (let i = 0; i < 15; i++) {
+    t += 100;
+    stepMatchSimulation(state, { p1: idleInput() }, 0.1, deterministicRng, t);
+  }
+  assert.equal(targetItem.active, true, 'Item should respawn after 30s');
+  assert.equal(targetItem.respawnTimer, 0);
+  assert.ok(
+    Math.hypot(targetItem.x - origX, targetItem.z - origZ) > 0.5,
+    'Respawned item should relocate to a new random point',
+  );
+});
+
+test('Player-exclusive Ghost P has no special ability, can be photographed once, and tracks telemetry', () => {
+  const state = createMatchState({
+    seed: 888,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 1, countC: 0 },
+    players: [{ id: 'h1', name: 'Investigator', colorIndex: 0 }],
+    ghostPlayers: [{ id: 'gp1', name: 'WandererGhost', type: 'P' }],
+  });
+
+  const ghostP = state.ghosts.find((g) => g.controllerId === 'gp1');
+  assert.ok(ghostP, 'Expected player-controlled Ghost P to spawn');
+  assert.equal(ghostP.type, 'P');
+  assert.notEqual(ghostP.state, 'phasing');
+  assert.equal(ghostP.berserk, false);
+
+  // Ghost P has no special ability
+  const abilityEvents = activateGhostAbility(state, 'gp1', 2000);
+  assert.equal(abilityEvents.length, 0);
+  assert.equal(ghostP.berserk, false);
+  assert.notEqual(ghostP.state, 'phasing');
+
+  // Place investigator facing Ghost P within photo range
+  const human = state.players[0];
+  human.x = 0;
+  human.y = 0;
+  human.z = 6;
+  human.yaw = 0; // Looking toward -Z
+  ghostP.x = 0;
+  ghostP.y = 0;
+  ghostP.z = 0;
+
+  // Move other AI ghosts far away
+  for (const g of state.ghosts) {
+    if (g.id !== ghostP.id) {
+      g.x = 32;
+      g.z = 32;
+    }
+  }
+
+  // First photo succeeds and yields 1 Remnant
+  const photoEv1 = photographGhost(state, 'h1', 3000);
+  assert.ok(photoEv1.some((e) => e.kind === 'ghost_photographed' && e.ghostId === ghostP.id));
+  assert.equal(ghostP.photographed, true);
+  assert.equal(human.remnants, 1);
+  assert.equal(human.photosTaken, 1);
+
+  // Reset cooldown and attempt second photo on same Ghost P — must fail with already_photographed
+  human.photoCooldown = 0;
+  const photoEv2 = photographGhost(state, 'h1', 4000);
+  assert.ok(photoEv2.some((e) => e.kind === 'photo_failed' && e.reason === 'already_photographed'));
+
+  // Clear ghost stun and step simulation with Ghost P moving near investigator
+  ghostP.stunTimer = 0;
+  ghostP.x = 0;
+  ghostP.z = 0;
+  human.x = 0;
+  human.z = 10;
+  human.inventory = ['speed', 'stealth'];
+
+  // Use speed item to test itemUsageBreakdown and itemsUsed
+  const useEv = activatePlayerItem(state, 'h1', 0, 5000);
+  assert.ok(useEv.some((e) => e.kind === 'item_used' && e.itemType === 'speed'));
+  assert.equal(human.itemsUsed, 1);
+  assert.equal(human.itemUsageBreakdown.speed, 1);
+
+  // Step 1 second of gameplay with both moving within chase range (10m < 14m)
+  let t = 5100;
+  for (let i = 0; i < 10; i++) {
+    t += 100;
+    stepMatchSimulation(
+      state,
+      {
+        h1: walkForwardInput(Math.PI), // Moving south away from ghost
+        gp1: walkForwardInput(Math.PI), // Ghost moving south toward human
+      },
+      0.1,
+      () => 0.5,
+      t,
+    );
+  }
+  assert.ok(human.survivalTime >= 0.9, `Expected survivalTime >= 0.9s (got ${human.survivalTime})`);
+  assert.ok(human.chasedTime > 0, `Expected chasedTime > 0s while ghost is nearby (got ${human.chasedTime})`);
+  assert.ok(human.distanceTraveled > 1, `Expected human distanceTraveled > 1m (got ${human.distanceTraveled})`);
+  assert.ok(
+    (ghostP.huntingTime ?? 0) > 0,
+    `Expected Ghost P huntingTime > 0s (got ${ghostP.huntingTime})`,
+  );
+  assert.ok(
+    (ghostP.distanceTraveled ?? 0) > 1,
+    `Expected Ghost P distanceTraveled > 1m (got ${ghostP.distanceTraveled})`,
+  );
+});
+

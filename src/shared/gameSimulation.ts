@@ -91,7 +91,7 @@ export const GHOST_C_BERSERK_DURATION = 10.0;
 
 // Item constants
 export const ITEM_PICKUP_RADIUS = 1.4;
-export const ITEM_RESPAWN_TIME = 18.0;
+export const ITEM_RESPAWN_TIME = 30.0;
 export const SPEED_ITEM_DURATION = 6.0;
 export const STEALTH_ITEM_DURATION = 7.0;
 export const FLASH_ITEM_RADIUS = 15.0;
@@ -137,6 +137,7 @@ const ITEM_POOL: ItemType[] = [
 export const MAX_AI_GHOST_PER_TYPE = 6;
 export const GHOST_PLAYER_A_SPEED = 7.2;
 export const GHOST_PLAYER_B_SPEED = 6.9;
+export const GHOST_PLAYER_P_SPEED = 6.9;
 export const GHOST_PLAYER_C_DRIFT_SPEED = 5.4;
 export const GHOST_PLAYER_C_BERSERK_SPEED = 8.4;
 export const GHOST_C_ABILITY_COOLDOWN = 12.0;
@@ -234,6 +235,12 @@ export function createMatchState(params: {
       photosTaken: 0,
       breachesSealed: 0,
       itemsUsed: 0,
+      itemsPicked: 0,
+      itemUsageBreakdown: {},
+      survivalTime: 0,
+      chasedTime: 0,
+      propsActivated: 0,
+      distanceTraveled: 0,
       timesCaught: 0,
       sabotagedCount: 0,
       lastInputSeq: 0,
@@ -263,7 +270,14 @@ export function createMatchState(params: {
       y: 0,
       z: clearPos.z,
       yaw: Math.atan2(clearPos.x, clearPos.z), // facing inward toward plaza
-      state: gp.type === 'A' ? 'listening' : gp.type === 'B' ? 'chasing' : 'phase_wander',
+      state:
+        gp.type === 'P'
+          ? 'wandering'
+          : gp.type === 'A'
+            ? 'listening'
+            : gp.type === 'B'
+              ? 'chasing'
+              : 'phase_wander',
       targetId: null,
       catchCooldown: 0,
       stunTimer: 0,
@@ -289,6 +303,8 @@ export function createMatchState(params: {
       teleportSeq: 0,
       abilityCooldown: 0,
       caughtCount: 0,
+      huntingTime: 0,
+      distanceTraveled: 0,
     });
   }
 
@@ -327,6 +343,8 @@ export function createMatchState(params: {
       controllerId: null,
       controllerName: null,
       caughtCount: 0,
+      huntingTime: 0,
+      distanceTraveled: 0,
     });
   });
 
@@ -584,6 +602,8 @@ export function activatePlayerItem(
     ? player.inventory[slotIndex]
     : player.inventory.splice(slotIndex, 1)[0];
   player.itemsUsed += 1;
+  if (!player.itemUsageBreakdown) player.itemUsageBreakdown = {};
+  player.itemUsageBreakdown[itemType] = (player.itemUsageBreakdown[itemType] ?? 0) + 1;
 
   if (itemType === 'speed') {
     player.speedBoostTimer = SPEED_ITEM_DURATION;
@@ -1016,6 +1036,8 @@ export function activateInteractableProp(
     });
   }
 
+  player.propsActivated = (player.propsActivated ?? 0) + 1;
+
   events.push({
     kind: 'prop_activated',
     playerId: player.id,
@@ -1172,7 +1194,7 @@ export function stepSinglePlayerMotion(
     | 'makingNoise'
     | 'devFlyMode'
     | 'devSuperSpeed'
-  >,
+  > & { distanceTraveled?: number },
   inp: PlayerInput | undefined,
   dt: number,
   effectiveObstacles: Obstacle[],
@@ -1322,6 +1344,10 @@ export function stepSinglePlayerMotion(
     }
   }
 
+  const horizDist = Math.hypot(player.x - prevX, player.z - prevZ);
+  if (typeof player.distanceTraveled === 'number' && horizDist > 0.0001) {
+    player.distanceTraveled += horizDist;
+  }
   const movedDist = Math.hypot(player.x - prevX, player.z - prevZ, (player.y ?? 0) - prevY);
   player.isMoving = movedDist > 0.004;
   player.isSprinting = wantsSprint && player.isMoving;
@@ -1339,7 +1365,7 @@ export function stepSingleGhostMotion(
   ghost: Pick<
     GhostState,
     'type' | 'x' | 'y' | 'z' | 'yaw' | 'pitch' | 'berserk' | 'catchCooldown' | 'stunTimer' | 'slowTimer' | 'state'
-  >,
+  > & { distanceTraveled?: number },
   inp: PlayerInput | undefined,
   dt: number,
   effectiveObstacles: Obstacle[],
@@ -1364,19 +1390,25 @@ export function stepSingleGhostMotion(
   const inputMag = Math.hypot(moveFwd, moveRight);
   const canPhase = ghost.type === 'C' && !ghost.berserk;
 
-  let baseSpeed = GHOST_PLAYER_A_SPEED;
-  if (ghost.type === 'B') baseSpeed = GHOST_PLAYER_B_SPEED;
+  let baseSpeed = GHOST_PLAYER_P_SPEED;
+  if (ghost.type === 'A') baseSpeed = GHOST_PLAYER_A_SPEED;
+  else if (ghost.type === 'B') baseSpeed = GHOST_PLAYER_B_SPEED;
   else if (ghost.type === 'C') baseSpeed = ghost.berserk ? GHOST_PLAYER_C_BERSERK_SPEED : GHOST_PLAYER_C_DRIFT_SPEED;
+  else if (ghost.type === 'P') baseSpeed = GHOST_PLAYER_P_SPEED;
 
   baseSpeed *= 1 + (maliceAmp - 1) * 0.6;
   if (ghost.slowTimer > 0) baseSpeed *= GHOST_SLOW_MULT;
 
   if (ghost.type === 'C') {
     ghost.state = ghost.berserk ? 'berserk' : 'phase_wander';
+  } else if (ghost.type === 'P') {
+    ghost.state = inputMag > 0.05 ? 'chasing' : 'wandering';
   } else {
     ghost.state = inputMag > 0.05 ? 'chasing' : ghost.type === 'A' ? 'listening' : 'wandering';
   }
 
+  const prevX = ghost.x;
+  const prevZ = ghost.z;
   const prevY = ghost.y ?? 0;
   if (inputMag > 0.05) {
     const nf = moveFwd / inputMag;
@@ -1397,6 +1429,10 @@ export function stepSingleGhostMotion(
     ghost.x = next.x;
     ghost.z = next.z;
     ghost.y = getElevationAt(ghost.x, ghost.z, prevY, mapId);
+    const moved = Math.hypot(ghost.x - prevX, ghost.z - prevZ);
+    if (typeof ghost.distanceTraveled === 'number' && moved > 0.0001) {
+      ghost.distanceTraveled += moved;
+    }
   }
 }
 
@@ -1410,6 +1446,7 @@ export function activateGhostAbility(
   if (state.phase !== 'playing') return events;
   const ghost = state.ghosts.find((g) => g.controllerId === controllerId);
   if (!ghost) return events;
+  // Player-exclusive 4th ghost ('P') has no special abilities
   if (ghost.type !== 'C') return events;
   if (ghost.berserk || ghost.catchCooldown > 0 || ghost.stunTimer > 0) return events;
   if ((ghost.abilityCooldown ?? 0) > 0) return events;
@@ -1622,6 +1659,8 @@ export function stepMatchSimulation(
       continue;
     }
 
+    player.survivalTime = (player.survivalTime ?? 0) + clampedDt;
+
     if (!skipMotionPlayerIds?.has(player.id)) {
       stepSinglePlayerMotion(player, inputs[player.id], clampedDt, effectiveObstacles, state.mapId);
     }
@@ -1656,6 +1695,7 @@ export function stepMatchSimulation(
           item.active = false;
           item.respawnTimer = ITEM_RESPAWN_TIME;
           player.inventory.push(item.type);
+          player.itemsPicked = (player.itemsPicked ?? 0) + 1;
           events.push({
             kind: 'pickup',
             playerId: player.id,
@@ -1671,18 +1711,21 @@ export function stepMatchSimulation(
     }
   }
 
-  // 4. Respawn inactive items
+  // 4. Respawn picked-up items after ~30 seconds at a random clear point with a newly rolled type
   for (const item of state.items) {
     if (!item.active) {
       item.respawnTimer -= clampedDt;
       if (item.respawnTimer <= 0) {
-        // Keep mansion upstairs items respawning in place; respawn ground items across map
-        if ((item.y ?? 0) <= 0.5) {
-          const pos = findRandomClearPoint(state.obstacles, rng, 0.7, [], state.mapId);
-          item.x = pos.x;
-          item.y = 0;
-          item.z = pos.z;
-        }
+        const respawnAvoid: Array<{ x: number; z: number; minDist: number }> = [
+          ...state.players.filter((p) => p.alive).map((p) => ({ x: p.x, z: p.z, minDist: 8.0 })),
+          ...state.items
+            .filter((it) => it.active && it.id !== item.id && (it.y ?? 0) <= 0.5)
+            .map((it) => ({ x: it.x, z: it.z, minDist: 8.0 })),
+        ];
+        const pos = findRandomClearPoint(state.obstacles, rng, 0.7, respawnAvoid, state.mapId);
+        item.x = pos.x;
+        item.y = 0;
+        item.z = pos.z;
         item.type = ITEM_POOL[Math.floor(rng() * ITEM_POOL.length)];
         item.active = true;
         item.respawnTimer = 0;
@@ -1750,6 +1793,8 @@ export function stepMatchSimulation(
       updateGhostA(ghost, alivePlayers, state, clampedDt, effectiveObstacles);
     } else if (ghost.type === 'B') {
       updateGhostB(ghost, alivePlayers, state, clampedDt, rng, effectiveObstacles);
+    } else if (ghost.type === 'P') {
+      updateGhostP(ghost, alivePlayers, state, clampedDt, rng, effectiveObstacles);
     } else {
       updateGhostC(ghost, alivePlayers, state, clampedDt, rng, events, now, effectiveObstacles);
     }
@@ -1854,10 +1899,67 @@ export function stepMatchSimulation(
     }
   }
 
+  // 6B. Accumulate chase telemetry (chasedTime for investigators, huntingTime for player-controlled ghosts)
+  for (const player of alivePlayers) {
+    if (!player.alive) continue;
+    let isBeingChased = false;
+    for (const g of state.ghosts) {
+      if (g.catchCooldown > 0 || g.stunTimer > 0) continue;
+      if ((g.type === 'A' || g.type === 'B') && g.state === 'chasing' && g.targetId === player.id) {
+        isBeingChased = true;
+        break;
+      }
+      if (g.type === 'C' && g.berserk && g.targetId === player.id) {
+        isBeingChased = true;
+        break;
+      }
+      if (g.type === 'P') {
+        const dy = Math.abs((g.y ?? 0) - (player.y ?? 0));
+        if (dy <= 2.8) {
+          const dist = Math.hypot(g.x - player.x, g.z - player.z);
+          if (
+            dist <= 7.0 ||
+            (dist <= 16.0 &&
+              hasLineOfSight(
+                g.x,
+                g.z,
+                player.x,
+                player.z,
+                effectiveObstacles,
+                getFloorIndex(g.y ?? 0, state.mapId),
+                state.mapId,
+              ))
+          ) {
+            isBeingChased = true;
+            break;
+          }
+        }
+      }
+    }
+    if (isBeingChased) {
+      player.chasedTime = (player.chasedTime ?? 0) + clampedDt;
+    }
+  }
+
+  for (const g of state.ghosts) {
+    if (!g.controllerId || g.catchCooldown > 0 || g.stunTimer > 0) continue;
+    const huntingSomeone = alivePlayers.some(
+      (p) =>
+        p.alive &&
+        Math.abs((p.y ?? 0) - (g.y ?? 0)) <= 2.8 &&
+        Math.hypot(p.x - g.x, p.z - g.z) <= 16.0,
+    );
+    if (huntingSomeone) {
+      g.huntingTime = (g.huntingTime ?? 0) + clampedDt;
+    }
+  }
+
   // 7. Check Match Win / Loss conditions
   //    - Act 4 Escape Rift Victory: all Malice Breaches sealed AND any surviving investigator reaches Central Rift
   //    - Defeat (Eliminated): all investigators eliminated
   //    - Defeat (Timeout): 5:00 runs out before completing all Malice Breaches & escaping!
+  const sealedSummary = breaches.filter((b) => b.sealed).length;
+  const totalSummary = breaches.length;
   const anyAlive = state.players.some((p) => p.alive);
   if (state.escapeRift?.active) {
     const escaped = state.players.some(
@@ -1868,17 +1970,37 @@ export function stepMatchSimulation(
     );
     if (escaped) {
       state.phase = 'victory';
-      events.push({ kind: 'match_end', outcome: 'victory', timestamp: now });
+      events.push({
+        kind: 'match_end',
+        outcome: 'victory',
+        sealedCount: sealedSummary,
+        totalBreaches: totalSummary,
+        timestamp: now,
+      });
       return events;
     }
   }
 
   if (!anyAlive && state.players.length > 0) {
     state.phase = 'defeat';
-    events.push({ kind: 'match_end', outcome: 'defeat', defeatReason: 'eliminated', timestamp: now });
+    events.push({
+      kind: 'match_end',
+      outcome: 'defeat',
+      defeatReason: 'eliminated',
+      sealedCount: sealedSummary,
+      totalBreaches: totalSummary,
+      timestamp: now,
+    });
   } else if (state.timeRemaining <= 0) {
     state.phase = 'defeat';
-    events.push({ kind: 'match_end', outcome: 'defeat', defeatReason: 'timeout', timestamp: now });
+    events.push({
+      kind: 'match_end',
+      outcome: 'defeat',
+      defeatReason: 'timeout',
+      sealedCount: sealedSummary,
+      totalBreaches: totalSummary,
+      timestamp: now,
+    });
   }
 
   return events;
@@ -2238,6 +2360,89 @@ function updateGhostC(
     dt,
     effectiveObstacles,
     true, // CAN pass through walls in normal state!
+    state.mapId,
+  );
+}
+
+/**
+ * 異度遊魂 (Ghost P) 斷線接管備援：無特殊能力，僅以標準速度隨機遊蕩並追逐近距離無遮蔽玩家。
+ */
+function updateGhostP(
+  ghost: GhostState,
+  alivePlayers: PlayerState[],
+  state: GameMatchState,
+  dt: number,
+  rng: () => number,
+  effectiveObstacles: Obstacle[],
+): void {
+  const slowMult = ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1;
+  let nearest: PlayerState | null = null;
+  let nearestDist = 14.0;
+  for (const p of alivePlayers) {
+    if (!p.alive || p.stealthTimer > 0) continue;
+    if (Math.abs((p.y ?? 0) - (ghost.y ?? 0)) > 2.8) continue;
+    const d = Math.hypot(p.x - ghost.x, p.z - ghost.z);
+    if (
+      d < nearestDist &&
+      hasLineOfSight(
+        ghost.x,
+        ghost.z,
+        p.x,
+        p.z,
+        effectiveObstacles,
+        getFloorIndex(ghost.y ?? 0, state.mapId),
+        state.mapId,
+      )
+    ) {
+      nearestDist = d;
+      nearest = p;
+    }
+  }
+
+  if (nearest) {
+    ghost.state = 'chasing';
+    ghost.targetId = nearest.id;
+    moveGhostWithObstacles(
+      ghost,
+      nearest.x,
+      nearest.z,
+      GHOST_PLAYER_P_SPEED * slowMult,
+      dt,
+      effectiveObstacles,
+      false,
+      state.mapId,
+    );
+    return;
+  }
+
+  ghost.state = 'wandering';
+  ghost.targetId = null;
+  const distToWp = Math.hypot(ghost.waypointX - ghost.x, ghost.waypointZ - ghost.z);
+  ghost.stuckTimer += dt;
+  if (ghost.stuckTimer >= 2.0) {
+    const moved = Math.hypot(ghost.x - ghost.lastCheckX, ghost.z - ghost.lastCheckZ);
+    ghost.lastCheckX = ghost.x;
+    ghost.lastCheckZ = ghost.z;
+    ghost.stuckTimer = 0;
+    if (moved < 1.0) {
+      const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
+      ghost.waypointX = wp.x;
+      ghost.waypointZ = wp.z;
+    }
+  }
+  if (distToWp < 2.2) {
+    const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
+    ghost.waypointX = wp.x;
+    ghost.waypointZ = wp.z;
+  }
+  moveGhostWithObstacles(
+    ghost,
+    ghost.waypointX,
+    ghost.waypointZ,
+    GHOST_B_WANDER_SPEED * slowMult,
+    dt,
+    effectiveObstacles,
+    false,
     state.mapId,
   );
 }

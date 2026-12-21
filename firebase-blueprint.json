@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Permanent player account profile storing fixed friend UID, nickname, friend list, and lifetime career statistics.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerUid": {
+          "type": "string",
+          "description": "Permanent 6-10 character in-game friend code UID.",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player in-game display nickname.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Account email address (strictly owner-only private PII).",
+          "maxLength": 120
+        },
+        "friends": {
+          "type": "array",
+          "description": "Saved friend list entries (max 60)."
+        },
+        "careerStats": {
+          "type": "object",
+          "description": "Cumulative career match statistics across all versions."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "playerUid",
+        "displayName",
+        "email",
+        "friends",
+        "careerStats",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Immutable post-match settlement record saved to the player's account history.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mapId": {
+          "type": "string",
+          "enum": ["factory", "ancient_village"],
+          "description": "Map played in the match."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["solo", "multi"],
+          "description": "Solo simulation or multiplayer match."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["human", "ghost_P"],
+          "description": "Role played in the match."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["victory", "defeat"],
+          "description": "Human faction match outcome."
+        },
+        "iWon": {
+          "type": "boolean",
+          "description": "Whether this player's faction won."
+        },
+        "elapsed": {
+          "type": "number",
+          "description": "Total match duration in seconds."
+        },
+        "survivalTime": {
+          "type": "number",
+          "description": "Total seconds player remained alive."
+        },
+        "chasedTime": {
+          "type": "number",
+          "description": "Total seconds player was chased by ghosts (or actively hunting as ghost)."
+        },
+        "itemsUsed": {
+          "type": "integer",
+          "description": "Total items used during the match."
+        },
+        "itemsPicked": {
+          "type": "integer",
+          "description": "Total items picked up during the match."
+        },
+        "photosTaken": {
+          "type": "integer",
+          "description": "Total ghost photographs captured."
+        },
+        "breachesSealed": {
+          "type": "integer",
+          "description": "Total malice breaches sealed by this player."
+        },
+        "totalBreaches": {
+          "type": "integer",
+          "description": "Total malice breaches in the match."
+        },
+        "timesCaught": {
+          "type": "integer",
+          "description": "Total times caught by ghosts."
+        },
+        "propsActivated": {
+          "type": "integer",
+          "description": "Total terrain props activated."
+        },
+        "distanceTraveled": {
+          "type": "number",
+          "description": "Total distance traveled in meters."
+        },
+        "ghostCaptures": {
+          "type": "integer",
+          "description": "Total investigators caught when playing as ghost."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when record was saved."
+        }
+      },
+      "required": [
+        "userId",
+        "mapId",
+        "mode",
+        "role",
+        "outcome",
+        "iWon",
+        "elapsed",
+        "survivalTime",
+        "chasedTime",
+        "itemsUsed",
+        "itemsPicked",
+        "photosTaken",
+        "breachesSealed",
+        "totalBreaches",
+        "timesCaught",
+        "propsActivated",
+        "distanceTraveled",
+        "ghostCaptures",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only permanent player profile, fixed friend UID, friends list, and cumulative career stats."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "Owner-only immutable match settlement history records."
+    }
+  }
+}

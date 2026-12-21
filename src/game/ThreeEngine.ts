@@ -368,8 +368,8 @@ export class ThreeGameEngine {
     this.scene.add(this.bellLight);
 
     this.renderer.autoClear = false;
-    // Handheld omnidirectional warm lantern (survivors) + SpotLight (reserved for ghost players)
-    this.playerLanternLight = new THREE.PointLight(0xffbe6f, 38, 28, 1.25);
+    // Handheld omnidirectional warm lantern centered on player with physical outward decay
+    this.playerLanternLight = new THREE.PointLight(0xffc980, 74, 52, 1.65);
     this.playerLanternLight.position.set(0, 2, 14);
     this.scene.add(this.playerLanternLight);
 
@@ -794,12 +794,19 @@ export class ThreeGameEngine {
       this.localAlive = true;
       this.localEyeY = 1.88;
       // Distinct eerie ghost hunt lighting
-      const gColor = myGhost.type === 'A' ? 0xc4b5fd : myGhost.type === 'B' ? 0xfda4af : 0x5eead4;
+      const gColor =
+        myGhost.type === 'P'
+          ? 0xcbd5e1
+          : myGhost.type === 'A'
+            ? 0xc4b5fd
+            : myGhost.type === 'B'
+              ? 0xfda4af
+              : 0x5eead4;
       this.playerFlashlight.color.setHex(gColor);
       this.playerLanternLight.color.setHex(gColor);
     } else if (me) {
       this.playerFlashlight.color.setHex(0xffe9c4);
-      this.playerLanternLight.color.setHex(0xffb566);
+      this.playerLanternLight.color.setHex(0xffc980);
       this.localX = me.x;
       this.localY = me.y ?? 0;
       this.localZ = me.z;
@@ -873,13 +880,8 @@ export class ThreeGameEngine {
         .copy(this.playerFlashlight.position)
         .addScaledVector(this._lookDir, 12);
     } else {
-      const sinY = Math.sin(this.localYaw);
-      const cosY = Math.cos(this.localYaw);
-      this.playerLanternLight.position.set(
-        this.localX + cosY * 0.42 - sinY * 0.36,
-        camY - 0.14,
-        this.localZ - sinY * 0.42 - cosY * 0.36,
-      );
+      // Lantern light centered directly on the player, radiating outward with smooth distance falloff
+      this.playerLanternLight.position.set(this.localX, camY - 0.05, this.localZ);
       this.playerFlashlight.intensity = 0;
     }
     this.renderFrame();
@@ -1216,19 +1218,21 @@ export class ThreeGameEngine {
       }
     }
 
-    // Sync Malice Breaches (惡念缺口) — sealed breaches disappear cleanly once resolved
+    // Sync Malice Breaches (惡念缺口) — player-controlled ghosts NEVER see Malice Breaches!
     const activeBreachIds = new Set<string>();
-    for (const b of this.serverBreaches) {
-      if (b.sealed) continue;
-      activeBreachIds.add(b.id);
-      let mesh = this.breachMeshes.get(b.id);
-      if (!mesh) {
-        mesh = createMaliceBreachMesh();
-        mesh.position.set(b.x, b.y, b.z);
-        this.scene.add(mesh);
-        this.breachMeshes.set(b.id, mesh);
+    if (!this.localIsGhost) {
+      for (const b of this.serverBreaches) {
+        if (b.sealed) continue;
+        activeBreachIds.add(b.id);
+        let mesh = this.breachMeshes.get(b.id);
+        if (!mesh) {
+          mesh = createMaliceBreachMesh();
+          mesh.position.set(b.x, b.y, b.z);
+          this.scene.add(mesh);
+          this.breachMeshes.set(b.id, mesh);
+        }
+        mesh.userData.sealed = false;
       }
-      mesh.userData.sealed = false;
     }
     for (const [id, mesh] of this.breachMeshes.entries()) {
       if (!activeBreachIds.has(id)) {
@@ -1788,14 +1792,8 @@ export class ThreeGameEngine {
           .copy(this.playerFlashlight.position)
           .addScaledVector(this._lookDir, 12);
       } else {
-        // Omnidirectional handheld lantern held in the player's right hand (forward-right offset)
-        const sinY = Math.sin(this.localYaw + shakeYaw);
-        const cosY = Math.cos(this.localYaw + shakeYaw);
-        this.playerLanternLight.position.set(
-          this.localX + cosY * 0.42 - sinY * 0.36,
-          camY - 0.14,
-          this.localZ - sinY * 0.42 - cosY * 0.36,
-        );
+        // Omnidirectional handheld lantern centered on the player, brightness decaying smoothly outward
+        this.playerLanternLight.position.set(this.localX, camY - 0.05, this.localZ);
       }
     } else {
       // Spectator mode: smoothly orbit above a surviving teammate (or central hall)
@@ -2071,6 +2069,8 @@ export class ThreeGameEngine {
           if (rig.berserkHorns) rig.berserkHorns.visible = false;
           rig.coreMesh.rotation.y += dt * 1.4;
         }
+      } else if (rig.type === 'P') {
+        rig.coreMesh.rotation.y += dt * 1.6;
       }
     }
 
@@ -2282,22 +2282,24 @@ export class ThreeGameEngine {
       this.lanternFactor = THREE.MathUtils.damp(this.lanternFactor, desiredFactor, dampRate, dt);
 
       const norm = THREE.MathUtils.clamp((this.lanternFactor - 0.34) / 0.66, 0, 1);
-      const minInt = villageOutdoor ? 14.0 : 15.0;
-      const maxInt = villageOutdoor ? 34.0 : 38.0;
-      const minDist = villageOutdoor ? 15.0 : 13.5;
-      const maxDist = villageOutdoor ? 31.0 : 28.0;
+      // Expanded, brighter player-centered lantern with smooth physical outward attenuation (decay = 1.65)
+      const minInt = villageOutdoor ? 38.0 : 40.0;
+      const maxInt = villageOutdoor ? 74.0 : 80.0;
+      const minDist = villageOutdoor ? 32.0 : 28.0;
+      const maxDist = villageOutdoor ? 56.0 : 50.0;
 
-      this.playerLanternLight.intensity = THREE.MathUtils.lerp(minInt, maxInt, norm) + flashBoost * 95;
-      this.playerLanternLight.distance = THREE.MathUtils.lerp(minDist, maxDist, norm) + flashBoost * 14;
-      this.playerLanternLight.color.setHex(norm < 0.35 ? 0xf59e42 : 0xffc478);
+      this.playerLanternLight.decay = 1.65;
+      this.playerLanternLight.intensity = THREE.MathUtils.lerp(minInt, maxInt, norm) + flashBoost * 105;
+      this.playerLanternLight.distance = THREE.MathUtils.lerp(minDist, maxDist, norm) + flashBoost * 16;
+      this.playerLanternLight.color.setHex(norm < 0.35 ? 0xf8b058 : 0xffd08c);
 
-      // Modulate fog density with lantern brightness so nearby remains visible & distant stays dim
+      // Calibrated fog density so center illumination is bright & wide while tapering naturally into darkness
       const flyClear = villageOutdoor && this.localMotion.devFlyMode && this.localY > 4;
-      const brightFog = flyClear ? 0.011 : villageOutdoor ? 0.023 : 0.032;
-      const dimFog = flyClear ? 0.016 : villageOutdoor ? 0.041 : 0.053;
+      const brightFog = flyClear ? 0.009 : villageOutdoor ? 0.015 : 0.020;
+      const dimFog = flyClear ? 0.014 : villageOutdoor ? 0.027 : 0.035;
       let targetFogDensity = THREE.MathUtils.lerp(dimFog, brightFog, norm);
-      if (berserk) targetFogDensity += 0.008;
-      else if (danger < 12) targetFogDensity += 0.005;
+      if (berserk) targetFogDensity += 0.007;
+      else if (danger < 12) targetFogDensity += 0.004;
       this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFogDensity, 4.5, dt);
 
       // Animate right-hand handheld lantern viewmodel (sway, walk bob, pendulum inertia, flame sync)

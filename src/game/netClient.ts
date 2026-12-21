@@ -297,6 +297,12 @@ export class NetClient {
     this.send({ type: 'update_name', name });
   }
 
+  public syncIdentity(uid: string, name: string): void {
+    this.playerUid = uid;
+    this.playerName = name;
+    this.send({ type: 'sync_identity', uid, name });
+  }
+
   public queryFriends(uids: string[]): void {
     this.send({ type: 'query_friends', uids });
   }

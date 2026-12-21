@@ -404,33 +404,35 @@ export function GameHud({
         ctx.fillRect(pt.rx - 2, pt.ry - 2, 4, 4);
       }
 
-      // Malice Breaches (crimson pulsing diamond inside range, directional rim pip when distant!)
-      const pulse = 0.65 + 0.35 * Math.sin(now * 0.006);
-      for (const br of s.maliceBreaches) {
-        if (br.sealed) continue;
-        const pt = worldToRadar(br.x, br.z);
-        const rDist = Math.hypot(pt.rx, pt.ry);
-        if (rDist <= radius - 5) {
-          ctx.fillStyle = `rgba(244, 63, 94, ${pulse})`;
-          ctx.strokeStyle = 'rgba(255, 228, 230, 0.9)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(pt.rx, pt.ry - 4.8);
-          ctx.lineTo(pt.rx + 4.2, pt.ry);
-          ctx.lineTo(pt.rx, pt.ry + 4.8);
-          ctx.lineTo(pt.rx - 4.2, pt.ry);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          // Rim directional blip so investigators can always track distant unsealed breaches
-          const edgeR = radius - 4.5;
-          const nx = pt.rx / rDist;
-          const ny = pt.ry / rDist;
-          ctx.fillStyle = `rgba(244, 63, 94, ${0.7 + 0.3 * pulse})`;
-          ctx.beginPath();
-          ctx.arc(nx * edgeR, ny * edgeR, 2.6, 0, Math.PI * 2);
-          ctx.fill();
+      // Malice Breaches (only visible to investigators — NEVER shown to player-controlled ghosts!)
+      if (!s.localGhost) {
+        const pulse = 0.65 + 0.35 * Math.sin(now * 0.006);
+        for (const br of s.maliceBreaches) {
+          if (br.sealed) continue;
+          const pt = worldToRadar(br.x, br.z);
+          const rDist = Math.hypot(pt.rx, pt.ry);
+          if (rDist <= radius - 5) {
+            ctx.fillStyle = `rgba(244, 63, 94, ${pulse})`;
+            ctx.strokeStyle = 'rgba(255, 228, 230, 0.9)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(pt.rx, pt.ry - 4.8);
+            ctx.lineTo(pt.rx + 4.2, pt.ry);
+            ctx.lineTo(pt.rx, pt.ry + 4.8);
+            ctx.lineTo(pt.rx - 4.2, pt.ry);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            // Rim directional blip so investigators can always track distant unsealed breaches
+            const edgeR = radius - 4.5;
+            const nx = pt.rx / rDist;
+            const ny = pt.ry / rDist;
+            ctx.fillStyle = `rgba(244, 63, 94, ${0.7 + 0.3 * pulse})`;
+            ctx.beginPath();
+            ctx.arc(nx * edgeR, ny * edgeR, 2.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       }
 
@@ -497,11 +499,13 @@ export function GameHud({
         if (s.localGhost) {
           if (p.stealthTimer > 0) continue;
           const audible =
-            s.localGhost.type === 'A'
-              ? p.makingNoise || dist < 12
-              : s.localGhost.type === 'B'
-                ? dist < 34
-                : p.cursedTimer > 0 || dist < 42 || s.localGhost.berserk;
+            s.localGhost.type === 'P'
+              ? p.cursedTimer > 0 || p.makingNoise || dist < 24
+              : s.localGhost.type === 'A'
+                ? p.makingNoise || dist < 12
+                : s.localGhost.type === 'B'
+                  ? dist < 34
+                  : p.cursedTimer > 0 || dist < 42 || s.localGhost.berserk;
           if (!audible) continue;
         }
         const pt = worldToRadar(p.x, p.z);
@@ -688,7 +692,7 @@ export function GameHud({
         {/* Top-Left: Lives + Stamina (Human) OR Ghost Hunter Status (Ghost) */}
         <div className="space-y-2 max-w-[168px] sm:max-w-[270px] shrink">
           {localGhost ? (
-            <div className="px-3 py-2.5 bg-[#120b14]/90 border border-[#f43f5e]/35 rounded-lg space-y-1.5">
+            <div className="px-3 py-2.5 bg-[#120b14]/90 border border-[#94a3b8]/40 rounded-lg space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold" style={{ color: GHOST_META[localGhost.type].accent }}>
                   {GHOST_META[localGhost.type].name}
@@ -702,12 +706,20 @@ export function GameHud({
                   ? `捕獲冷卻 ${localGhost.catchCooldown.toFixed(1)}s`
                   : localGhost.stunTimer > 0
                     ? `受到震懾 ${localGhost.stunTimer.toFixed(1)}s`
-                    : localGhost.type === 'C'
-                      ? localGhost.berserk
-                        ? `狂暴追擊中 ${localGhost.berserkTimer.toFixed(1)}s（不可穿牆）`
-                        : '穿牆潛行中（無法捕獲）'
-                      : '獵殺中 · 靠近倖存者即可捕獲'}
+                    : localGhost.type === 'P'
+                      ? '標準移速搜捕 · 靠近調查員即可捕獲'
+                      : localGhost.type === 'C'
+                        ? localGhost.berserk
+                          ? `狂暴追擊中 ${localGhost.berserkTimer.toFixed(1)}s（不可穿牆）`
+                          : '穿牆潛行中（無法捕獲）'
+                        : '獵殺中 · 靠近倖存者即可捕獲'}
               </div>
+              {localGhost.type === 'P' && (
+                <div className="text-[11px] text-[#a7b0be]">
+                  無特殊能力 · 無法看見惡念缺口
+                  {localGhost.photographed ? ' · 已被攝取殘念' : ''}
+                </div>
+              )}
               {localGhost.type === 'C' && (
                 <div className="text-[11px] text-[#c7bda8] font-mono-num">
                   {(localGhost.abilityCooldown ?? 0) > 0 && !localGhost.berserk
@@ -812,8 +824,20 @@ export function GameHud({
             </div>
           </div>
 
-          {/* Story Act + Malice Breach & Remnant Objective Strip */}
-          {totalBreachCount > 0 && (
+          {/* Story Act + Malice Breach Objective Strip (HIDDEN for player ghosts!) */}
+          {localGhost ? (
+            <div
+              data-testid="ghost-hunter-objective"
+              className="mt-1.5 px-3 py-1.5 rounded-lg border bg-[#120b12]/92 border-[#94a3b8]/40 text-[#e2e8f0] text-center max-w-[340px] sm:max-w-[460px]"
+            >
+              <div className="text-[11px] font-semibold text-[#e2e8f0]">
+                異度遊魂 · 攔截並淘汰所有調查員
+              </div>
+              <div className="mt-0.5 text-[10px] sm:text-[11px] text-[#a7b0be] leading-snug">
+                無任何特殊能力，亦無法看見惡念缺口；請在倒數歸零前阻止調查員逃脫。
+              </div>
+            </div>
+          ) : totalBreachCount > 0 ? (
             <div
               data-testid="mission-tracker"
               className={`mt-1.5 px-3 py-1.5 rounded-lg border text-center max-w-[340px] sm:max-w-[480px] ${
@@ -832,16 +856,12 @@ export function GameHud({
                 <span data-testid="breach-progress" className="font-mono-num text-[#fda4af]">
                   惡念缺口 {sealedBreachCount}/{totalBreachCount}
                 </span>
-                {!localGhost && (
-                  <>
-                    <span aria-hidden="true" className="text-[#786a66]">
-                      ·
-                    </span>
-                    <span data-testid="remnant-count" className="font-mono-num text-[#fbbf24]">
-                      持有殘念 {localPlayer?.remnants ?? 0}
-                    </span>
-                  </>
-                )}
+                <span aria-hidden="true" className="text-[#786a66]">
+                  ·
+                </span>
+                <span data-testid="remnant-count" className="font-mono-num text-[#fbbf24]">
+                  持有殘念 {localPlayer?.remnants ?? 0}
+                </span>
                 {ampPercent > 0 && storyAct < 4 && (
                   <>
                     <span aria-hidden="true" className="text-[#786a66]">
@@ -857,7 +877,7 @@ export function GameHud({
                 {actMeta.hudDirective}
               </div>
             </div>
-          )}
+          ) : null}
 
           {/* Active Developer Cheats Status Strip */}
           {anyDevCheatActive && (
@@ -1345,7 +1365,13 @@ export function GameHud({
               </button>
             )}
             <div className="text-[11px] text-[#d8ccb8] hud-text-shadow whitespace-nowrap">
-              WASD 移動 · 滑鼠轉向 · {localGhost.type === 'C' ? 'F / E 狂暴化' : '靠近倖存者即可捕獲'} · P 暫停
+              WASD 移動 · 滑鼠轉向 ·{' '}
+              {localGhost.type === 'P'
+                ? '無特殊能力（靠近調查員即可捕獲）'
+                : localGhost.type === 'C'
+                  ? 'F / E 狂暴化'
+                  : '靠近倖存者即可捕獲'}{' '}
+              · P 暫停
             </div>
           </div>
         ) : (

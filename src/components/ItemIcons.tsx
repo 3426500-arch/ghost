@@ -60,6 +60,12 @@ export const GHOST_META: Record<
     desc: '平時慢速穿牆且無法抓人；每 10 秒判定狂暴：不可穿牆、高速鎖定最近玩家不換目標。',
     accent: '#2dd4bf',
   },
+  P: {
+    name: '異度遊魂',
+    tag: '玩家專屬 · 無特殊能力',
+    desc: '玩家扮演的第四種獨立遊魂，無穿牆、狂暴等任何特殊能力，亦無法看見惡念缺口；以標準移速搜捕調查員，可被拍照攝取殘念。',
+    accent: '#cbd5e1',
+  },
 };
 
 export function TitleEmblemSvg() {

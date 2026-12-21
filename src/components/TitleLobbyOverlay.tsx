@@ -7,15 +7,18 @@ import {
   Copy,
   DoorOpen,
   Ghost,
+  KeyRound,
   LogOut,
   Minus,
   Play,
   Plus,
   RefreshCw,
+  ShieldCheck,
   User,
   Users,
   Wrench,
 } from 'lucide-react';
+import type { UserAccountProfile } from '../services/accountService';
 import { MAX_AI_GHOST_PER_TYPE, MIN_TOTAL_GHOSTS } from '../shared/gameSimulation';
 import {
   MAP_CATALOG,
@@ -38,9 +41,7 @@ const COVER_BG_URL = '/src/assets/images/cover_corridor_bg_1797756052360.jpg';
 
 const ROLE_OPTIONS: Array<{ role: PlayerRole; label: string; short: string; accent: string }> = [
   { role: 'human', label: '調查員（人）', short: '調查員', accent: '#e5a446' },
-  { role: 'ghost_A', label: '鬼 A · 聽音鬼', short: '聽音鬼', accent: '#a78bfa' },
-  { role: 'ghost_B', label: '鬼 B · 凝視鬼', short: '凝視鬼', accent: '#f43f5e' },
-  { role: 'ghost_C', label: '鬼 C · 穿牆狂暴鬼', short: '狂暴鬼', accent: '#2dd4bf' },
+  { role: 'ghost_P', label: '異度遊魂（玩家鬼 · 無特殊能力）', short: '異度遊魂', accent: '#cbd5e1' },
 ];
 
 function getRoleMeta(role: PlayerRole) {
@@ -56,6 +57,9 @@ interface TitleLobbyOverlayProps {
   playerName: string;
   playerUid: string;
   onChangeName: (name: string) => void;
+  accountProfile: UserAccountProfile | null;
+  authLoading: boolean;
+  onOpenAccountModal: () => void;
   friends: FriendStatusInfo[];
   onAddFriend: (targetUid: string) => void;
   onRemoveFriend: (targetUid: string) => void;
@@ -356,6 +360,9 @@ export function TitleLobbyOverlay({
   playerName,
   playerUid,
   onChangeName,
+  accountProfile,
+  authLoading,
+  onOpenAccountModal,
   friends,
   onAddFriend,
   onRemoveFriend,
@@ -591,6 +598,29 @@ export function TitleLobbyOverlay({
           />
         </div>
       )}
+
+      {/* Top-Right Persistent Account Trigger */}
+      <div className="fixed top-4 right-4 z-30 pointer-events-auto">
+        <button
+          type="button"
+          data-testid="account-trigger-btn"
+          onClick={onOpenAccountModal}
+          className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#f3e8d6] bg-[#120d0e]/92 hover:bg-[#1e1514] border border-[#b47432]/45 hover:border-[#e5a446]/70 rounded-[4px] shadow-lg transition-colors whitespace-nowrap cursor-pointer"
+        >
+          {accountProfile ? (
+            <>
+              <ShieldCheck className="w-3.5 h-3.5 text-[#86efac] shrink-0" />
+              <span className="max-w-[110px] truncate font-semibold">{accountProfile.displayName}</span>
+              <span className="font-mono-num text-[11px] text-[#e5a446]">{accountProfile.playerUid}</span>
+            </>
+          ) : (
+            <>
+              <KeyRound className="w-3.5 h-3.5 text-[#e5a446] shrink-0" />
+              <span>{authLoading ? '驗證帳號中…' : '訪客模式 · 登入 / 註冊'}</span>
+            </>
+          )}
+        </button>
+      </div>
 
       {/* Main Content */}
       <div
@@ -1169,7 +1199,7 @@ export function TitleLobbyOverlay({
                   {Math.max(MIN_TOTAL_GHOSTS, totalGhostsInMatch)}
                 </span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {ROLE_OPTIONS.map((opt) => {
                   const active = myMember?.role === opt.role;
                   const isGhostRole = opt.role !== 'human';
@@ -1204,6 +1234,9 @@ export function TitleLobbyOverlay({
                   );
                 })}
               </div>
+              <p className="text-[11px] text-[#9b8c82]">
+                玩家扮演鬼魂時將使用獨立第四種「異度遊魂」：無任何特殊能力、看不到惡念缺口，以標準移速追捕並可被調查員拍照一次。
+              </p>
             </div>
 
             {/* Roster + Friends Invite Side by Side on Desktop */}

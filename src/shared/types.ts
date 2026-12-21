@@ -69,9 +69,9 @@ export type DevCommand =
       action: 'teleport_center';
     };
 
-export type GhostType = 'A' | 'B' | 'C';
+export type GhostType = 'A' | 'B' | 'C' | 'P';
 
-export type PlayerRole = 'human' | 'ghost_A' | 'ghost_B' | 'ghost_C';
+export type PlayerRole = 'human' | 'ghost_P';
 
 export type GhostBehaviorState =
   | 'listening'
@@ -253,6 +253,12 @@ export interface PlayerState {
   photosTaken: number;      // total successful ghost photographs taken
   breachesSealed: number;   // total Malice Breaches sealed by this investigator
   itemsUsed: number;
+  itemsPicked: number;
+  itemUsageBreakdown: Partial<Record<ItemType, number>>;
+  survivalTime: number;
+  chasedTime: number;
+  propsActivated: number;
+  distanceTraveled: number;
   timesCaught: number;
   sabotagedCount: number;
   lastInputSeq: number;     // last processed client input seq for reconciliation
@@ -304,6 +310,8 @@ export interface GhostState {
   teleportSeq?: number;
   abilityCooldown?: number;
   caughtCount?: number;
+  huntingTime?: number;
+  distanceTraveled?: number;
 }
 
 export interface MapItem {
@@ -477,6 +485,7 @@ export interface RoomInvitePayload {
 // Network Messages
 export type ClientMessage =
   | { type: 'hello'; sessionToken: string; name: string; uid?: string }
+  | { type: 'sync_identity'; uid: string; name: string }
   | { type: 'update_name'; name: string }
   | { type: 'query_friends'; uids: string[] }
   | { type: 'add_friend'; targetUid: string }
