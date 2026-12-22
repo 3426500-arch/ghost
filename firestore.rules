@@ -21,6 +21,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidPlayerUid(uid) {
+      return uid is string && uid.size() >= 6 && uid.size() <= 10 && uid.matches('^[A-Z0-9]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -84,7 +88,7 @@ service cloud.firestore {
         && (friends.size() == 0 || (
           friends[0] is map
           && friends[0].keys().hasOnly(['uid', 'name', 'addedAt'])
-          && friends[0].uid is string && friends[0].uid.size() >= 6 && friends[0].uid.size() <= 10
+          && isValidPlayerUid(friends[0].uid)
           && friends[0].name is string && friends[0].name.size() >= 1 && friends[0].name.size() <= 24
           && friends[0].addedAt is int && friends[0].addedAt >= 0
         ));
@@ -112,7 +116,7 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
-        && data.playerUid is string && data.playerUid.size() >= 6 && data.playerUid.size() <= 10 && data.playerUid.matches('^[A-Z0-9]+$')
+        && isValidPlayerUid(data.playerUid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 14
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
         && isValidFriendsList(data.friends)
@@ -185,6 +189,107 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidDirectoryEntry(data, playerUid) {
+      return data.keys().hasAll(['playerUid', 'ownerUid', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['playerUid', 'ownerUid', 'displayName', 'updatedAt'])
+        && isValidPlayerUid(data.playerUid) && data.playerUid == playerUid
+        && isValidId(data.ownerUid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 14
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.keys().hasAll([
+          'fromAuthUid',
+          'toAuthUid',
+          'fromPlayerUid',
+          'toPlayerUid',
+          'fromName',
+          'toName',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'fromAuthUid',
+          'toAuthUid',
+          'fromPlayerUid',
+          'toPlayerUid',
+          'fromName',
+          'toName',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.fromAuthUid)
+        && isValidId(data.toAuthUid)
+        && data.fromAuthUid != data.toAuthUid
+        && isValidPlayerUid(data.fromPlayerUid)
+        && isValidPlayerUid(data.toPlayerUid)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 14
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 14
+        && data.status is string && (data.status == 'pending' || data.status == 'accepted' || data.status == 'rejected')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data, pairId) {
+      return data.keys().hasAll([
+          'memberA',
+          'memberB',
+          'playerUidA',
+          'playerUidB',
+          'nameA',
+          'nameB',
+          'lastMessagePreview',
+          'lastMessageSenderUid',
+          'lastMessageAt',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'memberA',
+          'memberB',
+          'playerUidA',
+          'playerUidB',
+          'nameA',
+          'nameB',
+          'lastMessagePreview',
+          'lastMessageSenderUid',
+          'lastMessageAt',
+          'createdAt'
+        ])
+        && isValidId(data.memberA)
+        && isValidId(data.memberB)
+        && data.memberA < data.memberB
+        && pairId == data.memberA + '_' + data.memberB
+        && isValidPlayerUid(data.playerUidA)
+        && isValidPlayerUid(data.playerUidB)
+        && data.nameA is string && data.nameA.size() >= 1 && data.nameA.size() <= 14
+        && data.nameB is string && data.nameB.size() >= 1 && data.nameB.size() <= 14
+        && data.lastMessagePreview is string && data.lastMessagePreview.size() <= 80
+        && data.lastMessageSenderUid is string && data.lastMessageSenderUid.size() <= 128
+        && data.lastMessageAt is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderAuthUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderAuthUid', 'senderName', 'text', 'createdAt'])
+        && isValidId(data.senderAuthUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 14
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    function isFriendshipMember(pairId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/friendships/$(pairId))
+        && (
+          get(/databases/$(database)/documents/friendships/$(pairId)).data.memberA == request.auth.uid
+          || get(/databases/$(database)/documents/friendships/$(pairId)).data.memberB == request.auth.uid
+        );
+    }
+
     // Owner-only player profile documents (PII isolated to owner)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -205,16 +310,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Update display nickname
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
-          // Action 2: Sync friends list
           || incoming().diff(existing()).affectedKeys().hasOnly(['friends', 'updatedAt'])
-          // Action 3: Accumulate career stats after match settlement
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['careerStats', 'updatedAt'])
             && incoming().careerStats.matchesPlayed >= existing().careerStats.matchesPlayed
           )
-          // Action 4: Combined profile sync
           || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'friends', 'updatedAt'])
         );
 
@@ -231,6 +332,148 @@ service cloud.firestore {
           && isValidMatchRecord(incoming(), userId)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // Public non-PII UID search directory (exact get only; no blanket scraping list)
+    match /playerDirectory/{playerUid} {
+      allow get: if isSignedIn() && isValidPlayerUid(playerUid);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidPlayerUid(playerUid)
+        && isValidDirectoryEntry(incoming(), playerUid)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidPlayerUid(playerUid)
+        && isValidDirectoryEntry(incoming(), playerUid)
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().playerUid == existing().playerUid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Mutual friend requests (sender and recipient only)
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().fromAuthUid == request.auth.uid || existing().toAuthUid == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.fromAuthUid == request.auth.uid || resource.data.toAuthUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && incoming().fromAuthUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming())
+        && incoming().fromAuthUid == existing().fromAuthUid
+        && incoming().toAuthUid == existing().toAuthUid
+        && incoming().fromPlayerUid == existing().fromPlayerUid
+        && incoming().toPlayerUid == existing().toPlayerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Recipient accepts or rejects a pending request (terminal state lock after accepted/rejected)
+          (
+            existing().toAuthUid == request.auth.uid
+            && existing().status == 'pending'
+            && (incoming().status == 'accepted' || incoming().status == 'rejected')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'toName'])
+          )
+          // Action 2: Sender re-opens a previously rejected request
+          || (
+            existing().fromAuthUid == request.auth.uid
+            && existing().status == 'rejected'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'fromName'])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().fromAuthUid == request.auth.uid || existing().toAuthUid == request.auth.uid);
+    }
+
+    // Confirmed mutual friendships shared between two players
+    match /friendships/{pairId} {
+      allow get: if isSignedIn()
+        && isValidId(pairId)
+        && (existing().memberA == request.auth.uid || existing().memberB == request.auth.uid);
+      allow list: if isSignedIn()
+        && (resource.data.memberA == request.auth.uid || resource.data.memberB == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(pairId)
+        && isValidFriendship(incoming(), pairId)
+        && (incoming().memberA == request.auth.uid || incoming().memberB == request.auth.uid)
+        && incoming().lastMessagePreview == ''
+        && incoming().lastMessageSenderUid == ''
+        && incoming().lastMessageAt == request.time
+        && incoming().createdAt == request.time
+        && (
+          (incoming().memberA == request.auth.uid
+            && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().memberB + '_' + incoming().memberA)).data.status == 'accepted')
+          || (incoming().memberB == request.auth.uid
+            && getAfter(/databases/$(database)/documents/friendRequests/$(incoming().memberA + '_' + incoming().memberB)).data.status == 'accepted')
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(pairId)
+        && isValidFriendship(incoming(), pairId)
+        && (existing().memberA == request.auth.uid || existing().memberB == request.auth.uid)
+        && incoming().memberA == existing().memberA
+        && incoming().memberB == existing().memberB
+        && incoming().playerUidA == existing().playerUidA
+        && incoming().playerUidB == existing().playerUidB
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1: Update last chat message preview & timestamp
+          (
+            incoming().lastMessageSenderUid == request.auth.uid
+            && incoming().lastMessageAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'lastMessageSenderUid', 'lastMessageAt'])
+          )
+          // Action 2: Sync member A nickname
+          || (
+            existing().memberA == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nameA'])
+          )
+          // Action 3: Sync member B nickname
+          || (
+            existing().memberB == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['nameB'])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(pairId)
+        && (existing().memberA == request.auth.uid || existing().memberB == request.auth.uid);
+
+      // Immutable 1-to-1 text chat messages (Master Gate synced with parent friendship)
+      match /messages/{messageId} {
+        allow get: if isValidId(pairId) && isValidId(messageId) && isFriendshipMember(pairId);
+        allow list: if isValidId(pairId) && isFriendshipMember(pairId);
+
+        allow create: if isValidId(pairId)
+          && isValidId(messageId)
+          && isFriendshipMember(pairId)
+          && isValidChatMessage(incoming())
+          && incoming().senderAuthUid == request.auth.uid
+          && incoming().createdAt == request.time;
 
         allow update: if false;
         allow delete: if false;

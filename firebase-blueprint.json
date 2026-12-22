@@ -172,6 +172,223 @@
         "ghostCaptures",
         "createdAt"
       ]
+    },
+    "PlayerDirectoryEntry": {
+      "title": "PlayerDirectoryEntry",
+      "description": "Publicly searchable friend code mapping containing only non-PII display nickname and owner Auth UID.",
+      "type": "object",
+      "properties": {
+        "playerUid": {
+          "type": "string",
+          "description": "Permanent 6-10 character in-game friend code UID.",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player public display nickname.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when directory entry was updated."
+        }
+      },
+      "required": ["playerUid", "ownerUid", "displayName", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Mutual friend invitation sent between two players identified by Auth UID and friend code UID.",
+      "type": "object",
+      "properties": {
+        "fromAuthUid": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toAuthUid": {
+          "type": "string",
+          "description": "Recipient Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromPlayerUid": {
+          "type": "string",
+          "description": "Sender 6-10 char friend code UID.",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "toPlayerUid": {
+          "type": "string",
+          "description": "Recipient 6-10 char friend code UID.",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "fromName": {
+          "type": "string",
+          "description": "Sender display nickname.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "toName": {
+          "type": "string",
+          "description": "Recipient display nickname.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "rejected"],
+          "description": "Friend request state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when request was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when request status changed."
+        }
+      },
+      "required": [
+        "fromAuthUid",
+        "toAuthUid",
+        "fromPlayerUid",
+        "toPlayerUid",
+        "fromName",
+        "toName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Confirmed mutual friendship document shared by two sorted Auth UIDs.",
+      "type": "object",
+      "properties": {
+        "memberA": {
+          "type": "string",
+          "description": "Lexicographically smaller Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberB": {
+          "type": "string",
+          "description": "Lexicographically larger Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerUidA": {
+          "type": "string",
+          "description": "Friend code UID of memberA.",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "playerUidB": {
+          "type": "string",
+          "description": "Friend code UID of memberB.",
+          "minLength": 6,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "nameA": {
+          "type": "string",
+          "description": "Display nickname of memberA.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "nameB": {
+          "type": "string",
+          "description": "Display nickname of memberB.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview of the most recent chat message.",
+          "maxLength": 80
+        },
+        "lastMessageSenderUid": {
+          "type": "string",
+          "description": "Auth UID of the most recent message sender.",
+          "maxLength": 128
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last chat activity."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when friendship was established."
+        }
+      },
+      "required": [
+        "memberA",
+        "memberB",
+        "playerUidA",
+        "playerUidB",
+        "nameA",
+        "nameB",
+        "lastMessagePreview",
+        "lastMessageSenderUid",
+        "lastMessageAt",
+        "createdAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable direct text message inside a mutual friendship chat room.",
+      "type": "object",
+      "properties": {
+        "senderAuthUid": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display nickname.",
+          "minLength": 1,
+          "maxLength": 14
+        },
+        "text": {
+          "type": "string",
+          "description": "Text message body.",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message was sent."
+        }
+      },
+      "required": ["senderAuthUid", "senderName", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -182,6 +399,22 @@
     "/users/{userId}/matches/{matchId}": {
       "schema": { "$ref": "#/entities/MatchRecord" },
       "description": "Owner-only immutable match settlement history records."
+    },
+    "/playerDirectory/{playerUid}": {
+      "schema": { "$ref": "#/entities/PlayerDirectoryEntry" },
+      "description": "Publicly searchable friend code directory mapping playerUid to Auth UID and nickname (no PII)."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Mutual friend requests readable only by sender and recipient."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Confirmed mutual friendships shared by sorted Auth UID pair."
+    },
+    "/friendships/{pairId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Immutable direct text chat messages accessible only to members of the parent friendship."
     }
   }
 }

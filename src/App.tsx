@@ -4,7 +4,12 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GameAudio } from './game/audio';
+import {
+  GameAudio,
+  loadAudioPreferences,
+  saveAudioPreferences,
+  type AudioPreferences,
+} from './game/audio';
 import { NetClient, type NetConnectionStatus } from './game/netClient';
 import {
   ThreeGameEngine,
@@ -48,10 +53,16 @@ import {
   type ServerMessage,
   type SimEvent,
   type TrapHazard,
+  type WsChatMessage,
+  type WsFriendRequestItem,
+  type WsLookupUserResult,
 } from './shared/types';
 import { AccountModal } from './components/AccountModal';
+import { AudioSettingsModal } from './components/AudioSettingsModal';
+import { ContactsChatModal } from './components/ContactsChatModal';
 import { GameHud } from './components/GameHud';
 import { ITEM_META } from './components/ItemIcons';
+import { LoginCover } from './components/LoginCover';
 import {
   PauseModal,
   ResultModal,
@@ -59,6 +70,7 @@ import {
   type FrozenResultSnapshot,
 } from './components/StatusModals';
 import { StoryOverlay } from './components/StoryOverlay';
+import { StudyDeskMenu, type DeskMenuItemId } from './components/StudyDeskMenu';
 import {
   TitleLobbyOverlay,
   type LanternTransitionPhase,
@@ -75,9 +87,24 @@ import {
   type SavedMatchRecord,
   type UserAccountProfile,
 } from './services/accountService';
+import {
+  lookupPlayerByUid,
+  removeCloudFriendship,
+  respondCloudFriendRequest,
+  sendCloudChatMessage,
+  sendCloudFriendRequest,
+  subscribeChatMessages,
+  subscribeCloudFriendships,
+  subscribeIncomingFriendRequests,
+  subscribeOutgoingFriendRequests,
+  type CloudChatMessage,
+  type CloudFriendRequest,
+  type CloudFriendship,
+} from './services/socialService';
 
 type AppScreenState =
   | 'title'
+  | 'desk'
   | 'solo_setup'
   | 'multi_setup'
   | 'lobby'
@@ -88,6 +115,7 @@ type AppScreenState =
 const SOLO_PLAYER_ID = 'solo_local_player';
 const UID_STORAGE_KEY = 'xunji_player_uid';
 const FRIENDS_STORAGE_KEY = 'xunji_friends_v1';
+const REGISTERED_FLAG_KEY = 'xunji_nickname_registered_v1';
 const UID_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function loadOrCreateUid(): string {
@@ -196,6 +224,31 @@ export default function App() {
   const [recentMatches, setRecentMatches] = useState<SavedMatchRecord[]>([]);
   const [matchesLoading, setMatchesLoading] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [audioModalOpen, setAudioModalOpen] = useState(false);
+  const [contactsModalOpen, setContactsModalOpen] = useState(false);
+  const [audioPrefs, setAudioPrefs] = useState<AudioPreferences>(() => loadAudioPreferences());
+  const [hasRegisteredNickname, setHasRegisteredNickname] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(REGISTERED_FLAG_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [coverTransitioning, setCoverTransitioning] = useState(false);
+
+  // Cloud Firestore friends & chat state
+  const [cloudFriendships, setCloudFriendships] = useState<CloudFriendship[]>([]);
+  const [cloudIncomingRequests, setCloudIncomingRequests] = useState<CloudFriendRequest[]>([]);
+  const [cloudOutgoingRequests, setCloudOutgoingRequests] = useState<CloudFriendRequest[]>([]);
+  const [activeCloudPairId, setActiveCloudPairId] = useState<string | null>(null);
+  const [cloudActiveMessages, setCloudActiveMessages] = useState<CloudChatMessage[]>([]);
+
+  // WebSocket live relay fallback state for nickname-only unlinked players
+  const [wsLookupResult, setWsLookupResult] = useState<WsLookupUserResult | null>(null);
+  const [wsIncomingRequests, setWsIncomingRequests] = useState<WsFriendRequestItem[]>([]);
+  const [wsOutgoingRequests, setWsOutgoingRequests] = useState<WsFriendRequestItem[]>([]);
+  const [wsChatMessagesByUid, setWsChatMessagesByUid] = useState<Record<string, WsChatMessage[]>>({});
+
   const [cloudSaveState, setCloudSaveState] = useState<CloudSaveState>('idle');
   const matchRecordedRef = useRef(false);
   const lastMatchPayloadRef = useRef<RecordMatchPayload | null>(null);
@@ -277,7 +330,9 @@ export default function App() {
     screenRef.current = next;
     setScreen(next);
     document.body.dataset.state =
-      next === 'lobby' || next === 'solo_setup' || next === 'multi_setup' ? 'title' : next;
+      next === 'desk' || next === 'lobby' || next === 'solo_setup' || next === 'multi_setup'
+        ? 'title'
+        : next;
     if (next === 'playing') {
       engineRef.current?.setMode('playing');
     } else if (next === 'paused') {
@@ -357,9 +412,11 @@ export default function App() {
       savedFriendsRef.current = profile.friends;
       setSavedFriends(profile.friends);
 
+      setHasRegisteredNickname(true);
       try {
         localStorage.setItem(UID_STORAGE_KEY, profile.playerUid);
         localStorage.setItem('phantom_corridor_name', profile.displayName);
+        localStorage.setItem(REGISTERED_FLAG_KEY, '1');
       } catch {
         // Ignore storage denial
       }
@@ -877,6 +934,77 @@ export default function App() {
         return;
       }
 
+      if (msg.type === 'lookup_uid_result') {
+        setWsLookupResult(msg.result);
+        return;
+      }
+
+      if (msg.type === 'friend_request_incoming') {
+        audioRef.current?.playInviteChime();
+        setWsIncomingRequests((prev) => {
+          if (prev.some((r) => r.requestId === msg.request.requestId)) return prev;
+          return [msg.request, ...prev];
+        });
+        return;
+      }
+
+      if (msg.type === 'friend_request_sent') {
+        setWsOutgoingRequests((prev) => {
+          if (prev.some((r) => r.requestId === msg.request.requestId)) return prev;
+          return [msg.request, ...prev];
+        });
+        return;
+      }
+
+      if (msg.type === 'friend_request_resolved') {
+        setWsIncomingRequests((prev) =>
+          prev.filter((r) => r.requestId !== msg.request.requestId),
+        );
+        setWsOutgoingRequests((prev) =>
+          prev.filter((r) => r.requestId !== msg.request.requestId),
+        );
+        if (msg.friend) {
+          const info = msg.friend;
+          setSavedFriends((prev) => {
+            const exists = prev.some((f) => f.uid === info.uid);
+            const next = exists
+              ? prev.map((f) => (f.uid === info.uid ? { ...f, name: info.name } : f))
+              : [{ uid: info.uid, name: info.name, addedAt: Date.now() }, ...prev];
+            savedFriendsRef.current = next;
+            persistFriends(next);
+            return next;
+          });
+          setFriendStatuses((prev) => ({ ...prev, [info.uid]: info }));
+        }
+        return;
+      }
+
+      if (msg.type === 'chat_history') {
+        setWsChatMessagesByUid((prev) => ({
+          ...prev,
+          [msg.targetUid]: msg.messages,
+        }));
+        return;
+      }
+
+      if (msg.type === 'chat_message_received') {
+        const chatMsg = msg.message;
+        const peerUid =
+          chatMsg.fromUid === playerUidRef.current ? chatMsg.toUid : chatMsg.fromUid;
+        setWsChatMessagesByUid((prev) => {
+          const bucket = prev[peerUid] ?? [];
+          if (bucket.some((m) => m.id === chatMsg.id)) return prev;
+          return {
+            ...prev,
+            [peerUid]: [...bucket, chatMsg].slice(-100),
+          };
+        });
+        if (chatMsg.fromUid !== playerUidRef.current) {
+          audioRef.current?.playInviteChime();
+        }
+        return;
+      }
+
       if (msg.type === 'room_invite') {
         audioRef.current?.playInviteChime();
         setIncomingInvite(msg.invite);
@@ -1240,6 +1368,56 @@ export default function App() {
     };
   }, [applySignedInProfile]);
 
+  // Subscribe to Cloud Firestore friends & requests when linked account is signed in
+  useEffect(() => {
+    const authUid = accountProfile?.uid;
+    if (!authUid) {
+      setCloudFriendships([]);
+      setCloudIncomingRequests([]);
+      setCloudOutgoingRequests([]);
+      setActiveCloudPairId(null);
+      setCloudActiveMessages([]);
+      return;
+    }
+    const unsubIncoming = subscribeIncomingFriendRequests(authUid, setCloudIncomingRequests);
+    const unsubOutgoing = subscribeOutgoingFriendRequests(authUid, setCloudOutgoingRequests);
+    const unsubFriends = subscribeCloudFriendships(authUid, setCloudFriendships);
+    return () => {
+      unsubIncoming();
+      unsubOutgoing();
+      unsubFriends();
+    };
+  }, [accountProfile?.uid]);
+
+  // Subscribe to active 1-to-1 Cloud Firestore chat thread
+  useEffect(() => {
+    if (!accountProfile?.uid || !activeCloudPairId) {
+      setCloudActiveMessages([]);
+      return;
+    }
+    return subscribeChatMessages(activeCloudPairId, setCloudActiveMessages);
+  }, [accountProfile?.uid, activeCloudPairId]);
+
+  // Escape key closes open desk modal back to the 3D Study Desk menu
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (audioModalOpen) {
+        setAudioModalOpen(false);
+      } else if (contactsModalOpen) {
+        setContactsModalOpen(false);
+      } else if (storyModalMode === 'dossier' && screenRef.current !== 'playing' && screenRef.current !== 'paused') {
+        setStoryModalMode(null);
+      } else if (accountModalOpen) {
+        setAccountModalOpen(false);
+      } else if (screenRef.current === 'solo_setup' || screenRef.current === 'multi_setup') {
+        syncScreen('desk');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [accountModalOpen, audioModalOpen, contactsModalOpen, storyModalMode, syncScreen]);
+
   // Prevent accidental browser tab close / reload while playing or paused
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -1262,6 +1440,7 @@ export default function App() {
     }
 
     const audio = new GameAudio();
+    audio.setPreferences(loadAudioPreferences());
     audioRef.current = audio;
 
     const mount = canvasMountRef.current;
@@ -1548,18 +1727,167 @@ export default function App() {
   const canUseDevTools =
     isSolo || Boolean(room?.devModeEnabled) || (room ? room.hostId === playerId : false);
   canUseDevToolsRef.current = canUseDevTools;
-  const isOverlayScreen =
-    screen === 'title' || screen === 'solo_setup' || screen === 'multi_setup' || screen === 'lobby';
+  const handleAudioPrefsChange = useCallback((next: AudioPreferences) => {
+    setAudioPrefs(next);
+    saveAudioPreferences(next);
+    audioRef.current?.setPreferences(next);
+  }, []);
+
+  const enterDeskFromCover = useCallback(
+    (nicknameOverride?: string) => {
+      audioRef.current?.unlock();
+      audioRef.current?.playLanternClick();
+      if (nicknameOverride) {
+        const cleaned = nicknameOverride.trim().slice(0, 14) || '夜行探險者';
+        setPlayerName(cleaned);
+        playerNameRef.current = cleaned;
+        setHasRegisteredNickname(true);
+        try {
+          localStorage.setItem('phantom_corridor_name', cleaned);
+          localStorage.setItem(REGISTERED_FLAG_KEY, '1');
+        } catch {
+          // Ignore storage denial
+        }
+        if (netRef.current) netRef.current.updateName(cleaned);
+      }
+      setCoverTransitioning(true);
+      ensureNetConnected();
+      window.setTimeout(() => {
+        syncScreen('desk');
+        setCoverTransitioning(false);
+      }, 360);
+    },
+    [ensureNetConnected, syncScreen],
+  );
+
+  const handleDeskSelectItem = useCallback(
+    (id: DeskMenuItemId) => {
+      audioRef.current?.unlock();
+      if (id === 'lamp') {
+        audioRef.current?.playLanternClick();
+        return;
+      }
+      if (id === 'cup') {
+        audioRef.current?.playLanternClick();
+        setAudioModalOpen(false);
+        setContactsModalOpen(false);
+        setStoryModalMode(null);
+        setAccountModalOpen(false);
+        syncScreen('title');
+        return;
+      }
+      if (id === 'ears') {
+        audioRef.current?.playPaperRustle();
+        setAudioModalOpen(true);
+        return;
+      }
+      if (id === 'paper') {
+        audioRef.current?.playPaperRustle();
+        stopSoloLoop();
+        setErrorMsg(null);
+        syncScreen('solo_setup');
+        return;
+      }
+      if (id === 'folder') {
+        audioRef.current?.playPaperRustle();
+        stopSoloLoop();
+        isSoloRef.current = false;
+        setIsSolo(false);
+        setErrorMsg(null);
+        const net = ensureNetConnected();
+        net.requestRoomList();
+        if (savedFriendsRef.current.length > 0) {
+          net.queryFriends(savedFriendsRef.current.map((f) => f.uid));
+        }
+        syncScreen(roomRef.current ? 'lobby' : 'multi_setup');
+        return;
+      }
+      if (id === 'case') {
+        audioRef.current?.playPaperRustle();
+        setStoryModalMode('dossier');
+        return;
+      }
+      if (id === 'phone') {
+        audioRef.current?.playPaperRustle();
+        const net = ensureNetConnected();
+        if (savedFriendsRef.current.length > 0) {
+          net.queryFriends(savedFriendsRef.current.map((f) => f.uid));
+        }
+        setContactsModalOpen(true);
+        return;
+      }
+      if (id === 'pen') {
+        audioRef.current?.playPaperRustle();
+        setAccountModalOpen(true);
+      }
+    },
+    [ensureNetConnected, stopSoloLoop, syncScreen],
+  );
+
+  const activeDeskModalId: DeskMenuItemId | null = audioModalOpen
+    ? 'ears'
+    : contactsModalOpen
+      ? 'phone'
+      : accountModalOpen
+        ? 'pen'
+        : storyModalMode === 'dossier'
+          ? 'case'
+          : screen === 'solo_setup'
+            ? 'paper'
+            : screen === 'multi_setup' || screen === 'lobby'
+              ? 'folder'
+              : null;
+
+  const isDeskStage =
+    screen === 'desk' || screen === 'solo_setup' || screen === 'multi_setup' || screen === 'lobby';
+  const isSetupOverlayScreen =
+    screen === 'solo_setup' || screen === 'multi_setup' || screen === 'lobby';
+  const pendingSocialRequests = accountProfile
+    ? cloudIncomingRequests.length
+    : wsIncomingRequests.length;
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#0b0f16]">
-      {/* Isolated WebGL Canvas Mount (never re-mounted on HUD updates) */}
-      <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
+      {/* Isolated WebGL Canvas Mount for 3D gameplay engine (never re-mounted on HUD updates) */}
+      <div
+        ref={canvasMountRef}
+        className={`fixed inset-0 w-full h-full ${isDeskStage || screen === 'title' ? 'invisible pointer-events-none' : ''}`}
+      />
 
-      {/* Title Cover, Dedicated Setup Pages, or Multiplayer Room Lobby */}
-      {isOverlayScreen && (
+      {/* Minimal Login Cover Screen */}
+      {screen === 'title' && (
+        <LoginCover
+          isRegistered={hasRegisteredNickname || Boolean(accountProfile)}
+          defaultNickname={playerName}
+          isTransitioning={coverTransitioning}
+          onEnterDesk={() => enterDeskFromCover()}
+          onRegisterNickname={(nick) => enterDeskFromCover(nick)}
+        />
+      )}
+
+      {/* 3D Antique Study Desk & Bookshelf Menu */}
+      {isDeskStage && (
+        <StudyDeskMenu
+          activeModalId={activeDeskModalId}
+          playerName={playerName}
+          pendingRequestCount={pendingSocialRequests}
+          onSelectItem={handleDeskSelectItem}
+          onPointerFlash={() => {
+            audioRef.current?.unlock();
+            audioRef.current?.playLanternClick();
+          }}
+        />
+      )}
+
+      {/* Solo Setup (初步還原), Multi Setup (線索拼湊), or Lobby over the 3D Study Desk */}
+      {isSetupOverlayScreen && (
         <TitleLobbyOverlay
           mode={screen}
+          deskOverlayMode
+          onCloseToDesk={() => {
+            setErrorMsg(null);
+            syncScreen('desk');
+          }}
           lanternPhase={lanternPhase}
           onNavigateWithLantern={handleNavigateWithLantern}
           connectionStatus={connectionStatus}
@@ -1598,6 +1926,85 @@ export default function App() {
           onOpenDossier={() => setStoryModalMode('dossier')}
         />
       )}
+
+      {/* 「降燥除煩」 Audio Settings Modal */}
+      {audioModalOpen && (
+        <AudioSettingsModal
+          prefs={audioPrefs}
+          onChange={handleAudioPrefsChange}
+          onTestSfx={() => {
+            audioRef.current?.unlock();
+            audioRef.current?.playTestSfx();
+          }}
+          onClose={() => setAudioModalOpen(false)}
+        />
+      )}
+
+      {/* 「聯繫人」 Friends & 1-to-1 Text Chat Modal */}
+      <ContactsChatModal
+        isOpen={contactsModalOpen}
+        myUid={playerUid}
+        myName={playerName}
+        myAuthUid={accountProfile?.uid ?? null}
+        isCloudLinked={Boolean(accountProfile)}
+        activeRoomCode={room?.code ?? null}
+        cloudFriendships={cloudFriendships}
+        cloudIncomingRequests={cloudIncomingRequests}
+        cloudOutgoingRequests={cloudOutgoingRequests}
+        cloudActiveMessages={cloudActiveMessages}
+        activeCloudPairId={activeCloudPairId}
+        onSelectCloudPair={setActiveCloudPairId}
+        onCloudLookupUid={lookupPlayerByUid}
+        onCloudSendRequest={async (target) => {
+          if (!accountProfile) throw new Error('請先連結雲端帳號');
+          await sendCloudFriendRequest({
+            fromAuthUid: accountProfile.uid,
+            fromPlayerUid: accountProfile.playerUid,
+            fromName: playerNameRef.current,
+            target,
+          });
+        }}
+        onCloudRespondRequest={async (req, accept) => {
+          if (!accountProfile) throw new Error('請先連結雲端帳號');
+          await respondCloudFriendRequest({
+            request: req,
+            accept,
+            myAuthUid: accountProfile.uid,
+            myName: playerNameRef.current,
+          });
+        }}
+        onCloudRemoveFriendship={async (pairId) => {
+          await removeCloudFriendship(pairId);
+        }}
+        onCloudSendMessage={async (pairId, text) => {
+          if (!accountProfile) throw new Error('請先連結雲端帳號');
+          await sendCloudChatMessage({
+            pairId,
+            senderAuthUid: accountProfile.uid,
+            senderName: playerNameRef.current,
+            text,
+          });
+        }}
+        wsFriends={mergedFriends}
+        wsIncomingRequests={wsIncomingRequests}
+        wsOutgoingRequests={wsOutgoingRequests}
+        wsLookupResult={wsLookupResult}
+        wsChatMessagesByUid={wsChatMessagesByUid}
+        onWsLookupUid={(uid) => ensureNetConnected().lookupUid(uid)}
+        onWsSendRequest={(targetUid) => ensureNetConnected().sendFriendRequest(targetUid)}
+        onWsRespondRequest={(requestId, accept) =>
+          ensureNetConnected().respondFriendRequest(requestId, accept)
+        }
+        onWsRemoveFriend={handleRemoveFriend}
+        onWsOpenChat={(targetUid) => ensureNetConnected().requestChatHistory(targetUid)}
+        onWsSendMessage={(targetUid, text) => ensureNetConnected().sendChatMessage(targetUid, text)}
+        onInviteFriend={handleInviteFriend}
+        onOpenAccountModal={() => {
+          setContactsModalOpen(false);
+          setAccountModalOpen(true);
+        }}
+        onClose={() => setContactsModalOpen(false)}
+      />
 
       {/* Non-blocking Floating Notifications: Friend Notice & Room Invite */}
       {(incomingInvite || incomingFriendNotice) && (

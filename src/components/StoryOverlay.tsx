@@ -1,6 +1,8 @@
-import { BookOpen, Camera, Compass, Flame, Play, ShieldAlert, X } from 'lucide-react';
+import { useState } from 'react';
+import { BookOpen, Camera, Compass, Flame, Ghost, Play, ShieldAlert, User, X } from 'lucide-react';
 import {
   CASE_FRAGMENTS,
+  CHARACTER_DOSSIER,
   OPENING_PROLOGUE_LINES,
   STORY_ACTS,
   WORLDVIEW_LORE,
@@ -15,6 +17,8 @@ interface StoryOverlayProps {
   onClose: () => void;
 }
 
+type DossierTab = 'overview' | 'characters' | 'fragments';
+
 export function StoryOverlay({
   mode,
   currentAct = 1,
@@ -23,6 +27,8 @@ export function StoryOverlay({
   onContinuePrologue,
   onClose,
 }: StoryOverlayProps) {
+  const [activeTab, setActiveTab] = useState<DossierTab>('overview');
+
   if (mode === 'prologue') {
     const act1 = STORY_ACTS[1];
     return (
@@ -83,7 +89,7 @@ export function StoryOverlay({
                 <span>拍照攝取殘念</span>
               </div>
               <p className="text-[11px] leading-relaxed text-[#a89a89]">
-                靠近鬼魂按 [R / 右鍵] 拍照取 1 份殘念（每隻鬼全場限拍一次）。
+                靠近鬼魂按 [R / 右鍵] 拍照取 1 份殘念（每隻鬼全場限拍一次，冷卻 10 秒）。
               </p>
             </div>
             <div className="p-3 bg-[#120b0d]/90 border border-[#be123c]/35 rounded-[3px] space-y-1">
@@ -134,17 +140,26 @@ export function StoryOverlay({
     );
   }
 
-  // Full Case Dossier mode (Worldview + Opening Copy + 4 Acts + Case Fragments + Gameplay Rules)
+  // Full Case Dossier mode (Worldview + Character Lore Analysis + Case Fragments)
   const acts = [STORY_ACTS[1], STORY_ACTS[2], STORY_ACTS[3], STORY_ACTS[4]];
+  const tabs: Array<{ id: DossierTab; label: string }> = [
+    { id: 'overview', label: '劇情回顧與分幕' },
+    { id: 'characters', label: '角色劇情解析' },
+    { id: 'fragments', label: '跡象碎片與規則' },
+  ];
+
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="尋跡異度案件卷宗"
+      aria-label="回顧舊檔 案件卷宗"
       data-testid="story-dossier"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050407]/88"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050407]/86"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="relative w-full max-w-[780px] max-h-[90dvh] flex flex-col horror-chamber-panel rounded-[4px] border border-[#9c6c30]/45 shadow-[0_28px_72px_rgba(0,0,0,0.92)]">
+      <div className="relative w-full max-w-[820px] max-h-[90dvh] flex flex-col horror-chamber-panel rounded-[4px] border border-[#9c6c30]/45 shadow-[0_28px_72px_rgba(0,0,0,0.92)]">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 sm:px-7 py-4 border-b border-[#8a6554]/30 shrink-0">
           <div className="flex items-center gap-2.5">
@@ -153,17 +168,17 @@ export function StoryOverlay({
             </div>
             <div>
               <h2 className="font-display text-lg sm:text-xl font-bold tracking-[0.14em] text-[#f5ebd9]">
-                {WORLDVIEW_LORE.title}
+                回顧舊檔 · {WORLDVIEW_LORE.title}
               </h2>
               <p className="text-[11px] text-[#9b8d7e]">
-                世界觀設定 · 四幕劇情結構 · 尋跡破局規則
+                劇情回顧 · 角色背景與執念解析 · 尋跡破局規則
               </p>
             </div>
           </div>
           <button
             type="button"
             data-testid="close-dossier"
-            aria-label="關閉案件卷宗"
+            aria-label="關閉回顧舊檔"
             onClick={onClose}
             className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#170f11] hover:bg-[#2a171b] border border-[#8a6554]/35 text-[#d4c4ae] hover:text-white cursor-pointer"
           >
@@ -171,144 +186,243 @@ export function StoryOverlay({
           </button>
         </div>
 
+        {/* Folder Tabs */}
+        <div className="flex items-center gap-1.5 px-5 sm:px-7 pt-3 pb-2 border-b border-[#8a6554]/22 shrink-0 overflow-x-auto">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`dossier-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3.5 py-2 text-xs font-display font-semibold tracking-[0.12em] rounded-t-[3px] border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'text-[#fef3c7] bg-[#24160e] border-[#e5a446]'
+                    : 'text-[#a59583] hover:text-[#f5ebd9] bg-transparent border-transparent hover:bg-[#19100e]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-5 sm:px-7 py-5 space-y-6">
-          {/* Opening Copy Quote */}
-          <section className="space-y-2.5 p-4 bg-[#0b0709]/92 border-l-2 border-[#e5a446]/80 rounded-r-[3px]">
-            <div className="text-[11px] font-mono-num tracking-[0.16em] text-[#e5a446]">
-              帶入式開場文案 · 勘查筆錄節錄
-            </div>
-            {OPENING_PROLOGUE_LINES.map((line, idx) => (
-              <p
-                key={idx}
-                className="font-display text-sm sm:text-[15px] leading-relaxed text-[#efe4d1]"
-              >
-                {line}
-              </p>
-            ))}
-          </section>
-
-          {/* 1. Core Worldview */}
-          <section className="space-y-2.5">
-            <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#e5a446] flex items-center gap-2">
-              <span className="w-1.5 h-4 bg-[#e5a446] inline-block" />
-              一、核心概念與世界觀定位
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {[
-                { title: WORLDVIEW_LORE.essenceTitle, body: WORLDVIEW_LORE.essence },
-                { title: WORLDVIEW_LORE.investigatorTitle, body: WORLDVIEW_LORE.investigator },
-                { title: WORLDVIEW_LORE.escapeTitle, body: WORLDVIEW_LORE.escape },
-              ].map((card) => (
-                <div
-                  key={card.title}
-                  className="p-3.5 bg-[#100a0c]/92 border border-[#8a6554]/28 rounded-[3px] space-y-1.5"
-                >
-                  <div className="font-display text-xs font-bold tracking-wider text-[#f3e7d4]">
-                    {card.title}
-                  </div>
-                  <p className="text-xs leading-relaxed text-[#b2a493]">{card.body}</p>
+          {activeTab === 'overview' && (
+            <>
+              {/* Opening Copy Quote */}
+              <section className="space-y-2.5 p-4 bg-[#0b0709]/92 border-l-2 border-[#e5a446]/80 rounded-r-[3px]">
+                <div className="text-[11px] font-mono-num tracking-[0.16em] text-[#e5a446]">
+                  帶入式開場文案 · 勘查筆錄節錄
                 </div>
-              ))}
-            </div>
-          </section>
-
-          {/* 2. Four Acts */}
-          <section className="space-y-2.5">
-            <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#fb7185] flex items-center gap-2">
-              <span className="w-1.5 h-4 bg-[#e11d48] inline-block" />
-              二、分幕劇情大綱
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {acts.map((act) => {
-                const isActive = currentAct === act.act;
-                const isDone = currentAct > act.act;
-                return (
-                  <div
-                    key={act.act}
-                    className={`p-3.5 rounded-[3px] border space-y-1.5 ${
-                      isActive
-                        ? 'bg-[#1e0e13] border-[#e11d48]/65'
-                        : isDone
-                          ? 'bg-[#0e1513] border-[#34d399]/35'
-                          : 'bg-[#0f0a0c]/90 border-[#8a6554]/25'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-xs font-bold tracking-wider text-[#f5ebd9]">
-                        {act.roman}：{act.title}
-                      </span>
-                      {isActive && (
-                        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#881337] text-[#ffe4e6] rounded-[2px]">
-                          當前進度
-                        </span>
-                      )}
-                      {isDone && (
-                        <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#065f46] text-[#d1fae5] rounded-[2px]">
-                          已完成
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-[#c98236]">{act.subtitle}</div>
-                    <p className="text-xs leading-relaxed text-[#a89a89]">{act.summary}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* 3. Malice Breach & Camera Rules */}
-          <section className="space-y-2.5">
-            <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#7dd3fc] flex items-center gap-2">
-              <span className="w-1.5 h-4 bg-[#38bdf8] inline-block" />
-              三、惡念缺口與殘念機制
-            </h3>
-            <div className="p-3.5 bg-[#0c0d14]/92 border border-[#38bdf8]/28 rounded-[3px] text-xs leading-relaxed text-[#c6bfb2] space-y-1.5">
-              <div className="flex items-start gap-2">
-                <ShieldAlert className="w-4 h-4 text-[#fb7185] shrink-0 mt-0.5" />
-                <span>
-                  每局至少生成 3 隻鬼魂，地圖上隨機出現與鬼魂數量 <strong className="text-[#f5ebd9]">1:1 對應</strong> 的「惡念缺口」（如 5 隻鬼即 5 個缺口）。缺口存在期間會隨時間持續增幅所有鬼魂移速與感知。
-                </span>
-              </div>
-              <div className="pl-6 space-y-1 text-[#b2a493]">
-                <div>· 靠近鬼魂並將鏡頭對準按 <strong className="text-[#fbbf24]">R 或滑鼠右鍵</strong> 拍照，獲得 1 份「殘念」並短暫震懾鬼魂；<strong className="text-[#fda4af]">每隻鬼整局僅可被拍攝一次</strong>。</div>
-                <div>· 持「殘念」的調查員若耗盡生命死亡，所攜帶的殘念將全數掉落於案發點，供存活隊友撿取接力。</div>
-                <div>· 攜帶殘念靠近惡念缺口按 <strong className="text-[#fbbf24]">F</strong> 即可消解缺口；消解全部缺口後，中央廣場開啟「回歸現實裂隙」，在 5 分鐘結束前衝入裂隙即獲得勝利，超時未逃脫則判定失敗。</div>
-              </div>
-            </div>
-          </section>
-
-          {/* 4. Collected Case Fragments */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#d8ccb8]">
-                四、已回收跡象碎片
-              </h3>
-              <span className="font-mono-num text-xs text-[#e5a446]">
-                已解鎖 {Math.min(unlockedFragments, CASE_FRAGMENTS.length)} /{' '}
-                {Math.min(Math.max(totalBreaches, 3), CASE_FRAGMENTS.length)}
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              {CASE_FRAGMENTS.slice(0, Math.max(5, totalBreaches)).map((frag, idx) => {
-                const unlocked = idx < unlockedFragments;
-                return (
-                  <div
+                {OPENING_PROLOGUE_LINES.map((line, idx) => (
+                  <p
                     key={idx}
-                    className={`px-3 py-2 rounded-[3px] border text-xs leading-relaxed ${
-                      unlocked
-                        ? 'bg-[#14100d] border-[#c98236]/45 text-[#efe4d1]'
-                        : 'bg-[#0b080a] border-[#8a6554]/18 text-[#6f645b]'
-                    }`}
+                    className="font-display text-sm sm:text-[15px] leading-relaxed text-[#efe4d1]"
                   >
-                    {unlocked
-                      ? frag
-                      : `【跡象碎片 0${idx + 1}】尚未歸位——消解對應數量的惡念缺口以還原此段真相。`}
+                    {line}
+                  </p>
+                ))}
+              </section>
+
+              {/* Core Worldview */}
+              <section className="space-y-2.5">
+                <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#e5a446] flex items-center gap-2">
+                  <span className="w-1.5 h-4 bg-[#e5a446] inline-block" />
+                  一、核心概念與世界觀定位
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {[
+                    { title: WORLDVIEW_LORE.essenceTitle, body: WORLDVIEW_LORE.essence },
+                    { title: WORLDVIEW_LORE.investigatorTitle, body: WORLDVIEW_LORE.investigator },
+                    { title: WORLDVIEW_LORE.escapeTitle, body: WORLDVIEW_LORE.escape },
+                  ].map((card) => (
+                    <div
+                      key={card.title}
+                      className="p-3.5 bg-[#100a0c]/92 border border-[#8a6554]/28 rounded-[3px] space-y-1.5"
+                    >
+                      <div className="font-display text-xs font-bold tracking-wider text-[#f3e7d4]">
+                        {card.title}
+                      </div>
+                      <p className="text-xs leading-relaxed text-[#b2a493]">{card.body}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Four Acts */}
+              <section className="space-y-2.5">
+                <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#fb7185] flex items-center gap-2">
+                  <span className="w-1.5 h-4 bg-[#e11d48] inline-block" />
+                  二、分幕劇情大綱
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {acts.map((act) => {
+                    const isActive = currentAct === act.act;
+                    const isDone = currentAct > act.act;
+                    return (
+                      <div
+                        key={act.act}
+                        className={`p-3.5 rounded-[3px] border space-y-1.5 ${
+                          isActive
+                            ? 'bg-[#1e0e13] border-[#e11d48]/65'
+                            : isDone
+                              ? 'bg-[#0e1513] border-[#34d399]/35'
+                              : 'bg-[#0f0a0c]/90 border-[#8a6554]/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-xs font-bold tracking-wider text-[#f5ebd9]">
+                            {act.roman}：{act.title}
+                          </span>
+                          {isActive && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#881337] text-[#ffe4e6] rounded-[2px]">
+                              當前進度
+                            </span>
+                          )}
+                          {isDone && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-bold bg-[#065f46] text-[#d1fae5] rounded-[2px]">
+                              已完成
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#c98236]">{act.subtitle}</div>
+                        <p className="text-xs leading-relaxed text-[#a89a89]">{act.summary}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </>
+          )}
+
+          {activeTab === 'characters' && (
+            <section className="space-y-4">
+              <p className="text-xs text-[#b5a592] leading-relaxed">
+                以下為目前檔案室已收錄的調查員與異度煞靈背景紀錄，彙整自現場筆錄與殘留執念波段。
+              </p>
+              <div className="space-y-3.5">
+                {CHARACTER_DOSSIER.map((entry) => (
+                  <article
+                    key={entry.id}
+                    className="relative overflow-hidden p-4 sm:p-5 bg-[#110b0c]/94 border border-[#8a6554]/30 rounded-[3px] space-y-3"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-y-0 left-0 w-[3px]"
+                      style={{ backgroundColor: entry.accent }}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 pl-1">
+                      <div className="flex items-center gap-2">
+                        {entry.id === 'investigator' ? (
+                          <User className="w-4 h-4 shrink-0" style={{ color: entry.accent }} />
+                        ) : (
+                          <Ghost className="w-4 h-4 shrink-0" style={{ color: entry.accent }} />
+                        )}
+                        <h3
+                          className="font-display text-base font-bold tracking-[0.14em]"
+                          style={{ color: entry.accent }}
+                        >
+                          {entry.name}
+                        </h3>
+                      </div>
+                      <span className="text-[11px] text-[#a89886]">{entry.roleTag}</span>
+                    </div>
+
+                    <p className="pl-1 font-display text-xs sm:text-sm italic text-[#efe3cd]/90">
+                      {entry.quote}
+                    </p>
+
+                    <div className="pl-1 grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs leading-relaxed">
+                      <div className="p-2.5 bg-[#0b0708]/88 border border-[#8a6554]/18 rounded-[2px] space-y-1">
+                        <div className="font-semibold text-[#e2cfa9]">身世與執念</div>
+                        <p className="text-[#aba092]">{entry.origin}</p>
+                      </div>
+                      <div className="p-2.5 bg-[#0b0708]/88 border border-[#8a6554]/18 rounded-[2px] space-y-1">
+                        <div className="font-semibold text-[#e2cfa9]">行為特徵</div>
+                        <p className="text-[#aba092]">{entry.behavior}</p>
+                      </div>
+                      <div className="p-2.5 bg-[#0b0708]/88 border border-[#8a6554]/18 rounded-[2px] space-y-1">
+                        <div className="font-semibold text-[#e2cfa9]">應對與破局線索</div>
+                        <p className="text-[#aba092]">{entry.counterplay}</p>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {activeTab === 'fragments' && (
+            <>
+              {/* Malice Breach & Camera Rules */}
+              <section className="space-y-2.5">
+                <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#7dd3fc] flex items-center gap-2">
+                  <span className="w-1.5 h-4 bg-[#38bdf8] inline-block" />
+                  惡念缺口與殘念機制
+                </h3>
+                <div className="p-3.5 bg-[#0c0d14]/92 border border-[#38bdf8]/28 rounded-[3px] text-xs leading-relaxed text-[#c6bfb2] space-y-1.5">
+                  <div className="flex items-start gap-2">
+                    <ShieldAlert className="w-4 h-4 text-[#fb7185] shrink-0 mt-0.5" />
+                    <span>
+                      每局至少生成 3 隻鬼魂，地圖上隨機出現與鬼魂數量{' '}
+                      <strong className="text-[#f5ebd9]">1:1 對應</strong> 的「惡念缺口」（如 5
+                      隻鬼即 5 個缺口）。缺口存在期間會隨時間持續增幅所有鬼魂移速與感知。
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          </section>
+                  <div className="pl-6 space-y-1 text-[#b2a493]">
+                    <div>
+                      · 靠近鬼魂並將鏡頭對準按 <strong className="text-[#fbbf24]">R 或滑鼠右鍵</strong>{' '}
+                      拍照，獲得 1 份「殘念」並短暫震懾鬼魂；
+                      <strong className="text-[#fda4af]">每隻鬼整局僅可被拍攝一次</strong>
+                      ，每次快門後皆需等待 <strong className="text-[#fbbf24]">10 秒冷卻</strong>。
+                    </div>
+                    <div>
+                      · 持「殘念」的調查員若耗盡生命死亡，所攜帶的殘念將全數掉落於案發點，供存活隊友撿取接力。
+                    </div>
+                    <div>
+                      · 攜帶殘念靠近惡念缺口按 <strong className="text-[#fbbf24]">F</strong>{' '}
+                      即可消解缺口；消解全部缺口後，中央廣場開啟「回歸現實裂隙」，在 5 分鐘結束前衝入裂隙即獲得勝利，超時未逃脫則判定失敗。
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Collected Case Fragments */}
+              <section className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-sm font-bold tracking-[0.16em] text-[#d8ccb8]">
+                    已回收跡象碎片
+                  </h3>
+                  <span className="font-mono-num text-xs text-[#e5a446]">
+                    已解鎖 {Math.min(unlockedFragments, CASE_FRAGMENTS.length)} /{' '}
+                    {Math.min(Math.max(totalBreaches, 3), CASE_FRAGMENTS.length)}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {CASE_FRAGMENTS.slice(0, Math.max(5, totalBreaches)).map((frag, idx) => {
+                    const unlocked = idx < unlockedFragments;
+                    return (
+                      <div
+                        key={idx}
+                        className={`px-3 py-2 rounded-[3px] border text-xs leading-relaxed ${
+                          unlocked
+                            ? 'bg-[#14100d] border-[#c98236]/45 text-[#efe4d1]'
+                            : 'bg-[#0b080a] border-[#8a6554]/18 text-[#6f645b]'
+                        }`}
+                      >
+                        {unlocked
+                          ? frag
+                          : `【跡象碎片 0${idx + 1}】尚未歸位——消解對應數量的惡念缺口以還原此段真相。`}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </>
+          )}
         </div>
 
         {/* Footer */}
@@ -325,3 +439,4 @@ export function StoryOverlay({
     </div>
   );
 }
+

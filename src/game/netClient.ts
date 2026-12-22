@@ -315,6 +315,26 @@ export class NetClient {
     this.send({ type: 'invite_friend', targetUid, roomCode });
   }
 
+  public lookupUid(targetUid: string): void {
+    this.send({ type: 'lookup_uid', targetUid });
+  }
+
+  public sendFriendRequest(targetUid: string): void {
+    this.send({ type: 'send_friend_request', targetUid });
+  }
+
+  public respondFriendRequest(requestId: string, accept: boolean): void {
+    this.send({ type: 'respond_friend_request', requestId, accept });
+  }
+
+  public requestChatHistory(targetUid: string): void {
+    this.send({ type: 'request_chat_history', targetUid });
+  }
+
+  public sendChatMessage(targetUid: string, text: string): void {
+    this.send({ type: 'send_chat_message', targetUid, text });
+  }
+
   public setRole(role: PlayerRole): void {
     this.send({ type: 'set_role', role });
   }

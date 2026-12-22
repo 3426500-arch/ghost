@@ -139,7 +139,113 @@ input:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .lantern-ambient-glow,
-  .eerie-mist-pulse {
+  .eerie-mist-pulse,
+  .cursor-lantern-steady,
+  .cursor-lantern-flicker,
+  .cursor-lantern-halo,
+  .cursor-lantern-halo-flicker {
     animation: none;
   }
 }
+
+/* Custom handheld lantern pointer on the 3D study desk menu */
+.desk-lantern-cursor-host,
+.desk-lantern-cursor-host button,
+.desk-lantern-cursor-host [role='button'],
+.desk-lantern-cursor-host a,
+.desk-lantern-cursor-host label {
+  cursor: none !important;
+}
+
+.desk-lantern-cursor-host input,
+.desk-lantern-cursor-host textarea,
+.desk-lantern-cursor-host select {
+  cursor: text !important;
+}
+
+@keyframes cursor-lantern-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.96;
+  }
+  50% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+}
+
+@keyframes cursor-lantern-dim-flicker {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  18% {
+    transform: scale(0.92);
+    opacity: 0.42;
+  }
+  42% {
+    transform: scale(0.97);
+    opacity: 0.85;
+  }
+  68% {
+    transform: scale(0.9);
+    opacity: 0.36;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.98;
+  }
+}
+
+@keyframes cursor-halo-breathe {
+  0%, 100% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.08);
+  }
+}
+
+@keyframes cursor-halo-dim-flicker {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  20% {
+    opacity: 0.12;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  45% {
+    opacity: 0.55;
+    transform: translate(-50%, -50%) scale(0.88);
+  }
+  70% {
+    opacity: 0.08;
+    transform: translate(-50%, -50%) scale(0.42);
+  }
+  100% {
+    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.cursor-lantern-steady {
+  transform-origin: center center;
+  animation: cursor-lantern-breathe 2.8s ease-in-out infinite;
+}
+
+.cursor-lantern-flicker {
+  transform-origin: center center;
+  animation: cursor-lantern-dim-flicker 340ms ease-out forwards;
+}
+
+.cursor-lantern-halo {
+  animation: cursor-halo-breathe 2.8s ease-in-out infinite;
+}
+
+.cursor-lantern-halo-flicker {
+  animation: cursor-halo-dim-flicker 340ms ease-out forwards;
+}
+

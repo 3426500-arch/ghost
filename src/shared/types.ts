@@ -482,6 +482,33 @@ export interface RoomInvitePayload {
   maxPlayers: number;
 }
 
+export interface WsLookupUserResult {
+  uid: string;
+  name: string;
+  status: FriendPresenceStatus;
+  found: boolean;
+}
+
+export interface WsFriendRequestItem {
+  requestId: string;
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  toName: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: number;
+}
+
+export interface WsChatMessage {
+  id: string;
+  pairId: string;
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  text: string;
+  createdAt: number;
+}
+
 // Network Messages
 export type ClientMessage =
   | { type: 'hello'; sessionToken: string; name: string; uid?: string }
@@ -490,6 +517,11 @@ export type ClientMessage =
   | { type: 'query_friends'; uids: string[] }
   | { type: 'add_friend'; targetUid: string }
   | { type: 'invite_friend'; targetUid: string; roomCode: string }
+  | { type: 'lookup_uid'; targetUid: string }
+  | { type: 'send_friend_request'; targetUid: string }
+  | { type: 'respond_friend_request'; requestId: string; accept: boolean }
+  | { type: 'request_chat_history'; targetUid: string }
+  | { type: 'send_chat_message'; targetUid: string; text: string }
   | { type: 'list_rooms' }
   | {
       type: 'create_room';
@@ -522,6 +554,12 @@ export type ServerMessage =
   | { type: 'friend_added'; friend: FriendStatusInfo }
   | { type: 'friends_status'; friends: FriendStatusInfo[] }
   | { type: 'friend_notice'; fromUid: string; fromName: string }
+  | { type: 'lookup_uid_result'; result: WsLookupUserResult }
+  | { type: 'friend_request_incoming'; request: WsFriendRequestItem }
+  | { type: 'friend_request_sent'; request: WsFriendRequestItem }
+  | { type: 'friend_request_resolved'; request: WsFriendRequestItem; friend?: FriendStatusInfo }
+  | { type: 'chat_history'; targetUid: string; pairId: string; messages: WsChatMessage[] }
+  | { type: 'chat_message_received'; message: WsChatMessage }
   | { type: 'room_invite'; invite: RoomInvitePayload }
   | { type: 'room_list'; rooms: RoomSummary[] }
   | { type: 'room_joined'; room: RoomInfo; playerId: string }

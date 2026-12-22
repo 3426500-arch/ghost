@@ -13,11 +13,76 @@ interface SpatialGhostVoice {
   ghostId: string | null;
 }
 
+export interface AudioPreferences {
+  sfxVolume: number;        // 0..1
+  bgmVolume: number;        // 0..1
+  enableAmbient: boolean;   // 環境背景音（風聲、木頭聲、空間殘響）
+  enableHeartbeat: boolean; // 心跳與壓迫感音效
+  enableFootsteps: boolean; // 腳步聲與互動音效
+  enableAlerts: boolean;    // 鬼魂警報與突襲音效
+}
+
+export const DEFAULT_AUDIO_PREFS: AudioPreferences = {
+  sfxVolume: 0.85,
+  bgmVolume: 0.65,
+  enableAmbient: true,
+  enableHeartbeat: true,
+  enableFootsteps: true,
+  enableAlerts: true,
+};
+
+const AUDIO_PREFS_STORAGE_KEY = 'xunji_audio_prefs_v1';
+
+export function loadAudioPreferences(): AudioPreferences {
+  try {
+    const raw = localStorage.getItem(AUDIO_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_AUDIO_PREFS };
+    const parsed = JSON.parse(raw) as Partial<AudioPreferences>;
+    return {
+      sfxVolume:
+        typeof parsed.sfxVolume === 'number' && Number.isFinite(parsed.sfxVolume)
+          ? Math.max(0, Math.min(1, parsed.sfxVolume))
+          : DEFAULT_AUDIO_PREFS.sfxVolume,
+      bgmVolume:
+        typeof parsed.bgmVolume === 'number' && Number.isFinite(parsed.bgmVolume)
+          ? Math.max(0, Math.min(1, parsed.bgmVolume))
+          : DEFAULT_AUDIO_PREFS.bgmVolume,
+      enableAmbient:
+        typeof parsed.enableAmbient === 'boolean'
+          ? parsed.enableAmbient
+          : DEFAULT_AUDIO_PREFS.enableAmbient,
+      enableHeartbeat:
+        typeof parsed.enableHeartbeat === 'boolean'
+          ? parsed.enableHeartbeat
+          : DEFAULT_AUDIO_PREFS.enableHeartbeat,
+      enableFootsteps:
+        typeof parsed.enableFootsteps === 'boolean'
+          ? parsed.enableFootsteps
+          : DEFAULT_AUDIO_PREFS.enableFootsteps,
+      enableAlerts:
+        typeof parsed.enableAlerts === 'boolean'
+          ? parsed.enableAlerts
+          : DEFAULT_AUDIO_PREFS.enableAlerts,
+    };
+  } catch {
+    return { ...DEFAULT_AUDIO_PREFS };
+  }
+}
+
+export function saveAudioPreferences(prefs: AudioPreferences): void {
+  try {
+    localStorage.setItem(AUDIO_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage denial
+  }
+}
+
 const MAX_SPATIAL_VOICES = 3;
 
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private prefs: AudioPreferences = loadAudioPreferences();
   private masterGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private sfxBus: GainNode | null = null;
@@ -113,18 +178,18 @@ export class GameAudio {
         this.oppressionFilter.connect(this.masterGain);
 
         this.sfxBus = this.ctx.createGain();
-        this.sfxBus.gain.value = 0.95;
+        this.sfxBus.gain.value = this.prefs.sfxVolume * 0.95;
         this.sfxBus.connect(this.masterGain);
 
         this.musicGain = this.ctx.createGain();
-        this.musicGain.gain.value = 0.56;
+        this.musicGain.gain.value = this.prefs.enableAmbient ? this.prefs.bgmVolume * 0.56 : 0;
         this.musicGain.connect(this.oppressionFilter);
 
         // Procedural dark stone courtyard convolution reverb
         this.reverbNode = this.ctx.createConvolver();
         this.reverbNode.buffer = this.buildImpulseResponse(this.ctx, 2.7, 2.6);
         this.reverbSend = this.ctx.createGain();
-        this.reverbSend.gain.value = 0.44;
+        this.reverbSend.gain.value = this.prefs.enableAmbient ? this.prefs.bgmVolume * 0.44 : 0;
         this.reverbSend.connect(this.reverbNode);
         this.reverbNode.connect(this.oppressionFilter);
       } catch {
@@ -139,6 +204,47 @@ export class GameAudio {
 
   public unlock(): void {
     this.ensureContext();
+  }
+
+  public getPreferences(): AudioPreferences {
+    return { ...this.prefs };
+  }
+
+  public setPreferences(next: AudioPreferences): void {
+    this.prefs = {
+      sfxVolume: Math.max(0, Math.min(1, next.sfxVolume)),
+      bgmVolume: Math.max(0, Math.min(1, next.bgmVolume)),
+      enableAmbient: Boolean(next.enableAmbient),
+      enableHeartbeat: Boolean(next.enableHeartbeat),
+      enableFootsteps: Boolean(next.enableFootsteps),
+      enableAlerts: Boolean(next.enableAlerts),
+    };
+    saveAudioPreferences(this.prefs);
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (this.sfxBus) {
+      this.sfxBus.gain.setTargetAtTime(this.prefs.sfxVolume * 0.95, t, 0.04);
+    }
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(
+        this.prefs.enableAmbient ? this.prefs.bgmVolume * 0.56 : 0,
+        t,
+        0.06,
+      );
+    }
+    if (this.reverbSend) {
+      this.reverbSend.gain.setTargetAtTime(
+        this.prefs.enableAmbient ? this.prefs.bgmVolume * 0.44 : 0,
+        t,
+        0.06,
+      );
+    }
+    if (!this.prefs.enableHeartbeat && this.oppressionFilter) {
+      this.oppressionFilter.frequency.setTargetAtTime(18000, t, 0.08);
+    }
+    if (!this.prefs.enableAlerts) {
+      this.silenceSpatialVoices();
+    }
   }
 
   public setMuted(mute: boolean): void {
@@ -272,7 +378,7 @@ export class GameAudio {
     isLocalGhost: boolean,
   ): void {
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
-    if (isLocalGhost || ghosts.length === 0) {
+    if (isLocalGhost || ghosts.length === 0 || !this.prefs.enableAlerts) {
       this.silenceSpatialVoices();
       return;
     }
@@ -521,8 +627,12 @@ export class GameAudio {
     }
     // Subtle oppressive muffled ear-tunneling when a ghost is extremely close
     if (this.oppressionFilter) {
-      const targetHz = 18000 - Math.pow(effective, 1.8) * 14200;
-      this.oppressionFilter.frequency.setTargetAtTime(Math.max(1800, targetHz), t, 0.28);
+      if (this.prefs.enableHeartbeat) {
+        const targetHz = 18000 - Math.pow(effective, 1.8) * 14200;
+        this.oppressionFilter.frequency.setTargetAtTime(Math.max(1800, targetHz), t, 0.28);
+      } else {
+        this.oppressionFilter.frequency.setTargetAtTime(18000, t, 0.16);
+      }
     }
   }
 
@@ -784,6 +894,7 @@ export class GameAudio {
   }
 
   public playFootstep(sprinting: boolean): void {
+    if (!this.prefs.enableFootsteps) return;
     const now = performance.now();
     const interval = sprinting ? 290 : 440;
     if (now - this.lastFootstepAt < interval) return;
@@ -814,6 +925,7 @@ export class GameAudio {
 
   /** Smooth dual-thump heartbeat transitioning fluidly from distant dread to frantic terror */
   public playHeartbeat(intensity: number): void {
+    if (!this.prefs.enableHeartbeat) return;
     const clamped = Math.max(0, Math.min(1, intensity));
     if (clamped <= 0.08) return;
     const now = performance.now();
@@ -852,6 +964,7 @@ export class GameAudio {
   }
 
   public playGhostStinger(): void {
+    if (!this.prefs.enableAlerts) return;
     const now = performance.now();
     if (now - this.lastStingerAt < 6500) return;
     this.lastStingerAt = now;
@@ -919,6 +1032,7 @@ export class GameAudio {
 
   /** Dry parchment rustle + muted iron clink on picking up talismans/items */
   public playPickup(): void {
+    if (!this.prefs.enableFootsteps) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -938,6 +1052,7 @@ export class GameAudio {
 
   /** Heavy industrial/ritual physical props (blast shutter, oil fire, cracked bronze gong) */
   public playPropActivate(kind: InteractableKind): void {
+    if (!this.prefs.enableFootsteps) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -1011,6 +1126,7 @@ export class GameAudio {
 
   /** Dull concrete clatter when discarding an item */
   public playDropItem(): void {
+    if (!this.prefs.enableFootsteps) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -1030,6 +1146,7 @@ export class GameAudio {
 
   /** Raw physical & ritual item-use foley (no arcade synth sweeps!) */
   public playItemUse(kind: ItemType): void {
+    if (!this.prefs.enableFootsteps) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -1137,6 +1254,7 @@ export class GameAudio {
 
   /** Visceral iron scrape + dull chest impact when sabotaged by a teammate */
   public playSabotageHit(): void {
+    if (!this.prefs.enableAlerts) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -1156,6 +1274,7 @@ export class GameAudio {
 
   /** Abandoned factory air-raid klaxon / tearing metal groan when Ghost C enters berserk */
   public playBerserkAlert(): void {
+    if (!this.prefs.enableAlerts) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -1188,6 +1307,7 @@ export class GameAudio {
 
   /** Brutal visceral impact when caught/damaged by a ghost (no cheesy sawtooth descend!) */
   public playCaught(): void {
+    if (!this.prefs.enableAlerts) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -1269,6 +1389,7 @@ export class GameAudio {
 
   /** Mechanical vintage camera shutter click + flash capacitor whine */
   public playCameraShutter(success: boolean): void {
+    if (!this.prefs.enableFootsteps) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const t = ctx.currentTime;
@@ -1350,6 +1471,43 @@ export class GameAudio {
       osc.start(t + idx * 0.08);
       osc.stop(t + 2.7);
     });
+  }
+
+  /** Subtle tactile lantern click when clicking on the antique desk menu */
+  public playLanternClick(): void {
+    if (!this.prefs.enableFootsteps) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const t = ctx.currentTime;
+    this.playNoiseBurst(t, 0.045, 'bandpass', 1100, 420, 2.2, 0.12, 0.18);
+  }
+
+  /** Crisp parchment/folder rustle when selecting desk documents */
+  public playPaperRustle(): void {
+    if (!this.prefs.enableFootsteps) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const t = ctx.currentTime;
+    this.playNoiseBurst(t, 0.12, 'bandpass', 2200, 950, 1.1, 0.09, 0.22);
+  }
+
+  /** Short test chime for the audio mixer preview button */
+  public playTestSfx(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(523.25, t);
+    osc.frequency.exponentialRampToValueAtTime(659.25, t + 0.12);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.26);
+    osc.connect(g);
+    g.connect(this.sfxBus);
+    osc.start(t);
+    osc.stop(t + 0.28);
   }
 
   public dispose(): void {

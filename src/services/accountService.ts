@@ -23,6 +23,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, FIREBASE_PROJECT_ID, handleFirestoreError, OperationType } from '../firebase';
 import type { FriendEntry, MapId } from '../shared/types';
+import { syncPlayerDirectoryEntry } from './socialService';
 
 export interface CareerStats {
   matchesPlayed: number;
@@ -181,7 +182,7 @@ export async function loadOrInitUserProfile(
     if (snap.exists()) {
       const data = snap.data();
       const createdTs = data.createdAt as Timestamp | undefined;
-      return {
+      const profile: UserAccountProfile = {
         uid: user.uid,
         playerUid: sanitizePlayerUid(typeof data.playerUid === 'string' ? data.playerUid : fallback?.playerUid),
         displayName: sanitizeDisplayName(
@@ -192,6 +193,8 @@ export async function loadOrInitUserProfile(
         careerStats: normalizeCareerStats(data.careerStats),
         createdAtMs: createdTs && typeof createdTs.toMillis === 'function' ? createdTs.toMillis() : undefined,
       };
+      void syncPlayerDirectoryEntry(user.uid, profile.playerUid, profile.displayName);
+      return profile;
     }
 
     const displayName = sanitizeDisplayName(fallback?.displayName || user.displayName || '夜行探險者');
@@ -209,6 +212,7 @@ export async function loadOrInitUserProfile(
       updatedAt: serverTimestamp(),
     };
     await setDoc(ref, payload);
+    void syncPlayerDirectoryEntry(user.uid, playerUid, displayName);
     return {
       uid: user.uid,
       playerUid,
@@ -263,6 +267,15 @@ export async function saveCloudDisplayName(userId: string, displayName: string):
       displayName: cleanName,
       updatedAt: serverTimestamp(),
     });
+    try {
+      const snap = await getDoc(doc(db, 'users', userId));
+      const pUid = snap.exists() && typeof snap.data().playerUid === 'string' ? snap.data().playerUid : '';
+      if (pUid) {
+        void syncPlayerDirectoryEntry(userId, pUid, cleanName);
+      }
+    } catch {
+      // Non-fatal
+    }
     return cleanName;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

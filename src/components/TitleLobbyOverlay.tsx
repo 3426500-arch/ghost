@@ -84,6 +84,8 @@ interface TitleLobbyOverlayProps {
   onStartMatch: () => void;
   onLeaveRoom: () => void;
   onOpenDossier: () => void;
+  deskOverlayMode?: boolean;
+  onCloseToDesk?: () => void;
 }
 
 function HorrorCornerClasps({ tone = 'amber' }: { tone?: 'amber' | 'crimson' }) {
@@ -387,6 +389,8 @@ export function TitleLobbyOverlay({
   onStartMatch,
   onLeaveRoom,
   onOpenDossier,
+  deskOverlayMode = false,
+  onCloseToDesk,
 }: TitleLobbyOverlayProps) {
   const [joinCode, setJoinCode] = useState('');
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
@@ -484,7 +488,11 @@ export function TitleLobbyOverlay({
           : 'opacity 180ms ease-out';
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-8 pointer-events-none">
+    <div
+      className={`fixed inset-0 ${
+        deskOverlayMode ? 'z-40' : 'z-20'
+      } flex flex-col justify-between p-4 sm:p-8 pointer-events-none`}
+    >
       {/* Full-bleed Game Cover Artwork on Title Cover (with dynamic right-side hanging lantern overlay) */}
       {mode === 'title' && (
         <div className="fixed inset-0 pointer-events-none bg-[#070608] overflow-hidden">
@@ -562,7 +570,7 @@ export function TitleLobbyOverlay({
       )}
 
       {/* Haunted Corridors & Blood-Mist Atmospheric Scrim on Setup Pages and Lobby */}
-      {mode !== 'title' && (
+      {mode !== 'title' && !deskOverlayMode && (
         <div className="fixed inset-0 pointer-events-none bg-[#060507] overflow-hidden">
           {!coverImgFailed && (
             <img
@@ -599,28 +607,40 @@ export function TitleLobbyOverlay({
         </div>
       )}
 
-      {/* Top-Right Persistent Account Trigger */}
-      <div className="fixed top-4 right-4 z-30 pointer-events-auto">
-        <button
-          type="button"
-          data-testid="account-trigger-btn"
-          onClick={onOpenAccountModal}
-          className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#f3e8d6] bg-[#120d0e]/92 hover:bg-[#1e1514] border border-[#b47432]/45 hover:border-[#e5a446]/70 rounded-[4px] shadow-lg transition-colors whitespace-nowrap cursor-pointer"
-        >
-          {accountProfile ? (
-            <>
-              <ShieldCheck className="w-3.5 h-3.5 text-[#86efac] shrink-0" />
-              <span className="max-w-[110px] truncate font-semibold">{accountProfile.displayName}</span>
-              <span className="font-mono-num text-[11px] text-[#e5a446]">{accountProfile.playerUid}</span>
-            </>
-          ) : (
-            <>
-              <KeyRound className="w-3.5 h-3.5 text-[#e5a446] shrink-0" />
-              <span>{authLoading ? '驗證帳號中…' : '訪客模式 · 登入 / 註冊'}</span>
-            </>
-          )}
-        </button>
-      </div>
+      {mode !== 'title' && deskOverlayMode && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-auto bg-[#050407]/78"
+          onClick={() => {
+            if (mode !== 'lobby' && onCloseToDesk) onCloseToDesk();
+          }}
+        />
+      )}
+
+      {/* Top-Right Persistent Account Trigger (hidden over desk since quill opens account modal) */}
+      {!deskOverlayMode && (
+        <div className="fixed top-4 right-4 z-30 pointer-events-auto">
+          <button
+            type="button"
+            data-testid="account-trigger-btn"
+            onClick={onOpenAccountModal}
+            className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#f3e8d6] bg-[#120d0e]/92 hover:bg-[#1e1514] border border-[#b47432]/45 hover:border-[#e5a446]/70 rounded-[4px] shadow-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            {accountProfile ? (
+              <>
+                <ShieldCheck className="w-3.5 h-3.5 text-[#86efac] shrink-0" />
+                <span className="max-w-[110px] truncate font-semibold">{accountProfile.displayName}</span>
+                <span className="font-mono-num text-[11px] text-[#e5a446]">{accountProfile.playerUid}</span>
+              </>
+            ) : (
+              <>
+                <KeyRound className="w-3.5 h-3.5 text-[#e5a446] shrink-0" />
+                <span>{authLoading ? '驗證帳號中…' : '訪客模式 · 登入 / 註冊'}</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* Main Content */}
       <div
@@ -762,10 +782,10 @@ export function TitleLobbyOverlay({
                 </div>
                 <div>
                   <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[0.18em] text-[#f2e7d3]">
-                    單人模擬
+                    {deskOverlayMode ? '初步還原' : '單人模擬'}
                   </h1>
                   <p className="text-xs text-[#9c8e7c] mt-0.5 tracking-wide">
-                    孤燈入廊 · 本機離線演練，可自由調遣煞靈數量
+                    單人模擬 · 孤燈入廊，本機離線演練並自由調遣煞靈數量
                   </p>
                 </div>
               </div>
@@ -776,16 +796,20 @@ export function TitleLobbyOverlay({
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e5c89b] hover:text-[#fff5e4] bg-[#19110e] hover:bg-[#2a1b14] border border-[#9c6c30]/40 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-[#e5a446]" />
-                  案件卷宗
+                  回顧舊檔
                 </button>
                 <button
                   type="button"
                   disabled={isTransitioning}
-                  onClick={() => onNavigateWithLantern('title')}
+                  onClick={() =>
+                    deskOverlayMode && onCloseToDesk
+                      ? onCloseToDesk()
+                      : onNavigateWithLantern('title')
+                  }
                   className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#261618] border border-[#8c644c]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  返回封面
+                  {deskOverlayMode ? '返回書桌' : '返回封面'}
                 </button>
               </div>
             </div>
@@ -945,9 +969,11 @@ export function TitleLobbyOverlay({
                 </div>
                 <div>
                   <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[0.18em] text-[#f5e7e4]">
-                    多人模擬
+                    {deskOverlayMode ? '線索拼湊' : '多人模擬'}
                   </h1>
                   <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-[#9c8c88]">
+                    <span>多人模擬</span>
+                    <span aria-hidden="true">·</span>
                     <span className="font-mono-num text-[#d8c4bc]">{connLabel}</span>
                     {connectionStatus !== 'connected' && (
                       <button
@@ -968,16 +994,20 @@ export function TitleLobbyOverlay({
                   className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e5c89b] hover:text-[#fff5e4] bg-[#191012] hover:bg-[#2a171b] border border-[#9c6c30]/40 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-[#e5a446]" />
-                  案件卷宗
+                  回顧舊檔
                 </button>
                 <button
                   type="button"
                   disabled={isTransitioning}
-                  onClick={() => onNavigateWithLantern('title')}
+                  onClick={() =>
+                    deskOverlayMode && onCloseToDesk
+                      ? onCloseToDesk()
+                      : onNavigateWithLantern('title')
+                  }
                   className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#281519] border border-[#9a5c65]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  返回封面
+                  {deskOverlayMode ? '返回書桌' : '返回封面'}
                 </button>
               </div>
             </div>

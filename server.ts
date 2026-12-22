@@ -34,6 +34,8 @@ import type {
   RoomSummary,
   ServerMessage,
   SimEvent,
+  WsChatMessage,
+  WsFriendRequestItem,
 } from './src/shared/types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -91,7 +93,21 @@ const clientsByToken = new Map<string, ConnectedClient>();
 const clientsById = new Map<string, ConnectedClient>();
 const clientsByUid = new Map<string, ConnectedClient>();
 const knownUsersByUid = new Map<string, { uid: string; name: string }>();
+const wsFriendRequestsById = new Map<string, WsFriendRequestItem>();
+const wsChatHistoryByPair = new Map<string, WsChatMessage[]>();
+const wsFriendsByUid = new Map<string, Set<string>>();
 const rooms = new Map<string, GameRoom>();
+
+function canonicalPairId(a: string, b: string): string {
+  return a < b ? `${a}_${b}` : `${b}_${a}`;
+}
+
+function addWsMutualFriend(a: string, b: string): void {
+  if (!wsFriendsByUid.has(a)) wsFriendsByUid.set(a, new Set());
+  if (!wsFriendsByUid.has(b)) wsFriendsByUid.set(b, new Set());
+  wsFriendsByUid.get(a)!.add(b);
+  wsFriendsByUid.get(b)!.add(a);
+}
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -544,6 +560,159 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
         maxPlayers: MAX_PLAYERS_PER_ROOM,
       },
     });
+    return;
+  }
+
+  if (msg.type === 'lookup_uid') {
+    const targetUid = sanitizeUid(msg.targetUid);
+    if (targetUid.length < 6) {
+      sendMsg(client.ws, {
+        type: 'lookup_uid_result',
+        result: { uid: targetUid, name: '', status: 'offline', found: false },
+      });
+      return;
+    }
+    const active = clientsByUid.get(targetUid);
+    const known = knownUsersByUid.get(targetUid);
+    if (active || known) {
+      const info = buildFriendStatus(targetUid);
+      sendMsg(client.ws, {
+        type: 'lookup_uid_result',
+        result: {
+          uid: info.uid,
+          name: info.name,
+          status: info.status,
+          found: true,
+        },
+      });
+    } else {
+      sendMsg(client.ws, {
+        type: 'lookup_uid_result',
+        result: { uid: targetUid, name: '', status: 'offline', found: false },
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'send_friend_request') {
+    const targetUid = sanitizeUid(msg.targetUid);
+    if (targetUid.length < 6 || targetUid === client.uid) {
+      sendMsg(client.ws, { type: 'error', message: 'UID 格式不正確或無法加自己為好友' });
+      return;
+    }
+    const targetKnown = clientsByUid.get(targetUid) ?? knownUsersByUid.get(targetUid);
+    const toName = targetKnown?.name ?? `旅人_${targetUid.slice(0, 4)}`;
+    // Check if an identical pending request already exists
+    let reqItem: WsFriendRequestItem | undefined;
+    for (const existing of wsFriendRequestsById.values()) {
+      if (
+        existing.status === 'pending' &&
+        existing.fromUid === client.uid &&
+        existing.toUid === targetUid
+      ) {
+        reqItem = existing;
+        break;
+      }
+    }
+    if (!reqItem) {
+      reqItem = {
+        requestId: generateId('fr'),
+        fromUid: client.uid,
+        fromName: client.name,
+        toUid: targetUid,
+        toName,
+        status: 'pending',
+        createdAt: Date.now(),
+      };
+      wsFriendRequestsById.set(reqItem.requestId, reqItem);
+    }
+    sendMsg(client.ws, { type: 'friend_request_sent', request: reqItem });
+    const targetClient = clientsByUid.get(targetUid);
+    if (targetClient?.ws && targetClient.ws.readyState === WebSocket.OPEN) {
+      sendMsg(targetClient.ws, { type: 'friend_request_incoming', request: reqItem });
+    }
+    return;
+  }
+
+  if (msg.type === 'respond_friend_request') {
+    const reqItem = wsFriendRequestsById.get(msg.requestId);
+    if (!reqItem || reqItem.toUid !== client.uid || reqItem.status !== 'pending') {
+      return;
+    }
+    reqItem.status = msg.accept ? 'accepted' : 'rejected';
+    const senderClient = clientsByUid.get(reqItem.fromUid);
+    if (msg.accept) {
+      addWsMutualFriend(reqItem.fromUid, reqItem.toUid);
+      client.subscribedFriendUids.add(reqItem.fromUid);
+      const fromInfo = buildFriendStatus(reqItem.fromUid);
+      const toInfo = buildFriendStatus(reqItem.toUid);
+      sendMsg(client.ws, {
+        type: 'friend_request_resolved',
+        request: reqItem,
+        friend: fromInfo,
+      });
+      if (senderClient?.ws && senderClient.ws.readyState === WebSocket.OPEN) {
+        senderClient.subscribedFriendUids.add(reqItem.toUid);
+        sendMsg(senderClient.ws, {
+          type: 'friend_request_resolved',
+          request: reqItem,
+          friend: toInfo,
+        });
+      }
+    } else {
+      sendMsg(client.ws, { type: 'friend_request_resolved', request: reqItem });
+      if (senderClient?.ws && senderClient.ws.readyState === WebSocket.OPEN) {
+        sendMsg(senderClient.ws, { type: 'friend_request_resolved', request: reqItem });
+      }
+    }
+    return;
+  }
+
+  if (msg.type === 'request_chat_history') {
+    const targetUid = sanitizeUid(msg.targetUid);
+    if (targetUid.length < 6 || targetUid === client.uid) return;
+    const pairId = canonicalPairId(client.uid, targetUid);
+    const messages = (wsChatHistoryByPair.get(pairId) ?? []).slice(-80);
+    sendMsg(client.ws, { type: 'chat_history', targetUid, pairId, messages });
+    return;
+  }
+
+  if (msg.type === 'send_chat_message') {
+    const targetUid = sanitizeUid(msg.targetUid);
+    const text = typeof msg.text === 'string' ? msg.text.trim().slice(0, 500) : '';
+    if (targetUid.length < 6 || targetUid === client.uid || !text) return;
+    const myFriends = wsFriendsByUid.get(client.uid);
+    if (!myFriends || !myFriends.has(targetUid)) {
+      // Also allow if the client previously added each other via subscribed list & both mutually exist
+      const targetClientCheck = clientsByUid.get(targetUid);
+      if (
+        !client.subscribedFriendUids.has(targetUid) ||
+        !targetClientCheck?.subscribedFriendUids.has(client.uid)
+      ) {
+        sendMsg(client.ws, { type: 'error', message: '需先互相成為好友後才能開啟聊天' });
+        return;
+      }
+      addWsMutualFriend(client.uid, targetUid);
+    }
+    const pairId = canonicalPairId(client.uid, targetUid);
+    const chatMsg: WsChatMessage = {
+      id: generateId('msg'),
+      pairId,
+      fromUid: client.uid,
+      fromName: client.name,
+      toUid: targetUid,
+      text,
+      createdAt: Date.now(),
+    };
+    const bucket = wsChatHistoryByPair.get(pairId) ?? [];
+    bucket.push(chatMsg);
+    if (bucket.length > 100) bucket.splice(0, bucket.length - 100);
+    wsChatHistoryByPair.set(pairId, bucket);
+    sendMsg(client.ws, { type: 'chat_message_received', message: chatMsg });
+    const targetClient = clientsByUid.get(targetUid);
+    if (targetClient?.ws && targetClient.ws.readyState === WebSocket.OPEN) {
+      sendMsg(targetClient.ws, { type: 'chat_message_received', message: chatMsg });
+    }
     return;
   }
 
