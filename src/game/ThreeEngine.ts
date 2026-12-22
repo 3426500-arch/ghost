@@ -54,6 +54,7 @@ import {
   type InteractableMeshRig,
   type PlayerMeshRig,
 } from './models';
+import { loadLanternSpiritGltf } from './lanternSpirit';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
 
 export interface NearbyInteractableInfo {
@@ -140,6 +141,7 @@ export class ThreeGameEngine {
   private currentMapId: MapId = 'factory';
 
   private ghostRigs = new Map<string, GhostMeshRig>();
+  private ghostAnimState = new Map<string, { prevX: number; prevZ: number; prevCatchCd: number }>();
   private playerRigs = new Map<string, PlayerMeshRig>();
   private interactableRigs = new Map<string, InteractableMeshRig>();
   private remoteMotion = new Map<string, { prevX: number; prevZ: number; stride: number }>();
@@ -298,6 +300,9 @@ export class ThreeGameEngine {
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+
+    // Preload lantern_spirit.glb so Ghost B appears immediately when spawned
+    void loadLanternSpiritGltf().catch(() => {});
 
     // Detect software WebGL (SwiftShader/llvmpipe) strictly from renderer string
     this.isSoftwareGl = (() => {
@@ -1136,8 +1141,10 @@ export class ThreeGameEngine {
     }
     for (const [id, rig] of this.ghostRigs.entries()) {
       if (!activeGhostIds.has(id)) {
+        rig.disposeGlb?.();
         this.scene.remove(rig.group);
         this.ghostRigs.delete(id);
+        this.ghostAnimState.delete(id);
       }
     }
 
@@ -1323,8 +1330,12 @@ export class ThreeGameEngine {
   }
 
   private clearDynamicEntities(): void {
-    for (const rig of this.ghostRigs.values()) this.scene.remove(rig.group);
+    for (const rig of this.ghostRigs.values()) {
+      rig.disposeGlb?.();
+      this.scene.remove(rig.group);
+    }
     this.ghostRigs.clear();
+    this.ghostAnimState.clear();
     for (const rig of this.playerRigs.values()) this.scene.remove(rig.group);
     this.playerRigs.clear();
     this.remoteMotion.clear();
@@ -1977,22 +1988,43 @@ export class ThreeGameEngine {
 
       const isPaused = g.catchCooldown > 0 || g.stunTimer > 0;
       const isSlowed = g.slowTimer > 0;
-      const floatY = isPaused ? -0.18 : Math.sin(elapsedSec * 3.4 + g.x) * 0.16;
-      rig.bodyMesh.position.y = floatY;
+      if (rig.type === 'B') {
+        const anim = this.ghostAnimState.get(g.id) ?? {
+          prevX: rig.group.position.x,
+          prevZ: rig.group.position.z,
+          prevCatchCd: g.catchCooldown,
+        };
+        const moved = Math.hypot(
+          rig.group.position.x - anim.prevX,
+          rig.group.position.z - anim.prevZ,
+        );
+        const justAttacked = g.catchCooldown > 0.2 && anim.prevCatchCd <= 0.01;
+        anim.prevX = rig.group.position.x;
+        anim.prevZ = rig.group.position.z;
+        anim.prevCatchCd = g.catchCooldown;
+        this.ghostAnimState.set(g.id, anim);
 
-      // Limb & head haunt motion
-      const sway = isPaused ? 0.08 : Math.sin(elapsedSec * (g.state === 'chasing' ? 6.2 : 2.6)) * 0.22;
-      if (rig.armL) rig.armL.rotation.x = -0.55 + sway;
-      if (rig.armR) rig.armR.rotation.x = -0.55 - sway;
-      if (rig.headGroup) {
-        rig.headGroup.position.y = 1.66 + floatY * 0.6;
-        rig.headGroup.rotation.z = isPaused ? 0.22 : Math.sin(elapsedSec * 2.1 + g.z) * 0.09;
-      }
-      if (rig.lanternPivot) {
-        rig.lanternPivot.rotation.z = Math.sin(elapsedSec * 3.8) * 0.24;
-      }
-      if (rig.shackleRing) {
-        rig.shackleRing.rotation.y += dt * (g.berserk ? 3.5 : 1.1);
+        const isMoving =
+          moved > 0.004 || g.state === 'chasing' || g.state === 'wandering';
+        rig.glbController?.update(dt, { isMoving, isPaused, justAttacked });
+      } else {
+        const floatY = isPaused ? -0.18 : Math.sin(elapsedSec * 3.4 + g.x) * 0.16;
+        rig.bodyMesh.position.y = floatY;
+
+        // Limb & head haunt motion
+        const sway = isPaused ? 0.08 : Math.sin(elapsedSec * (g.state === 'chasing' ? 6.2 : 2.6)) * 0.22;
+        if (rig.armL) rig.armL.rotation.x = -0.55 + sway;
+        if (rig.armR) rig.armR.rotation.x = -0.55 - sway;
+        if (rig.headGroup) {
+          rig.headGroup.position.y = 1.66 + floatY * 0.6;
+          rig.headGroup.rotation.z = isPaused ? 0.22 : Math.sin(elapsedSec * 2.1 + g.z) * 0.09;
+        }
+        if (rig.lanternPivot) {
+          rig.lanternPivot.rotation.z = Math.sin(elapsedSec * 3.8) * 0.24;
+        }
+        if (rig.shackleRing) {
+          rig.shackleRing.rotation.y += dt * (g.berserk ? 3.5 : 1.1);
+        }
       }
 
       // Cooldown / stun ground halo
@@ -2028,19 +2060,12 @@ export class ThreeGameEngine {
         (rig.ringB.material as THREE.MeshBasicMaterial).opacity = active ? 0.55 : 0.14;
       }
 
-      // Ghost B: gaze cone brightens crimson when locking sight on a player
-      if (rig.type === 'B' && rig.gazeCone) {
-        const coneMat = rig.gazeCone.material as THREE.MeshBasicMaterial;
-        const chasing = g.state === 'chasing';
-        coneMat.opacity = isPaused ? 0.03 : chasing ? 0.28 : 0.11;
-        coneMat.color.setHex(chasing ? 0xff2244 : 0xe05263);
-      }
-
       if (rig.remnantAura) {
         rig.remnantAura.visible = !g.photographed;
         if (!g.photographed) {
           rig.remnantAura.rotation.z += dt * 1.9;
-          rig.remnantAura.position.y = 2.86 + Math.sin(elapsedSec * 4 + g.x) * 0.1;
+          const auraBaseY = rig.type === 'B' ? 2.86 * 1.5 : 2.86;
+          rig.remnantAura.position.y = auraBaseY + Math.sin(elapsedSec * 4 + g.x) * 0.1;
           const auraMat = rig.remnantAura.material as THREE.MeshBasicMaterial;
           auraMat.opacity = 0.62 + Math.sin(elapsedSec * 5.2) * 0.22;
         }
@@ -2395,6 +2420,9 @@ export class ThreeGameEngine {
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.exitPointerLock();
+    for (const rig of this.ghostRigs.values()) rig.disposeGlb?.();
+    this.ghostRigs.clear();
+    this.ghostAnimState.clear();
     for (const g of this.lanternGeometries) g.dispose();
     for (const m of this.lanternMaterials) m.dispose();
     this.lanternGeometries = [];

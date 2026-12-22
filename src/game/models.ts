@@ -18,6 +18,11 @@ import {
   getFloorSurfaceY,
 } from '../shared/mapGen';
 import type { GhostType, InteractableProp, ItemType, MapId, Obstacle } from '../shared/types';
+import {
+  instantiateLanternSpirit,
+  loadLanternSpiritGltf,
+  type LanternSpiritController,
+} from './lanternSpirit';
 import type { ProceduralTexturePack } from './textures';
 
 export const PLAYER_COLORS = [
@@ -56,6 +61,8 @@ export interface GhostMeshRig {
   cooldownHalo: THREE.Mesh;
   slowRing: THREE.Mesh;
   remnantAura?: THREE.Mesh;
+  glbController?: LanternSpiritController;
+  disposeGlb?: () => void;
 }
 
 export interface PlayerMeshRig {
@@ -2438,7 +2445,7 @@ function buildVillageObstacleGroup(
 /**
  * Refined multi-part procedural 3D Ghost models with articulated limbs, anatomical details & clear silhouettes:
  * - Ghost A (聽音鬼): Blindfolded acoustic wraith with exposed ribcage, bronze ear-horns & pulsing sonic rings
- * - Ghost B (凝視鬼): Towering crimson cyclops lantern-bearer wraith with swinging soul-lantern & gaze cone
+ * - Ghost B (凝視鬼): Unmodified lantern_spirit.glb animated wraith (Idle / Move / Attack)
  * - Ghost C (穿牆狂暴鬼): Ethereal cyan chained phantom -> fiery obsidian-horned Berserk demon
  */
 export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture): GhostMeshRig {
@@ -2618,125 +2625,44 @@ export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture)
   }
 
   if (type === 'B') {
-    // 鬼B: Towering Crimson Cyclops Lantern-Bearer Wraith
-    const cloakPts = [
-      new THREE.Vector2(0.84, 0.1),
-      new THREE.Vector2(0.56, 0.95),
-      new THREE.Vector2(0.42, 1.72),
-      new THREE.Vector2(0.5, 2.02),
-      new THREE.Vector2(0.28, 2.48),
-      new THREE.Vector2(0.0, 2.72),
-    ];
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x3b1019,
-      emissive: 0x24060d,
-      emissiveIntensity: 0.6,
-      roughness: 0.74,
-      metalness: 0.14,
-    });
-    const bodyMesh = new THREE.Mesh(new THREE.LatheGeometry(cloakPts, 18), bodyMat);
-    bodyMesh.castShadow = true;
+    // 鬼B (凝視鬼): Unmodified lantern_spirit.glb model & animations from lantern_spirit_demo.html
+    const bodyMesh = new THREE.Mesh();
+    bodyMesh.visible = false;
+    const coreMesh = new THREE.Mesh();
+    coreMesh.visible = false;
 
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: 0x6b1622,
-      roughness: 0.42,
-      metalness: 0.55,
-    });
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.44, 0.36, 10), armorMat);
-    collar.position.y = 1.9;
-    bodyMesh.add(collar);
-
-    // Jagged shoulder pauldrons with minor watching eyes
-    const eyeEmissive = new THREE.MeshStandardMaterial({
-      color: 0xff6b81,
-      emissive: 0xf43f5e,
-      emissiveIntensity: 2.6,
-      roughness: 0.15,
-    });
-    for (const side of [-1, 1]) {
-      const pauldron = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.58, 6), armorMat);
-      pauldron.position.set(side * 0.56, 2.02, 0);
-      pauldron.rotation.z = side * -0.65;
-      const smallEye = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), eyeEmissive);
-      smallEye.position.set(side * 0.58, 1.98, 0.18);
-      bodyMesh.add(pauldron, smallEye);
-    }
-
-    // Hooded visage & detailed giant Cyclops Eye
-    const headGroup = new THREE.Group();
-    headGroup.position.set(0, 2.18, 0.24);
-    const sclera = new THREE.Mesh(
-      new THREE.SphereGeometry(0.25, 16, 16),
-      new THREE.MeshStandardMaterial({ color: 0xfef2f2, emissive: 0x7f1d1d, emissiveIntensity: 0.6 }),
-    );
-    const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 14), eyeEmissive);
-    coreMesh.position.set(0, 0, 0.13);
-    const pupil = new THREE.Mesh(
-      new THREE.BoxGeometry(0.045, 0.22, 0.08),
-      new THREE.MeshBasicMaterial({ color: 0x090204 }),
-    );
-    pupil.position.set(0, 0, 0.24);
-    headGroup.add(sclera, coreMesh, pupil);
-
-    // Sweeping translucent vision cone pointing along +Z
-    const coneGeo = new THREE.ConeGeometry(4.4, 12.0, 22, 1, true);
-    coneGeo.translate(0, -6.0, 0);
-    coneGeo.rotateX(-Math.PI / 2);
-    const coneMat = new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
-      transparent: true,
-      opacity: 0.12,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const gazeCone = new THREE.Mesh(coneGeo, coneMat);
-    gazeCone.position.set(0, 2.04, 0.42);
-
-    // Left clawed arm + Right lantern-bearing arm with swinging iron soul-lantern
-    const armL = new THREE.Group();
-    armL.position.set(-0.52, 1.82, 0.05);
-    const armLMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.045, 0.82, 8), boneMat);
-    armLMesh.position.set(0, -0.22, 0.34);
-    armLMesh.rotation.x = -1.0;
-    armL.add(armLMesh);
-    for (let c = -1; c <= 1; c++) {
-      const claw = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.3, 5), armorMat);
-      claw.position.set(c * 0.05, -0.44, 0.72);
-      claw.rotation.x = Math.PI * 0.48;
-      armL.add(claw);
-    }
-
-    const armR = new THREE.Group();
-    armR.position.set(0.54, 1.82, 0.08);
-    const armRMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.05, 0.78, 8), boneMat);
-    armRMesh.position.set(0.04, -0.14, 0.36);
-    armRMesh.rotation.x = -1.25;
-    const lanternPivot = new THREE.Group();
-    lanternPivot.position.set(0.06, -0.26, 0.72);
-    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.28, 6), armorMat);
-    chain.position.y = -0.14;
-    const cage = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.34, 6, 1, true), armorMat);
-    cage.position.y = -0.42;
-    const soulFlame = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), eyeEmissive);
-    soulFlame.position.y = -0.42;
-    lanternPivot.add(chain, cage, soulFlame);
-    armR.add(armRMesh, lanternPivot);
-
-    group.add(bodyMesh, headGroup, gazeCone, armL, armR);
-    return {
+    const rig: GhostMeshRig = {
       group,
       type,
       bodyMesh,
       coreMesh,
-      headGroup,
-      armL,
-      armR,
-      lanternPivot,
-      gazeCone,
       cooldownHalo,
       slowRing,
       remnantAura,
     };
+
+    let disposed = false;
+    rig.disposeGlb = () => {
+      disposed = true;
+      if (rig.glbController) {
+        rig.glbController.dispose();
+        rig.group.remove(rig.glbController.root);
+        rig.glbController = undefined;
+      }
+    };
+
+    loadLanternSpiritGltf()
+      .then((gltf) => {
+        if (disposed) return;
+        const controller = instantiateLanternSpirit(gltf);
+        rig.glbController = controller;
+        rig.group.add(controller.root);
+      })
+      .catch((err) => {
+        console.error('Failed to load lantern_spirit.glb for Ghost B:', err);
+      });
+
+    return rig;
   }
 
   if (type === 'P') {
