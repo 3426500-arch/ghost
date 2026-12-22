@@ -54,6 +54,7 @@ import {
   type InteractableMeshRig,
   type PlayerMeshRig,
 } from './models';
+import { loadBrideGhostGltf } from './brideGhost';
 import { loadLanternSpiritGltf } from './lanternSpirit';
 import { loadWraithGltf } from './wraith';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
@@ -302,7 +303,8 @@ export class ThreeGameEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    // Preload GLB ghost models so Ghost B & C appear immediately when spawned
+    // Preload GLB ghost models so Ghost A, B & C appear immediately when spawned
+    void loadBrideGhostGltf().catch(() => {});
     void loadLanternSpiritGltf().catch(() => {});
     void loadWraithGltf().catch(() => {});
 
@@ -1990,7 +1992,7 @@ export class ThreeGameEngine {
 
       const isPaused = g.catchCooldown > 0 || g.stunTimer > 0;
       const isSlowed = g.slowTimer > 0;
-      if (rig.type === 'B' || rig.type === 'C') {
+      if (rig.type === 'A' || rig.type === 'B' || rig.type === 'C') {
         const anim = this.ghostAnimState.get(g.id) ?? {
           prevX: rig.group.position.x,
           prevZ: rig.group.position.z,
@@ -2071,7 +2073,13 @@ export class ThreeGameEngine {
         if (!g.photographed) {
           rig.remnantAura.rotation.z += dt * 1.9;
           const auraBaseY =
-            rig.type === 'B' ? 2.86 * 1.5 : rig.type === 'C' ? 2.75 * 1.5 : 2.86;
+            rig.type === 'A'
+              ? 2.45 * 1.5
+              : rig.type === 'B'
+                ? 2.86 * 1.5
+                : rig.type === 'C'
+                  ? 2.75 * 1.5
+                  : 2.86;
           rig.remnantAura.position.y = auraBaseY + Math.sin(elapsedSec * 4 + g.x) * 0.1;
           const auraMat = rig.remnantAura.material as THREE.MeshBasicMaterial;
           auraMat.opacity = 0.62 + Math.sin(elapsedSec * 5.2) * 0.22;

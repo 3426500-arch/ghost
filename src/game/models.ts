@@ -18,6 +18,7 @@ import {
   getFloorSurfaceY,
 } from '../shared/mapGen';
 import type { GhostType, InteractableProp, ItemType, MapId, Obstacle } from '../shared/types';
+import { instantiateBrideGhost, loadBrideGhostGltf } from './brideGhost';
 import {
   instantiateLanternSpirit,
   loadLanternSpiritGltf,
@@ -2445,8 +2446,8 @@ function buildVillageObstacleGroup(
 
 /**
  * Refined multi-part procedural 3D Ghost models with articulated limbs, anatomical details & clear silhouettes:
- * - Ghost A (聽音鬼): Blindfolded acoustic wraith with exposed ribcage, bronze ear-horns & pulsing sonic rings
- * - Ghost B (凝視鬼): Unmodified lantern_spirit.glb animated wraith (Idle / Move / Attack)
+ * - Ghost A (聽音鬼): Unmodified bride_ghost.glb animated wraith (Idle / Move / Attack, 1.5x scale)
+ * - Ghost B (凝視鬼): Unmodified lantern_spirit.glb animated wraith (Idle / Move / Attack, 1.5x scale)
  * - Ghost C (穿牆狂暴鬼): Unmodified wraith.glb animated phantom (Idle / Move / Attack, 1.5x scale)
  */
 export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture): GhostMeshRig {
@@ -2502,127 +2503,44 @@ export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture)
   });
 
   if (type === 'A') {
-    // 鬼A: Blindfolded Acoustic Stalker
-    const cloakPts = [
-      new THREE.Vector2(0.76, 0.14),
-      new THREE.Vector2(0.56, 0.72),
-      new THREE.Vector2(0.36, 1.38),
-      new THREE.Vector2(0.46, 1.84),
-      new THREE.Vector2(0.24, 2.02),
-      new THREE.Vector2(0.0, 2.06),
-    ];
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x35296e,
-      emissive: 0x1d134d,
-      emissiveIntensity: 0.65,
-      roughness: 0.72,
-      metalness: 0.15,
-    });
-    const bodyMesh = new THREE.Mesh(new THREE.LatheGeometry(cloakPts, 18), bodyMat);
-    bodyMesh.castShadow = true;
+    // 鬼A (聽音鬼): Unmodified bride_ghost.glb model & animations scaled 1.5x from bride_ghost_demo.html
+    const bodyMesh = new THREE.Mesh();
+    bodyMesh.visible = false;
+    const coreMesh = new THREE.Mesh();
+    coreMesh.visible = false;
 
-    // Exposed ribcage & spine crests
-    for (let r = 0; r < 3; r++) {
-      const rib = new THREE.Mesh(
-        new THREE.TorusGeometry(0.34 - r * 0.03, 0.032, 6, 14, Math.PI * 1.1),
-        boneMat,
-      );
-      rib.position.set(0, 1.56 - r * 0.14, 0.12);
-      rib.rotation.set(Math.PI / 2 + 0.18, 0, Math.PI * 0.95);
-      bodyMesh.add(rib);
-    }
-
-    // Resonant chest heart-crystal
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xa78bfa,
-      emissive: 0x8b5cf6,
-      emissiveIntensity: 2.0,
-      roughness: 0.2,
-    });
-    const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 1), coreMat);
-    coreMesh.position.set(0, 1.48, 0.41);
-
-    // Gaunt skull head wrapped in tattered blindfold + bronze acoustic ear-horns
-    const headGroup = new THREE.Group();
-    headGroup.position.set(0, 2.06, 0.08);
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.29, 14, 14), boneMat);
-    skull.scale.set(0.92, 1.12, 1.0);
-    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.24), boneMat);
-    jaw.position.set(0, -0.22, 0.08);
-    const maw = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.15, 0.08),
-      new THREE.MeshBasicMaterial({ color: 0x090510 }),
-    );
-    maw.position.set(0, -0.18, 0.21);
-    const blindfold = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.305, 0.305, 0.15, 14),
-      new THREE.MeshStandardMaterial({ color: 0x2a1f47, roughness: 0.9 }),
-    );
-    blindfold.position.set(0, 0.05, 0.01);
-
-    const earMat = new THREE.MeshStandardMaterial({
-      color: 0xc29b57,
-      roughness: 0.26,
-      metalness: 0.86,
-    });
-    const earDishL = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.052, 8, 18, Math.PI * 1.35), earMat);
-    earDishL.position.set(-0.34, 0.06, -0.02);
-    earDishL.rotation.set(0, 0.45, 0.55);
-    const earDishR = earDishL.clone();
-    earDishR.position.x = 0.34;
-    earDishR.rotation.set(0, -0.45, -0.55);
-    headGroup.add(skull, jaw, maw, blindfold, earDishL, earDishR);
-
-    // Articulated elongated clawed arms
-    const makeArm = (side: number) => {
-      const arm = new THREE.Group();
-      arm.position.set(side * 0.48, 1.78, 0.04);
-      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.58, 8), bodyMat);
-      upper.position.set(side * 0.06, -0.22, 0.15);
-      upper.rotation.set(-0.55, 0, side * -0.15);
-      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, 0.62, 8), boneMat);
-      fore.position.set(side * 0.08, -0.44, 0.52);
-      fore.rotation.set(-1.1, 0, 0);
-      arm.add(upper, fore);
-      for (let c = -1; c <= 1; c++) {
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.28, 5), boneMat);
-        claw.position.set(side * 0.08 + c * 0.045, -0.55, 0.85);
-        claw.rotation.x = Math.PI * 0.52;
-        arm.add(claw);
-      }
-      return arm;
-    };
-    const armL = makeArm(-1);
-    const armR = makeArm(1);
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xa78bfa,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-    });
-    const ringA = new THREE.Mesh(new THREE.RingGeometry(0.65, 0.76, 28), ringMat);
-    ringA.rotation.x = Math.PI / 2;
-    ringA.position.y = 1.45;
-    const ringB = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.04, 28), ringMat.clone());
-    ringB.rotation.x = Math.PI / 2;
-    ringB.position.y = 1.9;
-
-    group.add(bodyMesh, headGroup, armL, armR, coreMesh, ringA, ringB);
-    return {
+    const rig: GhostMeshRig = {
       group,
       type,
       bodyMesh,
       coreMesh,
-      headGroup,
-      armL,
-      armR,
-      ringA,
-      ringB,
       cooldownHalo,
       slowRing,
       remnantAura,
     };
+
+    let disposed = false;
+    rig.disposeGlb = () => {
+      disposed = true;
+      if (rig.glbController) {
+        rig.glbController.dispose();
+        rig.group.remove(rig.glbController.root);
+        rig.glbController = undefined;
+      }
+    };
+
+    loadBrideGhostGltf()
+      .then((gltf) => {
+        if (disposed) return;
+        const controller = instantiateBrideGhost(gltf);
+        rig.glbController = controller;
+        rig.group.add(controller.root);
+      })
+      .catch((err) => {
+        console.error('Failed to load bride_ghost.glb for Ghost A:', err);
+      });
+
+    return rig;
   }
 
   if (type === 'B') {
