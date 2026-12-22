@@ -55,6 +55,7 @@ import {
   type PlayerMeshRig,
 } from './models';
 import { loadLanternSpiritGltf } from './lanternSpirit';
+import { loadWraithGltf } from './wraith';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
 
 export interface NearbyInteractableInfo {
@@ -301,8 +302,9 @@ export class ThreeGameEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    // Preload lantern_spirit.glb so Ghost B appears immediately when spawned
+    // Preload GLB ghost models so Ghost B & C appear immediately when spawned
     void loadLanternSpiritGltf().catch(() => {});
+    void loadWraithGltf().catch(() => {});
 
     // Detect software WebGL (SwiftShader/llvmpipe) strictly from renderer string
     this.isSoftwareGl = (() => {
@@ -1988,7 +1990,7 @@ export class ThreeGameEngine {
 
       const isPaused = g.catchCooldown > 0 || g.stunTimer > 0;
       const isSlowed = g.slowTimer > 0;
-      if (rig.type === 'B') {
+      if (rig.type === 'B' || rig.type === 'C') {
         const anim = this.ghostAnimState.get(g.id) ?? {
           prevX: rig.group.position.x,
           prevZ: rig.group.position.z,
@@ -2005,7 +2007,11 @@ export class ThreeGameEngine {
         this.ghostAnimState.set(g.id, anim);
 
         const isMoving =
-          moved > 0.004 || g.state === 'chasing' || g.state === 'wandering';
+          moved > 0.004 ||
+          g.state === 'chasing' ||
+          g.state === 'wandering' ||
+          g.state === 'phase_wander' ||
+          g.state === 'berserk';
         rig.glbController?.update(dt, { isMoving, isPaused, justAttacked });
       } else {
         const floatY = isPaused ? -0.18 : Math.sin(elapsedSec * 3.4 + g.x) * 0.16;
@@ -2064,37 +2070,15 @@ export class ThreeGameEngine {
         rig.remnantAura.visible = !g.photographed;
         if (!g.photographed) {
           rig.remnantAura.rotation.z += dt * 1.9;
-          const auraBaseY = rig.type === 'B' ? 2.86 * 1.5 : 2.86;
+          const auraBaseY =
+            rig.type === 'B' ? 2.86 * 1.5 : rig.type === 'C' ? 2.75 * 1.5 : 2.86;
           rig.remnantAura.position.y = auraBaseY + Math.sin(elapsedSec * 4 + g.x) * 0.1;
           const auraMat = rig.remnantAura.material as THREE.MeshBasicMaterial;
           auraMat.opacity = 0.62 + Math.sin(elapsedSec * 5.2) * 0.22;
         }
       }
 
-      // Ghost C: ethereal translucent teal -> burning solid crimson-orange horned demon in Berserk!
-      if (rig.type === 'C') {
-        const bodyMat = rig.bodyMesh.material as THREE.MeshStandardMaterial;
-        const coreMat = rig.coreMesh.material as THREE.MeshStandardMaterial;
-        if (g.berserk) {
-          bodyMat.color.setHex(0xdc2626);
-          bodyMat.emissive.setHex(0xff3b00);
-          bodyMat.emissiveIntensity = 1.65;
-          bodyMat.opacity = 0.95;
-          coreMat.color.setHex(0xfef08a);
-          coreMat.emissive.setHex(0xff5500);
-          if (rig.berserkHorns) rig.berserkHorns.visible = true;
-          rig.coreMesh.rotation.y += dt * 7;
-        } else {
-          bodyMat.color.setHex(0x5eead4);
-          bodyMat.emissive.setHex(0x0d9488);
-          bodyMat.emissiveIntensity = 0.9;
-          bodyMat.opacity = 0.48;
-          coreMat.color.setHex(0x99f6e4);
-          coreMat.emissive.setHex(0x2dd4bf);
-          if (rig.berserkHorns) rig.berserkHorns.visible = false;
-          rig.coreMesh.rotation.y += dt * 1.4;
-        }
-      } else if (rig.type === 'P') {
+      if (rig.type === 'P') {
         rig.coreMesh.rotation.y += dt * 1.6;
       }
     }

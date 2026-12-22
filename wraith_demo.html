@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鬼抓人 - 怨靈展示</title>
+<style>
+ body{margin:0;overflow:hidden;background:#07090d;color:#cfe;font:14px system-ui,sans-serif}
+ #hud{position:fixed;left:12px;top:12px;line-height:1.7;background:#0008;padding:10px 14px;border-radius:8px}
+ #msg{position:fixed;inset:0;display:none;place-items:center;font-size:56px;color:#f55;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="hud">WASD / 方向鍵：移動玩家（Shift 衝刺）<br>拖曳：旋轉視角　滾輪：縮放<br>C：開關追逐　1 / 2 / 3：Idle / Move / Attack<br><b id="state">載入中…</b></div>
+<div id="msg">被抓到了！</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07090d);
+scene.fog = new THREE.Fog(0x07090d, 14, 40);
+const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.1, 100);
+camera.position.set(0,4,10);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0,1.2,0);
+scene.add(new THREE.HemisphereLight(0xaabbdd, 0x221a1a, 1.8));
+const key = new THREE.DirectionalLight(0xfff0e0, 2.5); key.position.set(3,6,5); scene.add(key);
+const rim = new THREE.DirectionalLight(0x66aaff, 2.0); rim.position.set(-4,3,-5); scene.add(rim);
+const ground = new THREE.Mesh(new THREE.CircleGeometry(20,64), new THREE.MeshStandardMaterial({color:0x11161c,roughness:1}));
+ground.rotation.x = -Math.PI/2; scene.add(ground);
+scene.add(new THREE.GridHelper(40,40,0x223040,0x18202a));
+const player = new THREE.Mesh(new THREE.CapsuleGeometry(0.3,0.9,4,12), new THREE.MeshStandardMaterial({color:0xffaa33}));
+player.position.set(0,0.75,4); scene.add(player);
+
+// 可直接搬進遊戲的控制器：每幀呼叫 update(dt, 目標位置)
+class Wraith {
+  constructor(gltf){
+    this.root = gltf.scene;
+    this.root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });
+    this.mixer = new THREE.AnimationMixer(this.root);
+    this.actions = {};
+    for (const clip of gltf.animations) this.actions[clip.name] = this.mixer.clipAction(clip);
+    const atk = this.actions.Attack;
+    atk.setLoop(THREE.LoopOnce); atk.clampWhenFinished = true;
+    this.speed = 3.2; this.detect = 12; this.reach = 1.4;
+    this.chase = true; this.attackTime = 0; this.cooldown = 0; this.hit = false;
+    this.current = null; this.onCatch = () => {};
+    this.play('Idle');
+  }
+  play(name){
+    const next = this.actions[name];
+    if (!next || next === this.current) return;
+    next.reset().play();
+    if (this.current) this.current.crossFadeTo(next, 0.2, false);
+    this.current = next; this.state = name;
+  }
+  attack(){
+    this.play('Attack');
+    this.attackTime = this.actions.Attack.getClip().duration;
+    this.hit = false;
+  }
+  update(dt, target){
+    this.mixer.update(dt);
+    this.cooldown -= dt;
+    const dx = target.x - this.root.position.x, dz = target.z - this.root.position.z;
+    const dist = Math.hypot(dx,dz);
+    if (this.attackTime > 0) {
+      this.attackTime -= dt;
+      const passed = this.actions.Attack.getClip().duration - this.attackTime;
+      if (!this.hit && passed > 0.55) { this.hit = true; if (dist < this.reach + 0.4) this.onCatch(); }
+      if (this.attackTime <= 0) { this.cooldown = 0.6; this.play('Idle'); }
+      return;
+    }
+    if (!this.chase) return;
+    if (dist < this.detect) {
+      const want = Math.atan2(dx,dz);
+      let d = want - this.root.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.root.rotation.y += d * Math.min(1, dt*8);
+      if (dist > this.reach) {
+        this.play('Move');
+        const step = Math.min(this.speed*dt, dist - this.reach);
+        this.root.position.x += dx/dist*step; this.root.position.z += dz/dist*step;
+      } else if (this.cooldown <= 0) this.attack();
+      else this.play('Idle');
+    } else this.play('Idle');
+  }
+}
+
+const keys = {};
+let wraith, caught = 0;
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (!wraith) return;
+  if (e.code === 'KeyC') { wraith.chase = !wraith.chase; wraith.play('Idle'); }
+  const pick = {Digit1:'Idle', Digit2:'Move', Digit3:'Attack'}[e.code];
+  if (pick) { wraith.chase = false; if (pick === 'Attack') { wraith.current = null; wraith.mixer.stopAllAction(); wraith.attack(); } else { wraith.attackTime = 0; wraith.play(pick); } }
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+
+const onModel = gltf => {
+  wraith = new Wraith(gltf);
+  wraith.root.position.set(0,0,-4);
+  wraith.onCatch = () => {
+    const m = document.getElementById('msg'); m.style.display = 'grid'; caught = 1.2;
+  };
+  scene.add(wraith.root);
+};
+const MODEL = 'wraith.glb';
+const state = document.getElementById('state');
+const parse = buf => new GLTFLoader().parse(buf, '', onModel, err => state.textContent = '載入失敗：' + err.message);
+const isGLB = buf => buf.byteLength > 4 && new TextDecoder().decode(buf.slice(0,4)) === 'glTF';
+function askForFile(){
+  state.textContent = '找不到 ' + MODEL + '，請選擇檔案或拖曳到畫面上';
+  const input = document.createElement('input'); input.type = 'file'; input.accept = '.glb';
+  document.getElementById('hud').appendChild(input);
+  const use = async f => { if (!f || wraith) return; parse(await f.arrayBuffer()); input.remove(); };
+  input.onchange = () => use(input.files[0]);
+  addEventListener('dragover', e => e.preventDefault());
+  addEventListener('drop', e => { e.preventDefault(); use(e.dataTransfer.files[0]); });
+}
+(async () => {
+  for (const url of ['./' + MODEL, '/' + MODEL, './public/' + MODEL]) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const buf = await res.arrayBuffer();
+      if (isGLB(buf)) return parse(buf);
+    } catch (e) {}
+  }
+  askForFile();
+})();
+
+const clock = new THREE.Clock();
+const fwd = new THREE.Vector3(), side = new THREE.Vector3(), mv = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  camera.getWorldDirection(fwd); fwd.y = 0; fwd.normalize();
+  side.crossVectors(fwd, camera.up);
+  mv.set(0,0,0);
+  if (keys.KeyW || keys.ArrowUp) mv.add(fwd);
+  if (keys.KeyS || keys.ArrowDown) mv.sub(fwd);
+  if (keys.KeyD || keys.ArrowRight) mv.add(side);
+  if (keys.KeyA || keys.ArrowLeft) mv.sub(side);
+  if (mv.lengthSq()) player.position.addScaledVector(mv.normalize(), (keys.ShiftLeft||keys.ShiftRight ? 6 : 4)*dt);
+  if (player.position.length() > 19) player.position.setLength(19);
+  player.position.y = 0.75;
+  if (wraith) {
+    wraith.update(dt, player.position);
+    document.getElementById('state').textContent = '狀態：' + wraith.state + (wraith.chase ? '（追逐中）' : '（預覽）');
+    if (caught > 0) { caught -= dt; if (caught <= 0) { document.getElementById('msg').style.display = 'none'; player.position.set(0,0.75,4); wraith.root.position.set(0,0,-6); } }
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

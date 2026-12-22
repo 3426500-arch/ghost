@@ -23,6 +23,7 @@ import {
   loadLanternSpiritGltf,
   type LanternSpiritController,
 } from './lanternSpirit';
+import { instantiateWraith, loadWraithGltf } from './wraith';
 import type { ProceduralTexturePack } from './textures';
 
 export const PLAYER_COLORS = [
@@ -2446,7 +2447,7 @@ function buildVillageObstacleGroup(
  * Refined multi-part procedural 3D Ghost models with articulated limbs, anatomical details & clear silhouettes:
  * - Ghost A (聽音鬼): Blindfolded acoustic wraith with exposed ribcage, bronze ear-horns & pulsing sonic rings
  * - Ghost B (凝視鬼): Unmodified lantern_spirit.glb animated wraith (Idle / Move / Attack)
- * - Ghost C (穿牆狂暴鬼): Ethereal cyan chained phantom -> fiery obsidian-horned Berserk demon
+ * - Ghost C (穿牆狂暴鬼): Unmodified wraith.glb animated phantom (Idle / Move / Attack, 1.5x scale)
  */
 export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture): GhostMeshRig {
   const group = new THREE.Group();
@@ -2762,116 +2763,44 @@ export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture)
     };
   }
 
-  // 鬼C: Phase Shackled Phantom / Horned Berserk Demon
-  const cloakPts = [
-    new THREE.Vector2(0.16, 0.24),
-    new THREE.Vector2(0.64, 0.86),
-    new THREE.Vector2(0.46, 1.66),
-    new THREE.Vector2(0.36, 2.18),
-    new THREE.Vector2(0.0, 2.46),
-  ];
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0x5eead4,
-    emissive: 0x0d9488,
-    emissiveIntensity: 0.95,
-    transparent: true,
-    opacity: 0.5,
-    roughness: 0.28,
-    metalness: 0.25,
-  });
-  const bodyMesh = new THREE.Mesh(new THREE.LatheGeometry(cloakPts, 18), bodyMat);
+  // 鬼C (穿牆狂暴鬼): Unmodified wraith.glb model & animations scaled 1.5x from wraith_demo.html
+  const bodyMesh = new THREE.Mesh();
+  bodyMesh.visible = false;
+  const coreMesh = new THREE.Mesh();
+  coreMesh.visible = false;
 
-  const coreMat = new THREE.MeshStandardMaterial({
-    color: 0x99f6e4,
-    emissive: 0x2dd4bf,
-    emissiveIntensity: 2.2,
-    roughness: 0.15,
-  });
-  const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), coreMat);
-  coreMesh.position.set(0, 1.65, 0.24);
-
-  // Orbiting broken iron shackles around Ghost C
-  const ironMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3440,
-    roughness: 0.45,
-    metalness: 0.85,
-  });
-  const shackleRing = new THREE.Group();
-  shackleRing.position.set(0, 1.32, 0);
-  const waistChain = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.045, 6, 18), ironMat);
-  waistChain.rotation.x = Math.PI / 2;
-  shackleRing.add(waistChain);
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.035, 6, 10), ironMat);
-    cuff.position.set(Math.cos(a) * 0.68, -0.12, Math.sin(a) * 0.68);
-    shackleRing.add(cuff);
-  }
-
-  // Head + calm mask + trailing spectral arms
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 2.2, 0.12);
-  const mask = new THREE.Mesh(
-    new THREE.SphereGeometry(0.27, 12, 12),
-    new THREE.MeshStandardMaterial({ color: 0xcffafe, emissive: 0x0f766e, emissiveIntensity: 0.55 }),
-  );
-  headGroup.add(mask);
-
-  const armL = new THREE.Group();
-  armL.position.set(-0.46, 1.82, 0);
-  const aLMesh = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.78, 8), bodyMat);
-  aLMesh.position.set(0, -0.22, 0.24);
-  aLMesh.rotation.x = -0.9;
-  armL.add(aLMesh);
-
-  const armR = new THREE.Group();
-  armR.position.set(0.46, 1.82, 0);
-  const aRMesh = aLMesh.clone();
-  armR.add(aRMesh);
-
-  // Berserk crown horns, dorsal spikes & furnace eyes (blazes when Berserk!)
-  const berserkHorns = new THREE.Group();
-  const hornMat = new THREE.MeshStandardMaterial({
-    color: 0xff5522,
-    emissive: 0xff3b00,
-    emissiveIntensity: 2.8,
-    roughness: 0.2,
-  });
-  const hornGeo = new THREE.ConeGeometry(0.13, 0.92, 6);
-  const hornL = new THREE.Mesh(hornGeo, hornMat);
-  hornL.position.set(-0.32, 2.58, 0.05);
-  hornL.rotation.z = 0.48;
-  const hornR = hornL.clone();
-  hornR.position.x = 0.32;
-  hornR.rotation.z = -0.48;
-  const spikeL = new THREE.Mesh(hornGeo, hornMat);
-  spikeL.position.set(-0.66, 1.82, 0.08);
-  spikeL.rotation.z = 1.05;
-  const spikeR = spikeL.clone();
-  spikeR.position.x = 0.66;
-  spikeR.rotation.z = -1.05;
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), hornMat);
-  eyeL.position.set(-0.1, 2.22, 0.36);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.1;
-  berserkHorns.add(hornL, hornR, spikeL, spikeR, eyeL, eyeR);
-  berserkHorns.visible = false;
-
-  group.add(bodyMesh, headGroup, armL, armR, coreMesh, shackleRing, berserkHorns);
-  return {
+  const rig: GhostMeshRig = {
     group,
     type,
     bodyMesh,
     coreMesh,
-    headGroup,
-    armL,
-    armR,
-    shackleRing,
-    berserkHorns,
     cooldownHalo,
     slowRing,
     remnantAura,
   };
+
+  let disposed = false;
+  rig.disposeGlb = () => {
+    disposed = true;
+    if (rig.glbController) {
+      rig.glbController.dispose();
+      rig.group.remove(rig.glbController.root);
+      rig.glbController = undefined;
+    }
+  };
+
+  loadWraithGltf()
+    .then((gltf) => {
+      if (disposed) return;
+      const controller = instantiateWraith(gltf);
+      rig.glbController = controller;
+      rig.group.add(controller.root);
+    })
+    .catch((err) => {
+      console.error('Failed to load wraith.glb for Ghost C:', err);
+    });
+
+  return rig;
 }
 
 /** Create a refined articulated 3D survivor avatar for remote multiplayer teammates */
