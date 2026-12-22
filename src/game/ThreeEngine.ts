@@ -139,6 +139,9 @@ export class ThreeGameEngine {
 
   private envGroup: THREE.Group | null = null;
   private obstacles: Obstacle[] = [];
+  private cachedEffectiveObstacles: Obstacle[] = [];
+  private cachedEffectiveBase: Obstacle[] | null = null;
+  private cachedBarricadeSig = '';
   private currentSeed = -1;
   private currentMapId: MapId = 'factory';
 
@@ -275,6 +278,8 @@ export class ThreeGameEngine {
   private localZ = 14;
   private localYaw = 0;
   private localPitch = 0;
+  private targetYaw = 0;
+  private targetPitch = 0;
   private localEyeY = EYE_HEIGHT_STAND;
   private localAlive = true;
   private localSpeedBoost = false;
@@ -287,7 +292,9 @@ export class ThreeGameEngine {
 
   // Input state
   private keys = new Set<string>();
+  private crouchToggled = false;
   private pointerLocked = false;
+  private pointerLockChangedAt = 0;
   private isMouseDragging = false;
   private lastDragX = 0;
   private lastDragY = 0;
@@ -746,12 +753,18 @@ export class ThreeGameEngine {
       this.keys.clear();
       this.isMouseDragging = false;
       this.exitPointerLock();
+      if (mode !== 'paused') {
+        this.crouchToggled = false;
+      }
     }
   }
 
   public setLocalDevFlags(flyMode: boolean, superSpeed: boolean): void {
     this.localMotion.devFlyMode = flyMode;
     this.localMotion.devSuperSpeed = superSpeed;
+    if (flyMode) {
+      this.crouchToggled = false;
+    }
   }
 
   public loadMatchState(match: GameMatchState, localPlayerId: string): void {
@@ -800,6 +813,8 @@ export class ThreeGameEngine {
       };
       this.localYaw = myGhost.yaw;
       this.localPitch = 0;
+      this.targetYaw = myGhost.yaw;
+      this.targetPitch = 0;
       this.localAlive = true;
       this.localEyeY = 1.88;
       // Distinct eerie ghost hunt lighting
@@ -826,6 +841,7 @@ export class ThreeGameEngine {
       this.currSimY = me.y ?? 0;
       this.currSimZ = me.z;
       this.jumpQueued = false;
+      this.crouchToggled = false;
       this.visualOffsetX = 0;
       this.visualOffsetZ = 0;
       this.simAccumulator = 0;
@@ -854,6 +870,8 @@ export class ThreeGameEngine {
       };
       this.localYaw = me.yaw;
       this.localPitch = 0;
+      this.targetYaw = me.yaw;
+      this.targetPitch = 0;
       this.localAlive = me.alive;
       this.localEyeY = EYE_HEIGHT_STAND;
       this.lanternFactor = 1.0;
@@ -970,7 +988,7 @@ export class ThreeGameEngine {
         const compareX = acked ? acked.x : this.currSimX;
         const compareZ = acked ? acked.z : this.currSimZ;
         const err = Math.hypot(myGhost.x - compareX, myGhost.z - compareZ);
-        if (err > 0.12) {
+        if (err > 0.18) {
           const oldRenderX = this.currSimX + this.visualOffsetX;
           const oldRenderZ = this.currSimZ + this.visualOffsetZ;
           const replayState = {
@@ -979,7 +997,7 @@ export class ThreeGameEngine {
             y: myGhost.y ?? 0,
             z: myGhost.z,
           };
-          const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
+          const effObs = this.getEffectiveObstacles();
           for (const entry of this.pendingInputs) {
             stepSingleGhostMotion(
               replayState,
@@ -1021,6 +1039,7 @@ export class ThreeGameEngine {
       const tSeq = me.teleportSeq ?? 0;
       if (!me.alive || tSeq !== this.lastTeleportSeq) {
         this.lastTeleportSeq = tSeq;
+        this.crouchToggled = false;
         this.pendingInputs = [];
         this.localMotion.x = me.x;
         this.localMotion.y = me.y ?? 0;
@@ -1050,7 +1069,7 @@ export class ThreeGameEngine {
         const compareZ = acked ? acked.z : this.currSimZ;
         const err = Math.hypot(me.x - compareX, (me.y ?? 0) - compareY, me.z - compareZ);
 
-        if (err > 0.1) {
+        if (err > 0.18) {
           const oldRenderX = this.currSimX + this.visualOffsetX;
           const oldRenderZ = this.currSimZ + this.visualOffsetZ;
           const replayState = {
@@ -1063,7 +1082,7 @@ export class ThreeGameEngine {
             staminaExhausted: Boolean(me.staminaExhausted),
             staminaIdleTimer: me.staminaIdleTimer ?? 0,
           };
-          const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
+          const effObs = this.getEffectiveObstacles();
           for (const entry of this.pendingInputs) {
             stepSinglePlayerMotion(
               replayState,
@@ -1316,11 +1335,47 @@ export class ThreeGameEngine {
 
   public requestPointerLock(): void {
     if (this.mode !== 'playing') return;
+    const el = this.renderer.domElement as HTMLElement & {
+      requestPointerLock?: (options?: { unadjustedMovement?: boolean }) => Promise<void> | void;
+    };
+    if (!el.requestPointerLock) return;
     try {
-      this.renderer.domElement.requestPointerLock?.();
+      const maybePromise = el.requestPointerLock({ unadjustedMovement: true });
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          try {
+            el.requestPointerLock?.();
+          } catch {
+            // Fallback drag-look works if browser blocks pointer lock
+          }
+        });
+      }
     } catch {
-      // Fallback drag-look works if browser blocks pointer lock
+      try {
+        el.requestPointerLock();
+      } catch {
+        // Fallback drag-look works if browser blocks pointer lock
+      }
     }
+  }
+
+  private getEffectiveObstacles(): Obstacle[] {
+    let sig = '';
+    for (let i = 0; i < this.serverInteractables.length; i++) {
+      const p = this.serverInteractables[i];
+      if (p.kind === 'barricade' && p.activeTimer > 0) {
+        sig += `${p.id}|`;
+      }
+    }
+    if (this.cachedEffectiveBase !== this.obstacles || this.cachedBarricadeSig !== sig) {
+      this.cachedEffectiveBase = this.obstacles;
+      this.cachedBarricadeSig = sig;
+      this.cachedEffectiveObstacles = buildEffectiveObstacles(
+        this.obstacles,
+        this.serverInteractables,
+      );
+    }
+    return this.cachedEffectiveObstacles;
   }
 
   public exitPointerLock(): void {
@@ -1436,7 +1491,15 @@ export class ThreeGameEngine {
         else if (e.code === 'KeyQ') this.callbacks.onDropItemShortcut(0);
         else if (e.code === 'KeyF') this.callbacks.onInteract();
         else if (e.code === 'KeyR') this.callbacks.onPhotograph?.();
-        else if (e.code === 'Space' && !this.localMotion.devFlyMode) {
+        else if ((e.code === 'KeyC' || e.code === 'KeyZ') && !this.localMotion.devFlyMode) {
+          this.crouchToggled = !this.crouchToggled;
+        } else if (
+          (e.code === 'ShiftLeft' || e.code === 'ShiftRight') &&
+          this.crouchToggled &&
+          !this.localMotion.devFlyMode
+        ) {
+          this.crouchToggled = false;
+        } else if (e.code === 'Space' && !this.localMotion.devFlyMode) {
           // Latch quick Space taps so 30Hz step never drops a jump!
           this.jumpQueued = true;
         }
@@ -1460,69 +1523,44 @@ export class ThreeGameEngine {
       e.code === 'KeyZ'
     ) {
       this.keys.add(e.code);
-      this.emitImmediateInput();
     }
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    if (this.keys.delete(e.code) && this.mode === 'playing') {
-      this.emitImmediateInput();
-    }
+    this.keys.delete(e.code);
   };
-
-  private buildCurrentInput(): PlayerInput {
-    const fwd =
-      (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
-      (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-    const right = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    const isFlying = !this.localIsGhost && this.localMotion.devFlyMode;
-    const flyAxis = isFlying
-      ? (this.keys.has('Space') ? 1 : 0) - (this.keys.has('KeyC') || this.keys.has('KeyZ') ? 1 : 0)
-      : 0;
-    const jump = !this.localIsGhost && !isFlying && this.keys.has('Space');
-    const crouch = !this.localIsGhost && !isFlying && (this.keys.has('KeyC') || this.keys.has('KeyZ'));
-    const sprint =
-      !this.localIsGhost &&
-      (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
-      !crouch &&
-      (this.localMotion.devSuperSpeed || !this.localSlow) &&
-      (this.localMotion.devSuperSpeed || (!this.localMotion.staminaExhausted && this.localMotion.stamina > 0));
-    return {
-      moveForward: fwd,
-      moveRight: right,
-      yaw: this.localYaw,
-      pitch: this.localPitch,
-      sprint,
-      crouch,
-      flyAxis,
-      jump,
-    };
-  }
-
-  private emitImmediateInput(): void {
-    if (this.mode !== 'playing') return;
-    this.callbacks.onSendInput(this.buildCurrentInput());
-  }
 
   private onMouseMove = (e: MouseEvent) => {
     if (this.mode !== 'playing') return;
     if (this.pointerLocked) {
+      const rawDx = e.movementX;
+      const rawDy = e.movementY;
+      // Ignore Chromium pointer-lock transition spikes & sudden OS cursor warp glitches
+      const sinceLock = performance.now() - this.pointerLockChangedAt;
+      if (sinceLock < 50 && (Math.abs(rawDx) > 80 || Math.abs(rawDy) > 80)) {
+        return;
+      }
+      if (Math.abs(rawDx) > 500 || Math.abs(rawDy) > 500) {
+        return;
+      }
+      const dx = THREE.MathUtils.clamp(rawDx, -220, 220);
+      const dy = THREE.MathUtils.clamp(rawDy, -220, 220);
       const sens = 0.0023;
-      this.localYaw -= e.movementX * sens;
-      this.localPitch = THREE.MathUtils.clamp(
-        this.localPitch - e.movementY * sens,
+      this.targetYaw -= dx * sens;
+      this.targetPitch = THREE.MathUtils.clamp(
+        this.targetPitch - dy * sens,
         -Math.PI * 0.44,
         Math.PI * 0.44,
       );
     } else if (this.isMouseDragging) {
-      const dx = e.clientX - this.lastDragX;
-      const dy = e.clientY - this.lastDragY;
+      const dx = THREE.MathUtils.clamp(e.clientX - this.lastDragX, -120, 120);
+      const dy = THREE.MathUtils.clamp(e.clientY - this.lastDragY, -120, 120);
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
       const sens = 0.0042;
-      this.localYaw -= dx * sens;
-      this.localPitch = THREE.MathUtils.clamp(
-        this.localPitch - dy * sens,
+      this.targetYaw -= dx * sens;
+      this.targetPitch = THREE.MathUtils.clamp(
+        this.targetPitch - dy * sens,
         -Math.PI * 0.44,
         Math.PI * 0.44,
       );
@@ -1558,6 +1596,10 @@ export class ThreeGameEngine {
 
   private onPointerLockChange = () => {
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    this.pointerLockChangedAt = performance.now();
+    this.isMouseDragging = false;
+    this.targetYaw = this.localYaw;
+    this.targetPitch = this.localPitch;
     this.callbacks.onPointerLockChange(this.pointerLocked);
   };
 
@@ -1660,8 +1702,17 @@ export class ThreeGameEngine {
   private updatePlaying(dt: number, now: number): void {
     // Allow keyboard ArrowLeft / ArrowRight camera turning as accessibility/trackpad fallback
     const turnSpeed = 2.0;
-    if (this.keys.has('ArrowLeft')) this.localYaw += turnSpeed * dt;
-    if (this.keys.has('ArrowRight')) this.localYaw -= turnSpeed * dt;
+    if (this.keys.has('ArrowLeft')) this.targetYaw += turnSpeed * dt;
+    if (this.keys.has('ArrowRight')) this.targetYaw -= turnSpeed * dt;
+
+    // Frame-rate-independent look damping removes mouse-polling vs display refresh stutter
+    if (this.isSoftwareGl) {
+      this.localYaw = this.targetYaw;
+      this.localPitch = this.targetPitch;
+    } else {
+      this.localYaw = THREE.MathUtils.damp(this.localYaw, this.targetYaw, 55, dt);
+      this.localPitch = THREE.MathUtils.damp(this.localPitch, this.targetPitch, 55, dt);
+    }
 
     const fwd =
       (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
@@ -1672,7 +1723,7 @@ export class ThreeGameEngine {
       ? (this.keys.has('Space') ? 1 : 0) - (this.keys.has('KeyC') || this.keys.has('KeyZ') ? 1 : 0)
       : 0;
     const jump = !this.localIsGhost && !isFlying && this.keys.has('Space');
-    const crouch = !this.localIsGhost && !isFlying && (this.keys.has('KeyC') || this.keys.has('KeyZ'));
+    const crouch = !this.localIsGhost && !isFlying && this.crouchToggled;
     const sprint =
       !this.localIsGhost &&
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) &&
@@ -1683,6 +1734,8 @@ export class ThreeGameEngine {
     // Smoothly decay any minor reconciliation offset so camera never snaps backward
     this.visualOffsetX = THREE.MathUtils.damp(this.visualOffsetX, 0, 14, dt);
     this.visualOffsetZ = THREE.MathUtils.damp(this.visualOffsetZ, 0, 14, dt);
+
+    const effObs = this.getEffectiveObstacles();
 
     // Fixed 30Hz simulation & network send loop matching server tick rate
     this.simAccumulator = Math.min(this.simAccumulator + dt, FIXED_SIM_DT * 4);
@@ -1704,7 +1757,6 @@ export class ThreeGameEngine {
         this.prevSimX = this.currSimX;
         this.prevSimY = this.currSimY;
         this.prevSimZ = this.currSimZ;
-        const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
         stepSingleGhostMotion(
           this.localGhostMotion,
           input,
@@ -1722,7 +1774,6 @@ export class ThreeGameEngine {
         this.prevSimY = this.currSimY;
         this.prevSimZ = this.currSimZ;
         const prevVy = this.localMotion.vy ?? 0;
-        const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
         stepSinglePlayerMotion(
           this.localMotion,
           input,
@@ -1883,7 +1934,6 @@ export class ThreeGameEngine {
         const lookZ = -Math.cos(this.localYaw);
         const minDot = Math.cos(PHOTO_HALF_FOV);
         let bestScore = Infinity;
-        const effObs = buildEffectiveObstacles(this.obstacles, this.serverInteractables);
         for (const g of this.serverGhosts) {
           const gy = g.y ?? 0;
           if (Math.abs(gy - this.localY) > 3.6) continue;

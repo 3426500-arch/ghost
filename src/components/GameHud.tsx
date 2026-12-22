@@ -213,6 +213,7 @@ export function GameHud({
     canvas.height = Math.round(CSS_SIZE * dpr);
 
     let rafId = 0;
+    let lastDrawAt = 0;
 
     // Check whether angle theta lies inside the angular arc swept from prev -> curr (clockwise)
     const angleInSweepArc = (theta: number, prev: number, curr: number) => {
@@ -227,6 +228,8 @@ export function GameHud({
 
     const drawRadar = (now: number) => {
       rafId = requestAnimationFrame(drawRadar);
+      if (now - lastDrawAt < 40) return;
+      lastDrawAt = now;
       const s = stateRef.current;
       const px = s.localPose.x;
       const py = s.localPose.y ?? 0;
@@ -629,7 +632,7 @@ export function GameHud({
       : localPlayer.stealthTimer > 0
         ? `隱匿無聲 ${localPlayer.stealthTimer.toFixed(1)}s`
         : localPlayer.isCrouching
-          ? '潛行靜音（鬼A無法聽見）'
+          ? '靜步潛行中（鬼A無法聽見）'
           : localPlayer.makingNoise
             ? localPlayer.isSprinting
               ? '奔跑腳步聲（高）'
@@ -1488,7 +1491,7 @@ export function GameHud({
             <div className="text-[11px] text-[#b8ae99] hud-text-shadow whitespace-nowrap hidden md:block">
               {localPlayer?.devFlyMode
                 ? '飛行中：Space 上升 · C / Z 下降 · WASD 飛行 · Shift 加速 · F9 開發者面板'
-                : 'WASD 移動 · Space 跳躍 · R / 右鍵 拍照取殘念 · F 消解缺口 / 機關 · C / Z 潛行 · E / 1-3 道具'}
+                : 'WASD 移動 · Space 跳躍 · R / 右鍵 拍照取殘念 · F 消解缺口 / 機關 · C / Z 切換靜步 · E / 1-3 道具'}
             </div>
           </>
         )}

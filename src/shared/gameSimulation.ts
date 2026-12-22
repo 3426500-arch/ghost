@@ -4,6 +4,7 @@ import {
   PLAYER_SPAWN_ZONES,
   VILLAGE_FLOOR_2_Y,
   VILLAGE_FLOOR_3_Y,
+  areEntitiesSeparatedVertically,
   buildEffectiveObstacles,
   createRng,
   findRandomClearPoint,
@@ -17,7 +18,9 @@ import {
   getGhostSpawnAnchors,
   hasLineOfSight,
   isPointOnAnyRamp,
+  pickRandomNavigablePoint,
   resolveCircleObstacles,
+  resolveGhostNavigationWaypoint,
 } from './mapGen';
 import {
   MAP_CATALOG,
@@ -287,11 +290,13 @@ export function createMatchState(params: {
       scanTimer: 0,
       lostSightTimer: 0,
       lastKnownX: clearPos.x,
+      lastKnownY: 0,
       lastKnownZ: clearPos.z,
       berserk: false,
       berserkTimer: 0,
       decisionTimer: GHOST_C_DECISION_INTERVAL,
       waypointX: 0,
+      waypointY: 0,
       waypointZ: 0,
       stuckTimer: 0,
       lastCheckX: clearPos.x,
@@ -331,11 +336,13 @@ export function createMatchState(params: {
       scanTimer: 0,
       lostSightTimer: 0,
       lastKnownX: clearPos.x,
+      lastKnownY: 0,
       lastKnownZ: clearPos.z,
       berserk: false,
       berserkTimer: 0,
       decisionTimer: GHOST_C_DECISION_INTERVAL,
       waypointX: wp.x,
+      waypointY: 0,
       waypointZ: wp.z,
       stuckTimer: 0,
       lastCheckX: clearPos.x,
@@ -429,7 +436,7 @@ function normalizeAngle(a: number): number {
   return a;
 }
 
-/** Smart obstacle-avoidance steering for ghosts that cannot pass through walls */
+/** Smart 3D multi-floor obstacle-avoidance steering for ghosts (supports 1F <-> 2F <-> 3F ramps & catwalks) */
 function moveGhostWithObstacles(
   ghost: GhostState,
   targetX: number,
@@ -439,17 +446,17 @@ function moveGhostWithObstacles(
   obstacles: GameMatchState['obstacles'],
   ignoreObstacles: boolean,
   mapId: MapId = 'factory',
+  targetY = 0,
 ): void {
-  const dx = targetX - ghost.x;
-  const dz = targetZ - ghost.z;
-  const dist = Math.hypot(dx, dz);
-  if (dist < 0.05) return;
-
-  const step = Math.min(dist, speed * dt);
-  const desiredYaw = Math.atan2(dx, dz);
   const gy = ghost.y ?? 0;
 
   if (ignoreObstacles) {
+    const dx = targetX - ghost.x;
+    const dz = targetZ - ghost.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.05) return;
+    const step = Math.min(dist, speed * dt);
+    const desiredYaw = Math.atan2(dx, dz);
     const nx = ghost.x + (dx / dist) * step;
     const nz = ghost.z + (dz / dist) * step;
     const resolved = resolveCircleObstacles(nx, nz, GHOST_RADIUS, obstacles, true, gy, mapId);
@@ -460,13 +467,32 @@ function moveGhostWithObstacles(
     return;
   }
 
+  // Route across staircases, mansion doorways, and Factory 2F catwalks when target is on another floor or across an atrium
+  const nav = resolveGhostNavigationWaypoint(ghost.x, gy, ghost.z, targetX, targetY, targetZ, mapId);
+  const steerX = nav.x;
+  const steerZ = nav.z;
+
+  const dx = steerX - ghost.x;
+  const dz = steerZ - ghost.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.05) return;
+
+  const step = Math.min(dist, speed * dt);
+  const desiredYaw = Math.atan2(dx, dz);
+
+  const isStepSafeElevation = (nx: number, nz: number): boolean => {
+    if (!nav.stayOnFloor) return true;
+    const nextY = getElevationAt(nx, nz, gy, mapId);
+    return nextY >= gy - 1.15;
+  };
+
   // Try direct movement first
   const directX = ghost.x + (dx / dist) * step;
   const directZ = ghost.z + (dz / dist) * step;
   const directResolved = resolveCircleObstacles(directX, directZ, GHOST_RADIUS, obstacles, false, gy, mapId);
   const directProgress = Math.hypot(directResolved.x - ghost.x, directResolved.z - ghost.z);
 
-  if (directProgress >= step * 0.65) {
+  if (directProgress >= step * 0.65 && isStepSafeElevation(directResolved.x, directResolved.z)) {
     ghost.x = directResolved.x;
     ghost.z = directResolved.z;
     ghost.y = getElevationAt(ghost.x, ghost.z, gy, mapId);
@@ -474,22 +500,29 @@ function moveGhostWithObstacles(
     return;
   }
 
-  // If blocked by an obstacle, probe angled steering directions (±35°, ±70°, ±105°)
-  const probeAngles = [0.6, -0.6, 1.2, -1.2, 1.85, -1.85];
-  let bestX = directResolved.x;
-  let bestZ = directResolved.z;
+  // If blocked by an obstacle or catwalk edge, probe angled steering directions
+  const probeAngles = [0.55, -0.55, 1.1, -1.1, 1.65, -1.65, 2.2, -2.2];
+  let bestX = ghost.x;
+  let bestZ = ghost.z;
   let bestScore = -Infinity;
   let bestYaw = desiredYaw;
+
+  if (isStepSafeElevation(directResolved.x, directResolved.z) && directProgress >= step * 0.2) {
+    const newDist = Math.hypot(steerX - directResolved.x, steerZ - directResolved.z);
+    bestScore = directProgress * 1.4 - (newDist - dist);
+    bestX = directResolved.x;
+    bestZ = directResolved.z;
+  }
 
   for (const offset of probeAngles) {
     const yaw = desiredYaw + offset;
     const tx = ghost.x + Math.sin(yaw) * step;
     const tz = ghost.z + Math.cos(yaw) * step;
     const res = resolveCircleObstacles(tx, tz, GHOST_RADIUS, obstacles, false, gy, mapId);
+    if (!isStepSafeElevation(res.x, res.z)) continue;
     const moved = Math.hypot(res.x - ghost.x, res.z - ghost.z);
-    if (moved < step * 0.35) continue;
-    const newDist = Math.hypot(targetX - res.x, targetZ - res.z);
-    // Prefer directions that make forward movement AND minimize distance to target
+    if (moved < step * 0.3) continue;
+    const newDist = Math.hypot(steerX - res.x, steerZ - res.z);
     const score = moved * 1.4 - (newDist - dist);
     if (score > bestScore) {
       bestScore = score;
@@ -515,7 +548,13 @@ export function canGhostBSeePlayer(
   maliceAmp = 1.0,
 ): boolean {
   if (!player.alive || player.stealthTimer > 0) return false;
-  if (Math.abs((player.y ?? 0) - (ghost.y ?? 0)) > 2.8) return false;
+  const py = player.y ?? 0;
+  const gy = ghost.y ?? 0;
+  if (Math.abs(py - gy) > 3.6) return false;
+  // Cannot see straight through solid staircase slabs or floor decks
+  if (areEntitiesSeparatedVertically(ghost.x, gy, ghost.z, player.x, py, player.z, mapId)) {
+    return false;
+  }
   // Miasma mist cloud hides players inside it from Ghost B's sight
   for (let i = 0; i < mistClouds.length; i++) {
     const mc = mistClouds[i];
@@ -539,7 +578,7 @@ export function canGhostBSeePlayer(
     player.x,
     player.z,
     obstacles,
-    getFloorIndex(ghost.y ?? 0, mapId),
+    getFloorIndex((gy + py) * 0.5, mapId),
     mapId,
   );
 }
@@ -637,6 +676,7 @@ export function activatePlayerItem(
     state.decoys.push({
       id: `decoy_${now}_${Math.floor(Math.random() * 1000)}`,
       x: player.x,
+      y: player.y ?? 0,
       z: player.z,
       remaining: DECOY_BELL_DURATION,
       ownerId: player.id,
@@ -1030,6 +1070,7 @@ export function activateInteractableProp(
     state.decoys.push({
       id: `gong_decoy_${now}_${Math.floor(Math.random() * 1000)}`,
       x: nearest.x,
+      y: getFloorSurfaceY(nearest.floor ?? 0, state.mapId),
       z: nearest.z,
       remaining: 4.0,
       ownerId: player.id,
@@ -1808,10 +1849,20 @@ export function stepMatchSimulation(
     if (canCatchNow) {
       for (const player of alivePlayers) {
         if (!player.alive || player.respawnInvulnTimer > 0 || player.devGodMode) continue;
-        const dy = Math.abs((player.y ?? 0) - (ghost.y ?? 0));
-        if (dy > 2.6) continue;
+        const py = player.y ?? 0;
+        const gy = ghost.y ?? 0;
+        const dy = Math.abs(py - gy);
+        if (dy > 1.65) continue;
         const dist = Math.hypot(player.x - ghost.x, player.z - ghost.z);
         if (dist <= GHOST_CATCH_DISTANCE) {
+          // Never allow grabbing a player through a solid staircase slab, floor deck, or wall!
+          if (areEntitiesSeparatedVertically(ghost.x, gy, ghost.z, player.x, py, player.z, state.mapId)) {
+            continue;
+          }
+          const catchFloor = getFloorIndex((py + gy) * 0.5, state.mapId);
+          if (!hasLineOfSight(ghost.x, ghost.z, player.x, player.z, effectiveObstacles, catchFloor, state.mapId)) {
+            continue;
+          }
           // Catch!
           player.lives = Math.max(0, player.lives - 1);
           player.timesCaught += 1;
@@ -2032,6 +2083,8 @@ function updateGhostA(
     return;
   }
 
+  const gy = ghost.y ?? 0;
+
   // Detect nearest audible source every 5 seconds (or immediately when waking from silence)
   const needsScan = ghost.scanTimer <= 0 || ghost.targetId === null;
   if (needsScan) {
@@ -2040,14 +2093,14 @@ function updateGhostA(
 
     // Decoy bells act as loud footsteps that lure Ghost A
     for (const decoy of state.decoys) {
-      const d = Math.hypot(decoy.x - ghost.x, decoy.z - ghost.z) * 0.7; // slight acoustic attraction bias
+      const d = Math.hypot(decoy.x - ghost.x, (decoy.y ?? 0) - gy, decoy.z - ghost.z) * 0.7;
       if (d < bestDist) {
         bestDist = d;
         bestId = `decoy:${decoy.id}`;
       }
     }
     for (const p of audiblePlayers) {
-      const d = Math.hypot(p.x - ghost.x, p.z - ghost.z);
+      const d = Math.hypot(p.x - ghost.x, (p.y ?? 0) - gy, p.z - ghost.z);
       if (d < bestDist) {
         bestDist = d;
         bestId = p.id;
@@ -2057,8 +2110,9 @@ function updateGhostA(
     ghost.scanTimer = GHOST_A_SCAN_INTERVAL;
   }
 
-  // Resolve target position
+  // Resolve target 3D position
   let tx: number | null = null;
+  let ty = 0;
   let tz: number | null = null;
 
   if (ghost.targetId?.startsWith('decoy:')) {
@@ -2066,18 +2120,22 @@ function updateGhostA(
     const decoy = state.decoys.find((d) => d.id === decoyId);
     if (decoy) {
       tx = decoy.x;
+      ty = decoy.y ?? 0;
       tz = decoy.z;
     }
   } else if (ghost.targetId) {
     const targetPlayer = audiblePlayers.find((p) => p.id === ghost.targetId);
     if (targetPlayer) {
       tx = targetPlayer.x;
+      ty = targetPlayer.y ?? 0;
       tz = targetPlayer.z;
       ghost.lastKnownX = tx;
+      ghost.lastKnownY = ty;
       ghost.lastKnownZ = tz;
     } else {
       // Locked player stopped moving, but another sound exists; keep heading to last heard point until 5s scan
       tx = ghost.lastKnownX;
+      ty = ghost.lastKnownY ?? 0;
       tz = ghost.lastKnownZ;
     }
   }
@@ -2086,7 +2144,7 @@ function updateGhostA(
     ghost.state = 'chasing';
     const amp = state.maliceAmp ?? 1.0;
     const spd = GHOST_A_SPEED * amp * (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1);
-    moveGhostWithObstacles(ghost, tx, tz, spd, dt, effectiveObstacles, false, state.mapId);
+    moveGhostWithObstacles(ghost, tx, tz, spd, dt, effectiveObstacles, false, state.mapId, ty);
   } else {
     ghost.state = 'listening';
   }
@@ -2094,7 +2152,7 @@ function updateGhostA(
 
 /**
  * 鬼B (凝視鬼):
- * 看到人才追，但會隨機在地圖上遊蕩。玩家必須脫離鬼的視野三秒才停止追。
+ * 看到人才追，但會隨機在地圖上遊蕩（包含二樓與三樓）。玩家必須脫離鬼的視野三秒才停止追。
  */
 function updateGhostB(
   ghost: GhostState,
@@ -2106,12 +2164,13 @@ function updateGhostB(
 ): void {
   const amp = state.maliceAmp ?? 1.0;
   const slowMult = (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1) * amp;
+  const gy = ghost.y ?? 0;
   // Check visible players
   let nearestVisible: PlayerState | null = null;
   let nearestVisDist = Infinity;
   for (const p of alivePlayers) {
     if (canGhostBSeePlayer(ghost, p, effectiveObstacles, state.mistClouds, state.mapId, amp)) {
-      const d = Math.hypot(p.x - ghost.x, p.z - ghost.z);
+      const d = Math.hypot(p.x - ghost.x, (p.y ?? 0) - gy, p.z - ghost.z);
       if (d < nearestVisDist) {
         nearestVisDist = d;
         nearestVisible = p;
@@ -2137,12 +2196,14 @@ function updateGhostB(
       if (seesTarget) {
         ghost.lostSightTimer = 0;
         ghost.lastKnownX = target.x;
+        ghost.lastKnownY = target.y ?? 0;
         ghost.lastKnownZ = target.z;
       } else if (nearestVisible) {
         // Switched to another visible player in sight
         ghost.targetId = nearestVisible.id;
         ghost.lostSightTimer = 0;
         ghost.lastKnownX = nearestVisible.x;
+        ghost.lastKnownY = nearestVisible.y ?? 0;
         ghost.lastKnownZ = nearestVisible.z;
       } else {
         ghost.lostSightTimer += dt;
@@ -2151,19 +2212,22 @@ function updateGhostB(
           ghost.targetId = null;
           ghost.lostSightTimer = 0;
           ghost.state = 'wandering';
-          const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
+          const wp = pickRandomNavigablePoint(effectiveObstacles, rng, GHOST_RADIUS, state.mapId);
           ghost.waypointX = wp.x;
+          ghost.waypointY = wp.y;
           ghost.waypointZ = wp.z;
         }
       }
 
       if (ghost.state === 'chasing') {
         const destX = seesTarget ? target.x : ghost.lastKnownX;
+        const destY = seesTarget ? (target.y ?? 0) : (ghost.lastKnownY ?? 0);
         const destZ = seesTarget ? target.z : ghost.lastKnownZ;
         // If reached lastKnown while still within the 3s grace window, track target's general heading
-        const distToDest = Math.hypot(destX - ghost.x, destZ - ghost.z);
-        const chaseX = distToDest < 1.2 ? target.x : destX;
-        const chaseZ = distToDest < 1.2 ? target.z : destZ;
+        const distToDest = Math.hypot(destX - ghost.x, destY - gy, destZ - ghost.z);
+        const chaseX = distToDest < 1.5 ? target.x : destX;
+        const chaseY = distToDest < 1.5 ? (target.y ?? 0) : destY;
+        const chaseZ = distToDest < 1.5 ? target.z : destZ;
         moveGhostWithObstacles(
           ghost,
           chaseX,
@@ -2173,6 +2237,7 @@ function updateGhostB(
           effectiveObstacles,
           false,
           state.mapId,
+          chaseY,
         );
         return;
       }
@@ -2182,6 +2247,7 @@ function updateGhostB(
     ghost.targetId = nearestVisible.id;
     ghost.lostSightTimer = 0;
     ghost.lastKnownX = nearestVisible.x;
+    ghost.lastKnownY = nearestVisible.y ?? 0;
     ghost.lastKnownZ = nearestVisible.z;
     moveGhostWithObstacles(
       ghost,
@@ -2192,28 +2258,32 @@ function updateGhostB(
       effectiveObstacles,
       false,
       state.mapId,
+      nearestVisible.y ?? 0,
     );
     return;
   }
 
-  // Random wandering across the map
+  // Random wandering across 1F & upper floors
   ghost.state = 'wandering';
-  const distToWp = Math.hypot(ghost.waypointX - ghost.x, ghost.waypointZ - ghost.z);
+  const wpY = ghost.waypointY ?? 0;
+  const distToWp = Math.hypot(ghost.waypointX - ghost.x, wpY - gy, ghost.waypointZ - ghost.z);
   ghost.stuckTimer += dt;
-  if (ghost.stuckTimer >= 2.0) {
+  if (ghost.stuckTimer >= 2.4) {
     const moved = Math.hypot(ghost.x - ghost.lastCheckX, ghost.z - ghost.lastCheckZ);
     ghost.lastCheckX = ghost.x;
     ghost.lastCheckZ = ghost.z;
     ghost.stuckTimer = 0;
     if (moved < 1.0) {
-      const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
+      const wp = pickRandomNavigablePoint(effectiveObstacles, rng, GHOST_RADIUS, state.mapId);
       ghost.waypointX = wp.x;
+      ghost.waypointY = wp.y;
       ghost.waypointZ = wp.z;
     }
   }
   if (distToWp < 2.2) {
-    const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
+    const wp = pickRandomNavigablePoint(effectiveObstacles, rng, GHOST_RADIUS, state.mapId);
     ghost.waypointX = wp.x;
+    ghost.waypointY = wp.y;
     ghost.waypointZ = wp.z;
   }
   moveGhostWithObstacles(
@@ -2225,13 +2295,14 @@ function updateGhostB(
     effectiveObstacles,
     false,
     state.mapId,
+    ghost.waypointY ?? 0,
   );
 }
 
 /**
  * 鬼C (穿牆狂暴鬼):
  * 一般情況下無法抓人，但可以穿牆；每十秒隨機標記一點慢慢飄過去。
- * 每十秒進行判定，有機會進入狂暴狀態：不可穿牆，鎖定最近玩家高速追擊，直到狂暴結束前不轉移目標。
+ * 每十秒進行判定，有機會進入狂暴狀態：不可穿牆，鎖定最近玩家高速追擊（包含上樓追殺），直到狂暴結束前不轉移目標。
  */
 function updateGhostC(
   ghost: GhostState,
@@ -2246,6 +2317,7 @@ function updateGhostC(
   const amp = state.maliceAmp ?? 1.0;
   const slowMult = (ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1) * amp;
   const bound = getArenaHalf(state.mapId) - 6;
+  const gy = ghost.y ?? 0;
   if (ghost.berserk) {
     ghost.berserkTimer -= dt;
     if (ghost.berserkTimer <= 0) {
@@ -2256,6 +2328,7 @@ function updateGhostC(
       ghost.state = 'phase_wander';
       ghost.decisionTimer = GHOST_C_DECISION_INTERVAL;
       ghost.waypointX = (rng() * 2 - 1) * bound;
+      ghost.waypointY = 0;
       ghost.waypointZ = (rng() * 2 - 1) * bound;
       events.push({
         kind: 'ghost_c_calm',
@@ -2279,6 +2352,7 @@ function updateGhostC(
           effectiveObstacles,
           false, // CANNOT pass through walls during berserk!
           state.mapId,
+          lockedTarget.y ?? 0,
         );
       } else {
         // Locked target died during berserk; keep running toward last waypoint without switching targets
@@ -2291,6 +2365,7 @@ function updateGhostC(
           effectiveObstacles,
           false,
           state.mapId,
+          ghost.waypointY ?? 0,
         );
       }
       return;
@@ -2303,6 +2378,7 @@ function updateGhostC(
   if (ghost.decisionTimer <= 0) {
     ghost.decisionTimer = GHOST_C_DECISION_INTERVAL;
     ghost.waypointX = (rng() * 2 - 1) * bound;
+    ghost.waypointY = 0;
     ghost.waypointZ = (rng() * 2 - 1) * bound;
 
     // Roll for Berserk (chance escalates with Malice Breach amplification!)
@@ -2312,9 +2388,9 @@ function updateGhostC(
       const cursedPool = alivePlayers.filter((p) => p.cursedTimer > 0);
       const pool = cursedPool.length > 0 ? cursedPool : alivePlayers;
       let nearest = pool[0];
-      let bestDist = Math.hypot(nearest.x - ghost.x, nearest.z - ghost.z);
+      let bestDist = Math.hypot(nearest.x - ghost.x, (nearest.y ?? 0) - gy, nearest.z - ghost.z);
       for (let i = 1; i < pool.length; i++) {
-        const d = Math.hypot(pool[i].x - ghost.x, pool[i].z - ghost.z);
+        const d = Math.hypot(pool[i].x - ghost.x, (pool[i].y ?? 0) - gy, pool[i].z - ghost.z);
         if (d < bestDist) {
           bestDist = d;
           nearest = pool[i];
@@ -2324,18 +2400,20 @@ function updateGhostC(
       ghost.berserkTimer = GHOST_C_BERSERK_DURATION;
       ghost.targetId = nearest.id;
       ghost.state = 'berserk';
-      // Push out of any obstacle immediately since berserk Ghost C cannot phase through walls
+      // Ensure Ghost C stands on a valid floor and is pushed out of obstacles when materializing into berserk
+      const groundedY = getElevationAt(ghost.x, ghost.z, gy, state.mapId);
       const pushed = resolveCircleObstacles(
         ghost.x,
         ghost.z,
         GHOST_RADIUS,
         effectiveObstacles,
         false,
-        ghost.y ?? 0,
+        groundedY,
         state.mapId,
       );
       ghost.x = pushed.x;
       ghost.z = pushed.z;
+      ghost.y = getElevationAt(ghost.x, ghost.z, groundedY, state.mapId);
 
       events.push({
         kind: 'ghost_c_berserk',
@@ -2361,6 +2439,7 @@ function updateGhostC(
     effectiveObstacles,
     true, // CAN pass through walls in normal state!
     state.mapId,
+    ghost.waypointY ?? 0,
   );
 }
 
@@ -2376,11 +2455,14 @@ function updateGhostP(
   effectiveObstacles: Obstacle[],
 ): void {
   const slowMult = ghost.slowTimer > 0 ? GHOST_SLOW_MULT : 1;
+  const gy = ghost.y ?? 0;
   let nearest: PlayerState | null = null;
   let nearestDist = 14.0;
   for (const p of alivePlayers) {
     if (!p.alive || p.stealthTimer > 0) continue;
-    if (Math.abs((p.y ?? 0) - (ghost.y ?? 0)) > 2.8) continue;
+    const py = p.y ?? 0;
+    if (Math.abs(py - gy) > 3.2) continue;
+    if (areEntitiesSeparatedVertically(ghost.x, gy, ghost.z, p.x, py, p.z, state.mapId)) continue;
     const d = Math.hypot(p.x - ghost.x, p.z - ghost.z);
     if (
       d < nearestDist &&
@@ -2390,7 +2472,7 @@ function updateGhostP(
         p.x,
         p.z,
         effectiveObstacles,
-        getFloorIndex(ghost.y ?? 0, state.mapId),
+        getFloorIndex((gy + py) * 0.5, state.mapId),
         state.mapId,
       )
     ) {
@@ -2411,28 +2493,32 @@ function updateGhostP(
       effectiveObstacles,
       false,
       state.mapId,
+      nearest.y ?? 0,
     );
     return;
   }
 
   ghost.state = 'wandering';
   ghost.targetId = null;
-  const distToWp = Math.hypot(ghost.waypointX - ghost.x, ghost.waypointZ - ghost.z);
+  const wpY = ghost.waypointY ?? 0;
+  const distToWp = Math.hypot(ghost.waypointX - ghost.x, wpY - gy, ghost.waypointZ - ghost.z);
   ghost.stuckTimer += dt;
-  if (ghost.stuckTimer >= 2.0) {
+  if (ghost.stuckTimer >= 2.4) {
     const moved = Math.hypot(ghost.x - ghost.lastCheckX, ghost.z - ghost.lastCheckZ);
     ghost.lastCheckX = ghost.x;
     ghost.lastCheckZ = ghost.z;
     ghost.stuckTimer = 0;
     if (moved < 1.0) {
-      const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
+      const wp = pickRandomNavigablePoint(effectiveObstacles, rng, GHOST_RADIUS, state.mapId);
       ghost.waypointX = wp.x;
+      ghost.waypointY = wp.y;
       ghost.waypointZ = wp.z;
     }
   }
   if (distToWp < 2.2) {
-    const wp = findRandomClearPoint(effectiveObstacles, rng, GHOST_RADIUS, [], state.mapId);
+    const wp = pickRandomNavigablePoint(effectiveObstacles, rng, GHOST_RADIUS, state.mapId);
     ghost.waypointX = wp.x;
+    ghost.waypointY = wp.y;
     ghost.waypointZ = wp.z;
   }
   moveGhostWithObstacles(
@@ -2444,5 +2530,6 @@ function updateGhostP(
     effectiveObstacles,
     false,
     state.mapId,
+    ghost.waypointY ?? 0,
   );
 }

@@ -23,6 +23,7 @@ import {
   stepSinglePlayerMotion,
 } from './gameSimulation';
 import {
+  CEILING_Y,
   FACTORY_SUPPORT_COLUMNS,
   FLOOR_2_Y,
   PLAYER_SPAWN_ZONES,
@@ -32,8 +33,12 @@ import {
   VILLAGE_FLOOR_2_Y,
   VILLAGE_FLOOR_3_Y,
   VILLAGE_RAMP_ZONES,
+  areEntitiesSeparatedVertically,
+  generateMaliceBreaches,
   getElevationAt,
   getFloorIndex,
+  isBreachLocationReachable,
+  isPointOnAnyRamp,
   isPositionClear,
   resolveCircleObstacles,
 } from './mapGen';
@@ -253,16 +258,16 @@ test('Catch triggers 5s ghost cooldown, 2-life random distant respawn, and victo
   const ghost = state.ghosts[0];
   const p1 = state.players[0];
   p1.respawnInvulnTimer = 0;
-  p1.x = 10;
-  p1.z = 10;
-  ghost.x = 10.5;
-  ghost.z = 10;
+  p1.x = 0;
+  p1.z = 14;
+  ghost.x = 0.5;
+  ghost.z = 14;
 
-  // First catch: lives 2 -> 1, player teleports far from (10,10), ghost enters 5s cooldown
+  // First catch: lives 2 -> 1, player teleports far from (0,14), ghost enters 5s cooldown
   const catchEvents = stepMatchSimulation(state, { p1: idleInput() }, 0.1, () => 0.5);
   assert.equal(p1.lives, 1);
   assert.equal(p1.alive, true);
-  assert.ok(Math.hypot(p1.x - 10, p1.z - 10) >= 12, 'Respawn must NOT be in place');
+  assert.ok(Math.hypot(p1.x - 0, p1.z - 14) >= 12, 'Respawn must NOT be in place');
   assert.equal(ghost.catchCooldown, GHOST_CATCH_COOLDOWN);
   assert.equal(ghost.state, 'cooldown');
   assert.ok(catchEvents.some((e) => e.kind === 'caught'));
@@ -1116,4 +1121,240 @@ test('Player-exclusive Ghost P has no special ability, can be photographed once,
     `Expected Ghost P distanceTraveled > 1m (got ${ghostP.distanceTraveled})`,
   );
 });
+
+test('AI ghosts climb stairs onto Factory 2F and navigate across 2F catwalks to chase a 2F player', () => {
+  // 1. Ghost A hears footsteps on Factory 2F (NW deck) from 1F and climbs stairs to 2F
+  const stateA = createMatchState({
+    seed: 1201,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 0, countC: 0 },
+    players: [{ id: 'p1', name: 'UpperRunner', colorIndex: 0 }],
+  });
+  stateA.ghosts = stateA.ghosts.filter((g) => g.type === 'A').slice(0, 1);
+  const ghostA = stateA.ghosts[0];
+  const pA = stateA.players[0];
+  pA.devGodMode = true; // keep player alive so ghost climbs all the way to 2F
+  pA.x = -56; // On west catwalk (verifies opened catwalk_w rail entrance too!)
+  pA.y = FLOOR_2_Y;
+  pA.z = 0;
+  ghostA.x = -12;
+  ghostA.y = 0;
+  ghostA.z = -18;
+
+  // Player paces slightly on 2F west catwalk making audible footsteps
+  for (let i = 0; i < 420; i++) {
+    pA.x = -56;
+    pA.y = FLOOR_2_Y;
+    pA.z = Math.sin(i * 0.08) * 3;
+    stepMatchSimulation(stateA, { p1: walkForwardInput(0) }, 0.05, () => 0.5);
+  }
+  assert.ok(
+    (ghostA.y ?? 0) >= FLOOR_2_Y - 0.15,
+    `Ghost A must climb stairs from 1F to Factory 2F (got y=${(ghostA.y ?? 0).toFixed(2)}, x=${ghostA.x.toFixed(1)}, z=${ghostA.z.toFixed(1)})`,
+  );
+  assert.ok(
+    ghostA.x < -30,
+    `Ghost A should traverse Factory 2F catwalks toward west catwalk player (got x=${ghostA.x.toFixed(1)}, z=${ghostA.z.toFixed(1)})`,
+  );
+
+  // 2. Berserk Ghost C also climbs stairs onto Factory 2F when chasing a 2F player
+  const stateC = createMatchState({
+    seed: 1202,
+    mapId: 'factory',
+    ghostConfig: { countA: 0, countB: 0, countC: 1 },
+    players: [{ id: 'p1', name: 'UpperRunnerC', colorIndex: 0 }],
+  });
+  stateC.ghosts = stateC.ghosts.filter((g) => g.type === 'C').slice(0, 1);
+  const ghostC = stateC.ghosts[0];
+  const pC = stateC.players[0];
+  pC.devGodMode = true;
+  pC.x = -52;
+  pC.y = FLOOR_2_Y;
+  pC.z = -56;
+  ghostC.x = -24;
+  ghostC.y = 0;
+  ghostC.z = -12;
+  ghostC.berserk = true;
+  ghostC.berserkTimer = 30;
+  ghostC.state = 'berserk';
+  ghostC.targetId = 'p1';
+
+  for (let i = 0; i < 320; i++) {
+    stepMatchSimulation(stateC, { p1: idleInput() }, 0.05, () => 0.5);
+  }
+  assert.ok(
+    (ghostC.y ?? 0) >= FLOOR_2_Y - 0.15,
+    `Berserk Ghost C must climb stairs onto Factory 2F (got y=${(ghostC.y ?? 0).toFixed(2)}, x=${ghostC.x.toFixed(1)}, z=${ghostC.z.toFixed(1)})`,
+  );
+});
+
+test('AI Ghost A enters Ancient Village mansion from outdoors and climbs 1F -> 2F -> 3F', () => {
+  const state = createMatchState({
+    seed: 1303,
+    mapId: 'ancient_village',
+    ghostConfig: { countA: 1, countB: 0, countC: 0 },
+    players: [{ id: 'p1', name: 'MansionRunner', colorIndex: 0 }],
+  });
+  state.ghosts = state.ghosts.filter((g) => g.type === 'A').slice(0, 1);
+  const ghost = state.ghosts[0];
+  const p = state.players[0];
+  p.devGodMode = true;
+  // Player walks on 3F of the mansion
+  p.x = 0;
+  p.y = VILLAGE_FLOOR_3_Y;
+  p.z = -48;
+  // Ghost starts outside south of the mansion on 1F
+  ghost.x = 4;
+  ghost.y = 0;
+  ghost.z = -28;
+
+  for (let i = 0; i < 620; i++) {
+    p.x = Math.sin(i * 0.06) * 2.5;
+    p.y = VILLAGE_FLOOR_3_Y;
+    p.z = -48;
+    stepMatchSimulation(state, { p1: walkForwardInput(0) }, 0.05, () => 0.5);
+  }
+  assert.ok(
+    (ghost.y ?? 0) >= VILLAGE_FLOOR_3_Y - 0.2,
+    `Ghost A must enter mansion and climb 1F->2F->3F (got y=${(ghost.y ?? 0).toFixed(2)}, x=${ghost.x.toFixed(1)}, z=${ghost.z.toFixed(1)})`,
+  );
+});
+
+test('Ghost underneath stairs cannot snap through slab, see through slab, or catch a player descending from 2F to 1F', () => {
+  const state = createMatchState({
+    seed: 1404,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 1, countC: 0 },
+    players: [{ id: 'p1', name: 'StairWalker', colorIndex: 0 }],
+  });
+  const ghostA = state.ghosts.find((g) => g.type === 'A')!;
+  const ghostB = state.ghosts.find((g) => g.type === 'B')!;
+  state.ghosts = [ghostA, ghostB];
+  const p = state.players[0];
+  p.respawnInvulnTimer = 0;
+
+  // Pick Factory NW staircase (x=-34, z=-25, dir=-1: low end at z=-16.6, high end at z=-33.4)
+  const ramp = RAMP_ZONES[0];
+  // Test multiple descent positions along the staircase where a ghost waits directly underneath at y=0
+  const testFractions = [0.85, 0.72, 0.60, 0.50, 0.44];
+  for (const frac of testFractions) {
+    const stairZ = ramp.z - ramp.dir * (ramp.d * 0.5) + ramp.dir * (ramp.d * frac);
+    const stairY = ramp.yLow + frac * (ramp.yHigh - ramp.yLow);
+
+    // Ghost walking underneath at y=0 must stay at y=0 (never snap up onto the ramp)
+    assert.equal(
+      getElevationAt(ramp.x, stairZ, 0, 'factory'),
+      0,
+      `Entity underneath stairs at frac=${frac} must stay at y=0`,
+    );
+    assert.equal(
+      areEntitiesSeparatedVertically(ramp.x, 0, stairZ, ramp.x, stairY, stairZ, 'factory'),
+      true,
+      `Entities above/below stair slab at frac=${frac} must be detected as vertically separated`,
+    );
+
+    // Ghost B underneath stairs cannot see the player on top of the stairs
+    ghostB.x = ramp.x;
+    ghostB.y = 0;
+    ghostB.z = stairZ;
+    ghostB.yaw = 0;
+    p.x = ramp.x;
+    p.y = stairY;
+    p.z = stairZ;
+    assert.equal(
+      canGhostBSeePlayer(ghostB, p, state.obstacles, [], 'factory'),
+      false,
+      `Ghost B underneath stairs at frac=${frac} must not see player on the stairs above`,
+    );
+
+    // Ghost A directly underneath the stairs at y=0 MUST NOT catch player descending on the stairs
+    ghostA.x = ramp.x;
+    ghostA.y = 0;
+    ghostA.z = stairZ;
+    ghostA.catchCooldown = 0;
+    ghostA.stunTimer = 0;
+    ghostB.x = 40;
+    ghostB.y = 0;
+    ghostB.z = 40;
+    p.lives = 2;
+    p.alive = true;
+    p.respawnInvulnTimer = 0;
+    stepMatchSimulation(state, { p1: idleInput() }, FIXED_SIM_DT);
+    assert.equal(
+      p.lives,
+      2,
+      `Ghost underneath stairs at frac=${frac} (player y=${stairY.toFixed(2)}, ghost y=0) MUST NOT catch player`,
+    );
+  }
+
+  // Positive control: a ghost actually ON the same staircase within catch range DOES catch the player
+  const midZ = ramp.z;
+  const midY = (ramp.yLow + ramp.yHigh) * 0.5;
+  p.lives = 2;
+  p.alive = true;
+  p.respawnInvulnTimer = 0;
+  p.x = ramp.x;
+  p.y = midY;
+  p.z = midZ;
+  ghostA.x = ramp.x;
+  ghostA.y = midY - 0.35;
+  ghostA.z = midZ + 0.9;
+  ghostA.catchCooldown = 0;
+  ghostA.stunTimer = 0;
+  stepMatchSimulation(state, { p1: idleInput() }, FIXED_SIM_DT);
+  assert.equal(p.lives, 1, 'Ghost genuinely on the same staircase within catch range should catch player');
+});
+
+test('Malice Breaches always spawn at player-reachable floor locations and never on roofs across seeds and maps', () => {
+  const counts = [3, 5, 7];
+  for (const mapId of ['factory', 'ancient_village'] as const) {
+    for (let s = 1; s <= 15; s++) {
+      const seed = s * 997 + (mapId === 'factory' ? 11 : 73);
+      const count = counts[s % counts.length];
+      const match = createMatchState({
+        seed,
+        mapId,
+        ghostConfig: { countA: count, countB: 0, countC: 0 },
+        players: [{ id: 'p1', name: 'Tester', colorIndex: 0 }],
+      });
+      const breaches = generateMaliceBreaches(seed, mapId, count, match.obstacles);
+      assert.equal(breaches.length, count, `${mapId} seed=${seed} should spawn exactly ${count} breaches`);
+
+      for (const b of breaches) {
+        // 1. Must be strictly below ceiling / roof height
+        if (mapId === 'factory') {
+          assert.ok(b.y <= FLOOR_2_Y + 0.05 && b.y < CEILING_Y - 4, `Factory breach y=${b.y} must never be on roof`);
+          if (b.floor === 1) {
+            assert.ok(
+              getElevationAt(b.x, b.z, FLOOR_2_Y, 'factory') >= FLOOR_2_Y - 0.1,
+              `Factory 2F breach (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) must sit on a walkable 2F deck`,
+            );
+          }
+        } else {
+          assert.ok(b.y <= VILLAGE_FLOOR_3_Y + 0.05, `Village breach y=${b.y} must never be on roof`);
+        }
+
+        // 2. Must never overlap a staircase/ramp or any obstacle on its floor
+        assert.equal(
+          isPointOnAnyRamp(b.x, b.z, b.y, mapId),
+          false,
+          `${mapId} breach (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) must not sit on a ramp`,
+        );
+        assert.equal(
+          isPositionClear(b.x, b.z, 0.85, match.obstacles, b.y, mapId),
+          true,
+          `${mapId} breach (${b.x.toFixed(1)}, ${b.z.toFixed(1)}, floor=${b.floor}) must be clear of obstacles`,
+        );
+
+        // 3. Must be proven reachable on foot via multi-floor BFS from player spawn
+        assert.equal(
+          isBreachLocationReachable(b.x, b.y, b.z, b.floor, match.obstacles, mapId),
+          true,
+          `${mapId} seed=${seed} breach (${b.x.toFixed(1)}, y=${b.y}, ${b.z.toFixed(1)}) must be reachable by player on foot`,
+        );
+      }
+    }
+  }
+});
+
 

@@ -291,6 +291,7 @@ export interface GhostState {
   // Ghost B specific
   lostSightTimer: number;   // 3.0s out-of-sight before giving up chase
   lastKnownX: number;
+  lastKnownY?: number;
   lastKnownZ: number;
   // Ghost C specific
   berserk: boolean;
@@ -298,6 +299,7 @@ export interface GhostState {
   decisionTimer: number;    // 10.0s wander point & berserk roll cycle
   // Navigation waypoint
   waypointX: number;
+  waypointY?: number;
   waypointZ: number;
   stuckTimer: number;
   lastCheckX: number;
@@ -327,6 +329,7 @@ export interface MapItem {
 export interface DecoyBell {
   id: string;
   x: number;
+  y?: number;
   z: number;
   remaining: number;
   ownerId: string;

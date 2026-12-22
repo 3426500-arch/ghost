@@ -185,8 +185,10 @@ export default function App() {
     crouch: false,
   });
   const soloInputSeqRef = useRef(0);
+  const soloInputQueueRef = useRef<Array<{ seq: number; input: PlayerInput }>>([]);
   const soloTimerRef = useRef<number | null>(null);
   const soloLastTickRef = useRef<number>(0);
+  const lastHudSyncRef = useRef<number>(0);
 
   const [connectionStatus, setConnectionStatus] = useState<NetConnectionStatus>('connecting');
   const [rttMs, setRttMs] = useState(0);
@@ -771,7 +773,9 @@ export default function App() {
       });
       soloMatchRef.current = match;
       soloInputSeqRef.current = 0;
+      soloInputQueueRef.current = [];
       soloLastTickRef.current = performance.now();
+      lastHudSyncRef.current = 0;
 
       const mapTitle = MAP_CATALOG[mapId]?.name ?? '廢棄工廠';
       applyLocalMatchStart(
@@ -789,41 +793,53 @@ export default function App() {
         // Pause simulation while pause modal is open in offline solo mode
         if (screenRef.current !== 'playing') {
           soloLastTickRef.current = now;
+          soloInputQueueRef.current = [];
           return;
         }
-        const dt = Math.min((now - soloLastTickRef.current) / 1000, 0.1);
-        soloLastTickRef.current = now;
 
         const me = m.players[0];
-        if (me) me.lastInputSeq = soloInputSeqRef.current;
-        const events = stepMatchSimulation(
-          m,
-          { [SOLO_PLAYER_ID]: soloInputRef.current },
-          dt || FIXED_SIM_DT,
-          Math.random,
-          Date.now(),
-        );
+        const prevAct = m.storyAct;
+        const prevRiftActive = m.escapeRift.active;
+        const allEvents: SimEvent[] = [];
+        const queued = soloInputQueueRef.current;
+
+        if (queued.length > 0) {
+          soloInputQueueRef.current = [];
+          for (const entry of queued) {
+            if (m.phase !== 'playing') break;
+            if (me) me.lastInputSeq = entry.seq;
+            const stepEvents = stepMatchSimulation(
+              m,
+              { [SOLO_PLAYER_ID]: entry.input },
+              FIXED_SIM_DT,
+              Math.random,
+              Date.now(),
+            );
+            if (stepEvents.length > 0) allEvents.push(...stepEvents);
+          }
+          soloLastTickRef.current = now;
+        } else if (now - soloLastTickRef.current >= FIXED_SIM_DT * 900) {
+          soloLastTickRef.current = now;
+          if (me) me.lastInputSeq = soloInputSeqRef.current;
+          const stepEvents = stepMatchSimulation(
+            m,
+            { [SOLO_PLAYER_ID]: soloInputRef.current },
+            FIXED_SIM_DT,
+            Math.random,
+            Date.now(),
+          );
+          if (stepEvents.length > 0) allEvents.push(...stepEvents);
+        } else {
+          return;
+        }
 
         timeRemainingRef.current = m.timeRemaining;
-        setTimeRemaining(m.timeRemaining);
-        setPlayers([...m.players]);
-        setGhosts([...m.ghosts]);
         ghostsRef.current = m.ghosts;
-        setDecoys([...m.decoys]);
-        setTraps([...m.traps]);
-        setInteractables(m.interactables.map((p) => ({ ...p })));
-        const nextBreaches = m.maliceBreaches.map((b) => ({ ...b }));
-        maliceBreachesRef.current = nextBreaches;
-        setMaliceBreaches(nextBreaches);
-        setDroppedRemnants(m.droppedRemnants.map((r) => ({ ...r })));
-        setEscapeRift({ ...m.escapeRift });
-        setMaliceAmp(m.maliceAmp);
-        setStoryAct(m.storyAct);
-        setDevFreezeGhosts(Boolean(m.devFreezeGhosts));
         if (me) {
           engineRef.current?.setLocalDevFlags(Boolean(me.devFlyMode), Boolean(me.devSuperSpeed));
         }
 
+        // Always update 3D WebGL engine at full 30Hz for silky motion
         engineRef.current?.applySnapshot(
           m.players,
           m.ghosts,
@@ -841,8 +857,34 @@ export default function App() {
           m.escapeRift,
         );
 
-        if (events.length > 0) {
-          handleSimEvents(events, [...m.players], [...m.ghosts], m.elapsed);
+        // Throttle React HUD state updates to ~10Hz (or immediately on game events) to keep 60/120Hz camera jitter-free
+        const urgentHud =
+          allEvents.length > 0 ||
+          m.phase !== 'playing' ||
+          m.storyAct !== prevAct ||
+          m.escapeRift.active !== prevRiftActive ||
+          now - lastHudSyncRef.current >= 100;
+
+        if (urgentHud) {
+          lastHudSyncRef.current = now;
+          setTimeRemaining(m.timeRemaining);
+          setPlayers([...m.players]);
+          setGhosts([...m.ghosts]);
+          setDecoys([...m.decoys]);
+          setTraps([...m.traps]);
+          setInteractables(m.interactables.map((p) => ({ ...p })));
+          const nextBreaches = m.maliceBreaches.map((b) => ({ ...b }));
+          maliceBreachesRef.current = nextBreaches;
+          setMaliceBreaches(nextBreaches);
+          setDroppedRemnants(m.droppedRemnants.map((r) => ({ ...r })));
+          setEscapeRift({ ...m.escapeRift });
+          setMaliceAmp(m.maliceAmp);
+          setStoryAct(m.storyAct);
+          setDevFreezeGhosts(Boolean(m.devFreezeGhosts));
+        }
+
+        if (allEvents.length > 0) {
+          handleSimEvents(allEvents, [...m.players], [...m.ghosts], m.elapsed);
         }
       }, 1000 / 30);
     },
@@ -1063,37 +1105,15 @@ export default function App() {
 
       if (msg.type === 'state_snapshot') {
         timeRemainingRef.current = msg.timeRemaining;
-        setTimeRemaining(msg.timeRemaining);
-        setPlayers(msg.players);
-        setGhosts(msg.ghosts);
         ghostsRef.current = msg.ghosts;
-        setDecoys(msg.decoys);
-        setTraps(msg.traps ?? []);
-        if (msg.devFreezeGhosts !== undefined) {
-          setDevFreezeGhosts(msg.devFreezeGhosts);
-        }
-        if (msg.maliceAmp !== undefined) setMaliceAmp(msg.maliceAmp);
-        if (msg.storyAct !== undefined) setStoryAct(msg.storyAct);
         if (msg.maliceBreaches) {
           maliceBreachesRef.current = msg.maliceBreaches;
-          setMaliceBreaches(msg.maliceBreaches);
         }
-        if (msg.droppedRemnants) setDroppedRemnants(msg.droppedRemnants);
-        if (msg.escapeRift) setEscapeRift(msg.escapeRift);
         const myPlayer = msg.players.find((p) => p.id === playerIdRef.current);
         if (myPlayer) {
           engineRef.current?.setLocalDevFlags(
             Boolean(myPlayer.devFlyMode),
             Boolean(myPlayer.devSuperSpeed),
-          );
-        }
-        if (msg.interactableStates) {
-          const map = new Map(msg.interactableStates.map((s) => [s.id, s]));
-          setInteractables((prev) =>
-            prev.map((p) => {
-              const s = map.get(p.id);
-              return s ? { ...p, activeTimer: s.activeTimer, cooldownTimer: s.cooldownTimer } : p;
-            }),
           );
         }
         engineRef.current?.applySnapshot(
@@ -1108,6 +1128,35 @@ export default function App() {
           msg.droppedRemnants,
           msg.escapeRift,
         );
+
+        const now = performance.now();
+        if (msg.events.length > 0 || now - lastHudSyncRef.current >= 100) {
+          lastHudSyncRef.current = now;
+          setTimeRemaining(msg.timeRemaining);
+          setPlayers(msg.players);
+          setGhosts(msg.ghosts);
+          setDecoys(msg.decoys);
+          setTraps(msg.traps ?? []);
+          if (msg.devFreezeGhosts !== undefined) {
+            setDevFreezeGhosts(msg.devFreezeGhosts);
+          }
+          if (msg.maliceAmp !== undefined) setMaliceAmp(msg.maliceAmp);
+          if (msg.storyAct !== undefined) setStoryAct(msg.storyAct);
+          if (msg.maliceBreaches) {
+            setMaliceBreaches(msg.maliceBreaches);
+          }
+          if (msg.droppedRemnants) setDroppedRemnants(msg.droppedRemnants);
+          if (msg.escapeRift) setEscapeRift(msg.escapeRift);
+          if (msg.interactableStates) {
+            const map = new Map(msg.interactableStates.map((s) => [s.id, s]));
+            setInteractables((prev) =>
+              prev.map((p) => {
+                const s = map.get(p.id);
+                return s ? { ...p, activeTimer: s.activeTimer, cooldownTimer: s.cooldownTimer } : p;
+              }),
+            );
+          }
+        }
         if (msg.events.length > 0) {
           handleSimEvents(msg.events, msg.players, msg.ghosts, msg.elapsed);
         }
@@ -1450,7 +1499,12 @@ export default function App() {
           if (isSoloRef.current) {
             soloInputRef.current = inp;
             soloInputSeqRef.current += 1;
-            return soloInputSeqRef.current;
+            const seq = soloInputSeqRef.current;
+            soloInputQueueRef.current.push({ seq, input: inp });
+            if (soloInputQueueRef.current.length > 12) {
+              soloInputQueueRef.current.shift();
+            }
+            return seq;
           }
           return netRef.current?.sendInput(inp) ?? 0;
         },
@@ -1468,12 +1522,59 @@ export default function App() {
         },
         onFootstep: (sprinting) => audioRef.current?.playFootstep(sprinting),
         onProximityUpdate: (dist, berserk, lx, ly, lz, lyaw, prop, breach, aimed) => {
-          setNearestDangerDist(dist);
-          setAnyBerserk(berserk);
-          setLocalPose({ x: lx, y: ly, z: lz, yaw: lyaw });
-          setNearbyProp(prop);
-          setNearbyBreach(breach ?? null);
-          setAimedGhost(aimed ?? null);
+          const roundedDist = Math.round(dist * 2) / 2;
+          setNearestDangerDist((prev) => (prev === roundedDist ? prev : roundedDist));
+          setAnyBerserk((prev) => (prev === berserk ? prev : berserk));
+          setLocalPose((prev) =>
+            Math.abs(prev.x - lx) < 0.05 &&
+            Math.abs(prev.y - ly) < 0.05 &&
+            Math.abs(prev.z - lz) < 0.05 &&
+            Math.abs(prev.yaw - lyaw) < 0.015
+              ? prev
+              : { x: lx, y: ly, z: lz, yaw: lyaw },
+          );
+          setNearbyProp((prev) => {
+            if (!prev && !prop) return prev;
+            if (
+              prev &&
+              prop &&
+              prev.kind === prop.kind &&
+              prev.ready === prop.ready &&
+              Math.ceil(prev.cooldown) === Math.ceil(prop.cooldown) &&
+              Math.ceil(prev.activeTimer) === Math.ceil(prop.activeTimer)
+            ) {
+              return prev;
+            }
+            return prop;
+          });
+          const nextBreach = breach ?? null;
+          setNearbyBreach((prev) => {
+            if (!prev && !nextBreach) return prev;
+            if (
+              prev &&
+              nextBreach &&
+              prev.id === nextBreach.id &&
+              prev.sealed === nextBreach.sealed &&
+              prev.floor === nextBreach.floor
+            ) {
+              return prev;
+            }
+            return nextBreach;
+          });
+          const nextAimed = aimed ?? null;
+          setAimedGhost((prev) => {
+            if (!prev && !nextAimed) return prev;
+            if (
+              prev &&
+              nextAimed &&
+              prev.id === nextAimed.id &&
+              prev.photographed === nextAimed.photographed &&
+              Math.round(prev.dist) === Math.round(nextAimed.dist)
+            ) {
+              return prev;
+            }
+            return nextAimed;
+          });
           const intensity = dist < 20 ? Math.max(0, Math.min(1, (20 - dist) / 16)) : 0;
           audioRef.current?.setMusicTension(intensity, berserk, timeRemainingRef.current);
           if (dist < 20) {

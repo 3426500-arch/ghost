@@ -3281,19 +3281,19 @@ export function createMaliceBreachMesh(): THREE.Group {
   core.scale.set(0.75, 2.35, 0.36);
   core.position.y = 1.9;
 
-  // Tall translucent crimson beacon pillar so players spot breaches through heavy fog
+  // Translucent crimson beacon pillar capped at 3.8m so it stays cleanly inside each floor story without poking through floors or roofs
   const pillar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.92, 6.2, 14, 1, true),
+    new THREE.CylinderGeometry(0.18, 0.92, 3.8, 14, 1, true),
     new THREE.MeshBasicMaterial({
       color: 0xbe123c,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.28,
       side: THREE.DoubleSide,
       depthWrite: false,
     }),
   );
   pillar.name = 'pillar';
-  pillar.position.y = 3.1;
+  pillar.position.y = 1.9;
 
   // Orbiting jagged obsidian-crimson spatial shards
   const shards = new THREE.Group();

@@ -1421,7 +1421,7 @@ export function TitleLobbyOverlay({
           <span aria-hidden="true">·</span>
           <span>F 消解惡念缺口 / 機關</span>
           <span aria-hidden="true">·</span>
-          <span>C / Z 潛行</span>
+          <span>C / Z 切換靜步</span>
           <span aria-hidden="true">·</span>
           <span>E / 1-3 使用道具（Q 捨棄）</span>
           <span aria-hidden="true">·</span>
