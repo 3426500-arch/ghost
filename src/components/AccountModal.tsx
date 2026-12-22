@@ -22,6 +22,7 @@ import {
   type UserAccountProfile,
 } from '../services/accountService';
 import { MAP_CATALOG, type FriendEntry } from '../shared/types';
+import { BrassCornerClasps, MEDIEVAL_CLOSE_BTN_CLASS } from './MedievalMotifs';
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -205,13 +206,15 @@ export function AccountModal({
       role="dialog"
       aria-modal="true"
       aria-label={profile ? '永久帳號與生涯檔案' : '帳號登入與註冊'}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050407]/85"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070504]/82"
     >
-      <div className="relative w-full max-w-[600px] max-h-[90vh] overflow-y-auto horror-chamber-panel rounded-[6px] p-5 sm:p-6 space-y-5">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[#b47432]/28 pb-3.5">
+      <div className="medieval-leather-panel relative w-full max-w-[620px] max-h-[90vh] flex flex-col rounded-[8px] p-3 sm:p-3.5">
+        <BrassCornerClasps size="lg" />
+
+        {/* Leather Header */}
+        <div className="relative z-10 flex items-start justify-between gap-3 px-2.5 pt-1 pb-3 shrink-0">
           <div>
-            <div className="flex items-center gap-2 text-xs font-display tracking-[0.16em] text-[#e5a446]">
+            <div className="flex items-center gap-2 text-xs font-display tracking-[0.14em] text-[#e6c07b]">
               {profile ? (
                 <>
                   <ShieldCheck className="w-4 h-4 shrink-0" />
@@ -224,10 +227,10 @@ export function AccountModal({
                 </>
               )}
             </div>
-            <h2 className="mt-1 font-display text-2xl font-bold text-[#f5efe2]">
+            <h2 className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-[#f6e8ce]">
               {profile ? '調查員永久帳號' : '登入或註冊永久帳號'}
             </h2>
-            <p className="mt-0.5 text-xs text-[#a59685]">
+            <p className="mt-0.5 text-xs text-[#d1b991]">
               {profile
                 ? '你的永久 UID、好友清單與生涯統計均同步保存於雲端資料庫，遊戲更新不會遺失。'
                 : '註冊後將自動保留固定 UID、好友名單與所有對局生涯數據；亦可直接以訪客身分試玩。'}
@@ -237,413 +240,423 @@ export function AccountModal({
             type="button"
             onClick={onClose}
             aria-label="關閉帳號視窗"
-            className="p-1.5 text-[#a59685] hover:text-[#f5efe2] bg-[#140e0e] hover:bg-[#221716] border border-[#8a6d50]/30 rounded-[3px] cursor-pointer shrink-0"
+            className={MEDIEVAL_CLOSE_BTN_CLASS}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {formError && (
-          <div
-            role="alert"
-            className="px-3.5 py-2.5 text-xs leading-relaxed text-[#fecdd3] bg-[#310d14] border border-[#be123c]/60 rounded-[4px]"
-          >
-            {formError}
-          </div>
-        )}
-
-        {authLoading ? (
-          <div className="py-10 text-center text-sm text-[#c7b8a3]">正在驗證雲端帳號狀態…</div>
-        ) : profile ? (
-          /* === LOGGED-IN PROFILE & CAREER STATS === */
-          <div className="space-y-5">
-            {/* Account Identity Card */}
-            <div className="p-4 horror-ink-well rounded-[4px] space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[11px] text-[#9b8c7c]">登入信箱</div>
-                  <div className="text-sm font-medium text-[#f5efe2] truncate">{profile.email}</div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="text-right">
-                    <div className="text-[11px] text-[#9b8c7c]">永久固定 UID</div>
-                    <div className="font-mono-num text-sm font-bold tracking-wider text-[#e5a446]">
-                      {profile.playerUid}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyUid(profile.playerUid)}
-                    className="flex items-center gap-1 px-2.5 py-1.5 text-xs text-[#e5d9c6] bg-[#1a1312] hover:bg-[#2a1d19] border border-[#9a7248]/35 rounded-[3px] whitespace-nowrap cursor-pointer"
-                  >
-                    {copiedUid ? (
-                      <Check className="w-3.5 h-3.5 text-[#86efac]" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    {copiedUid ? '已複製' : '複製'}
-                  </button>
-                </div>
-              </div>
-
-              <form onSubmit={handleSaveName} className="flex flex-wrap items-end gap-2 pt-2 border-t border-[#8a6d50]/20">
-                <div className="flex-1 min-w-[160px]">
-                  <label htmlFor="cloud-nickname" className="block text-[11px] text-[#9b8c7c] mb-1">
-                    帳號顯示名稱（雲端同步）
-                  </label>
-                  <input
-                    id="cloud-nickname"
-                    type="text"
-                    maxLength={14}
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    className="w-full px-3 py-1.5 text-sm text-[#f5efe2] bg-[#0a0708] border border-[#8a6d50]/40 focus:border-[#e5a446] focus:outline-none rounded-[3px]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={savingName || !editName.trim() || editName.trim() === profile.displayName}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#14100a] bg-[#e5a446] hover:bg-[#f0b459] disabled:opacity-40 rounded-[3px] whitespace-nowrap cursor-pointer"
-                >
-                  {savedNameFlash ? <Check className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
-                  {savingName ? '儲存中…' : savedNameFlash ? '已同步' : '更新暱稱'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLogoutClick}
-                  disabled={loggingOut}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#fda4af] bg-[#240d13] hover:bg-[#38121c] border border-[#be123c]/45 rounded-[3px] whitespace-nowrap cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  {loggingOut ? '登出中…' : '登出切換訪客'}
-                </button>
-              </form>
+        {/* Parchment Body */}
+        <div className="medieval-parchment-page medieval-scroll relative z-10 flex-1 overflow-y-auto rounded-[4px] p-4 sm:p-5 space-y-5">
+          {formError && (
+            <div
+              role="alert"
+              className="medieval-wax-badge px-3.5 py-2.5 text-xs leading-relaxed rounded-[4px]"
+            >
+              {formError}
             </div>
+          )}
 
-            {/* Career Stats Grid */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-[#b5a398]">
-                <span className="font-display font-bold tracking-wider text-[#e5d9c6]">
-                  生涯累計統計
-                </span>
-                <span className="font-mono-num text-[#e5a446]">
-                  總勝率 {winRate}%（{stats?.wins ?? 0} 勝 / {stats?.losses ?? 0} 敗）
-                </span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">總對局數</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#f5efe2]">
-                    {stats?.matchesPlayed ?? 0} 場
-                  </div>
-                </div>
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">累計存活時間</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#86efac]">
-                    {formatDurationCompact(stats?.totalSurvivalTime ?? 0)}
-                  </div>
-                </div>
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">累計被鬼追時間</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#fb7185]">
-                    {formatDurationCompact(stats?.totalChasedTime ?? 0)}
-                  </div>
-                </div>
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">累計使用道具</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#e5a446]">
-                    {stats?.totalItemsUsed ?? 0} 次
-                  </div>
-                </div>
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">累計攝取殘念</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#fbbf24]">
-                    {stats?.totalPhotosTaken ?? 0} 次
-                  </div>
-                </div>
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">累計消解缺口</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#34d399]">
-                    {stats?.totalBreachesSealed ?? 0} 個
-                  </div>
-                </div>
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">遊魂捕獲次數</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#cbd5e1]">
-                    {stats?.totalGhostCaptures ?? 0} 次
-                  </div>
-                </div>
-                <div className="p-2.5 horror-ink-well rounded-[4px]">
-                  <div className="text-[11px] text-[#9b8c7c]">累計移動距離</div>
-                  <div className="mt-0.5 font-mono-num text-lg font-bold text-[#d6c8b6]">
-                    {Math.round(stats?.totalDistanceTraveled ?? 0)} m
-                  </div>
-                </div>
-              </div>
+          {authLoading ? (
+            <div className="py-10 text-center text-sm font-semibold text-[#5a4027]">
+              正在驗證雲端帳號狀態…
             </div>
-
-            {/* Recent Matches */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-display font-bold tracking-wider text-[#e5d9c6]">
-                  <History className="w-3.5 h-3.5 text-[#e5a446]" />
-                  <span>近期對局紀錄（最近 {recentMatches.length} 場）</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onRefreshHistory}
-                  disabled={matchesLoading}
-                  className="flex items-center gap-1 px-2 py-1 text-[11px] text-[#c7b8a3] hover:text-[#f5efe2] bg-[#16100f] border border-[#8a6d50]/30 rounded-[3px] whitespace-nowrap cursor-pointer"
-                >
-                  <RefreshCw className={`w-3 h-3 ${matchesLoading ? 'animate-spin' : ''}`} />
-                  重新整理
-                </button>
-              </div>
-              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
-                {matchesLoading && recentMatches.length === 0 ? (
-                  <div className="py-6 text-center text-xs text-[#8f8072]">載入雲端對局紀錄中…</div>
-                ) : recentMatches.length === 0 ? (
-                  <div className="py-6 text-center text-xs text-[#8f8072] horror-ink-well rounded-[4px]">
-                    尚無雲端對局紀錄，完成一場單人或多人遊戲後將自動寫入。
+          ) : profile ? (
+            /* === LOGGED-IN PROFILE & CAREER STATS === */
+            <div className="space-y-5">
+              {/* Account Identity Card */}
+              <div className="medieval-card-parchment p-4 rounded-[4px] space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-[#6a4e32]">登入信箱</div>
+                    <div className="text-sm font-bold text-[#2b1c10] truncate">{profile.email}</div>
                   </div>
-                ) : (
-                  recentMatches.map((m) => (
-                    <div
-                      key={m.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 horror-ink-well rounded-[4px] text-xs"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`font-display font-bold shrink-0 ${
-                            m.iWon ? 'text-[#e5a446]' : 'text-[#fb7185]'
-                          }`}
-                        >
-                          {m.iWon ? '勝' : '敗'}
-                        </span>
-                        <span className="text-[#f3e8d6] font-medium truncate">
-                          {MAP_CATALOG[m.mapId]?.name ?? m.mapId}
-                        </span>
-                        <span className="text-[#9b8c7c] shrink-0">
-                          {m.mode === 'solo' ? '單人' : '多人'} · {m.role === 'ghost_P' ? '異度遊魂' : '調查員'}
-                        </span>
-                      </div>
-                      <div className="font-mono-num text-[11px] text-[#c7b8a3] flex items-center gap-2.5 shrink-0">
-                        {m.role === 'ghost_P' ? (
-                          <span>捕獲 {m.ghostCaptures} · 追擊 {formatDurationCompact(m.chasedTime)}</span>
-                        ) : (
-                          <span>
-                            存活 {formatDurationCompact(m.survivalTime)} · 被追 {formatDurationCompact(m.chasedTime)} · 道具 {m.itemsUsed}
-                          </span>
-                        )}
-                        <span className="text-[#7e7164]">{formatDateShort(m.createdAtMs)}</span>
+                  <div className="flex items-center gap-2">
+                    <div className="medieval-input-well rounded-[4px] px-2.5 py-1 text-right">
+                      <div className="text-[10px] text-[#b89b6e]">永久固定 UID</div>
+                      <div className="font-mono-num text-sm font-bold tracking-wider text-[#f7ead0]">
+                        {profile.playerUid}
                       </div>
                     </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* === GUEST VIEW: LOGIN / REGISTER TABS === */
-          <div className="space-y-4">
-            {/* Current Guest Status Strip */}
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 horror-ink-well rounded-[4px] text-xs">
-              <span className="text-[#b5a398]">
-                目前為訪客試玩 · 暫時 UID：
-                <span className="font-mono-num text-[#e5a446] font-semibold ml-1">{guestUid}</span>
-              </span>
-              <span className="text-[11px] text-[#8f8072]">註冊後自動繼承此 UID 與好友</span>
-            </div>
-
-            {/* Tab Bar */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('login');
-                  setFormError(null);
-                }}
-                className={`flex items-center justify-center gap-1.5 py-2 text-xs font-display font-bold tracking-wider rounded-[3px] border cursor-pointer transition-colors ${
-                  tab === 'login'
-                    ? 'bg-[#211510] text-[#f5efe2] border-[#e5a446]/65'
-                    : 'bg-[#0c0809] text-[#9b8c7c] border-[#8a6d50]/25 hover:text-[#e5d9c6]'
-                }`}
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                登入永久帳號
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('register');
-                  setFormError(null);
-                }}
-                className={`flex items-center justify-center gap-1.5 py-2 text-xs font-display font-bold tracking-wider rounded-[3px] border cursor-pointer transition-colors ${
-                  tab === 'register'
-                    ? 'bg-[#211510] text-[#f5efe2] border-[#e5a446]/65'
-                    : 'bg-[#0c0809] text-[#9b8c7c] border-[#8a6d50]/25 hover:text-[#e5d9c6]'
-                }`}
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                註冊新帳號
-              </button>
-            </div>
-
-            {tab === 'login' ? (
-              <form onSubmit={handleLogin} className="space-y-3.5">
-                <div>
-                  <label htmlFor="auth-login-email" className="block text-xs text-[#c7b8a3] mb-1">
-                    電子郵件信箱
-                  </label>
-                  <input
-                    id="auth-login-email"
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    className="w-full px-3 py-2 text-sm text-[#f5efe2] bg-[#0a0708] border border-[#8a6d50]/40 focus:border-[#e5a446] focus:outline-none rounded-[3px]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="auth-login-password" className="block text-xs text-[#c7b8a3] mb-1">
-                    登入密碼
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="auth-login-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="請輸入密碼"
-                      className="w-full pl-3 pr-10 py-2 text-sm text-[#f5efe2] bg-[#0a0708] border border-[#8a6d50]/40 focus:border-[#e5a446] focus:outline-none rounded-[3px]"
-                    />
                     <button
                       type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? '隱藏密碼' : '顯示密碼'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9b8c7c] hover:text-[#f5efe2] cursor-pointer"
+                      onClick={() => handleCopyUid(profile.playerUid)}
+                      className="medieval-icon-btn flex items-center gap-1 px-2.5 py-2 text-xs font-bold rounded-[4px] whitespace-nowrap cursor-pointer"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {copiedUid ? (
+                        <Check className="w-3.5 h-3.5 text-[#a7e3b6]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedUid ? '已複製' : '複製'}
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+
+                <form
+                  onSubmit={handleSaveName}
+                  className="flex flex-wrap items-end gap-2 pt-2.5 border-t border-[#8b663a]/30"
+                >
+                  <div className="flex-1 min-w-[160px]">
+                    <label htmlFor="cloud-nickname" className="block text-[11px] font-semibold text-[#5a4027] mb-1">
+                      帳號顯示名稱（雲端同步）
+                    </label>
+                    <input
+                      id="cloud-nickname"
+                      type="text"
+                      maxLength={14}
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      className="medieval-input-parchment w-full px-3 py-1.5 text-sm font-medium rounded-[3px] outline-none"
+                    />
+                  </div>
                   <button
                     type="submit"
-                    disabled={submitting}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-[#14100a] bg-[#e5a446] hover:bg-[#f0b459] disabled:opacity-50 rounded-[3px] cursor-pointer"
+                    disabled={savingName || !editName.trim() || editName.trim() === profile.displayName}
+                    className="medieval-leather-btn flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-display font-bold disabled:opacity-40 rounded-[4px] whitespace-nowrap cursor-pointer"
                   >
-                    <LogIn className="w-4 h-4" />
-                    {submitting ? '登入驗證中…' : '登入並同步帳號資料'}
+                    {savedNameFlash ? <Check className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
+                    {savingName ? '儲存中…' : savedNameFlash ? '已同步' : '更新暱稱'}
                   </button>
                   <button
                     type="button"
-                    onClick={onClose}
-                    className="px-4 py-2.5 text-xs font-medium text-[#c7b8a3] hover:text-[#f5efe2] bg-[#16100f] hover:bg-[#221716] border border-[#8a6d50]/35 rounded-[3px] whitespace-nowrap cursor-pointer"
+                    onClick={handleLogoutClick}
+                    disabled={loggingOut}
+                    className="medieval-wax-badge flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-[4px] whitespace-nowrap cursor-pointer"
                   >
-                    繼續以訪客試玩
+                    <LogOut className="w-3.5 h-3.5" />
+                    {loggingOut ? '登出中…' : '登出切換訪客'}
                   </button>
+                </form>
+              </div>
+
+              {/* Career Stats Grid */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs text-[#5a4027]">
+                  <span className="font-display font-bold tracking-wider text-[#2b1c10]">
+                    生涯累計統計
+                  </span>
+                  <span className="font-mono-num font-bold text-[#6e3f19]">
+                    總勝率 {winRate}%（{stats?.wins ?? 0} 勝 / {stats?.losses ?? 0} 敗）
+                  </span>
                 </div>
-              </form>
-            ) : (
-              <form onSubmit={handleRegister} className="space-y-3.5">
-                <div>
-                  <label htmlFor="auth-reg-name" className="block text-xs text-[#c7b8a3] mb-1">
-                    調查員暱稱（最多 14 字）
-                  </label>
-                  <input
-                    id="auth-reg-name"
-                    type="text"
-                    maxLength={14}
-                    value={registerName}
-                    onChange={(e) => setRegisterName(e.target.value)}
-                    placeholder="夜行探險者"
-                    className="w-full px-3 py-2 text-sm text-[#f5efe2] bg-[#0a0708] border border-[#8a6d50]/40 focus:border-[#e5a446] focus:outline-none rounded-[3px]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="auth-reg-email" className="block text-xs text-[#c7b8a3] mb-1">
-                    電子郵件信箱
-                  </label>
-                  <input
-                    id="auth-reg-email"
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
-                    className="w-full px-3 py-2 text-sm text-[#f5efe2] bg-[#0a0708] border border-[#8a6d50]/40 focus:border-[#e5a446] focus:outline-none rounded-[3px]"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="auth-reg-pass" className="block text-xs text-[#c7b8a3] mb-1">
-                      設定密碼（至少 6 碼）
-                    </label>
-                    <input
-                      id="auth-reg-pass"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="輸入密碼"
-                      className="w-full px-3 py-2 text-sm text-[#f5efe2] bg-[#0a0708] border border-[#8a6d50]/40 focus:border-[#e5a446] focus:outline-none rounded-[3px]"
-                    />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">總對局數</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#2b1c10]">
+                      {stats?.matchesPlayed ?? 0} 場
+                    </div>
                   </div>
-                  <div>
-                    <label htmlFor="auth-reg-pass2" className="block text-xs text-[#c7b8a3] mb-1">
-                      確認密碼
-                    </label>
-                    <input
-                      id="auth-reg-pass2"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="再次輸入密碼"
-                      className="w-full px-3 py-2 text-sm text-[#f5efe2] bg-[#0a0708] border border-[#8a6d50]/40 focus:border-[#e5a446] focus:outline-none rounded-[3px]"
-                    />
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">累計存活時間</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#1f5e3b]">
+                      {formatDurationCompact(stats?.totalSurvivalTime ?? 0)}
+                    </div>
+                  </div>
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">累計被鬼追時間</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#8b241b]">
+                      {formatDurationCompact(stats?.totalChasedTime ?? 0)}
+                    </div>
+                  </div>
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">累計使用道具</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#7a4416]">
+                      {stats?.totalItemsUsed ?? 0} 次
+                    </div>
+                  </div>
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">累計攝取殘念</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#8a5210]">
+                      {stats?.totalPhotosTaken ?? 0} 次
+                    </div>
+                  </div>
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">累計消解缺口</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#1f5e3b]">
+                      {stats?.totalBreachesSealed ?? 0} 個
+                    </div>
+                  </div>
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">遊魂捕獲次數</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#2d4a5e]">
+                      {stats?.totalGhostCaptures ?? 0} 次
+                    </div>
+                  </div>
+                  <div className="medieval-card-parchment p-2.5 rounded-[4px]">
+                    <div className="text-[11px] text-[#694d30]">累計移動距離</div>
+                    <div className="mt-0.5 font-mono-num text-lg font-bold text-[#3e2915]">
+                      {Math.round(stats?.totalDistanceTraveled ?? 0)} m
+                    </div>
                   </div>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs text-[#a59685] cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={showPassword}
-                    onChange={(e) => setShowPassword(e.target.checked)}
-                    className="accent-[#e5a446]"
-                  />
-                  顯示密碼
-                </label>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold text-[#14100a] bg-[#e5a446] hover:bg-[#f0b459] disabled:opacity-50 rounded-[3px] cursor-pointer"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    {submitting ? '建立帳號中…' : '建立永久帳號並保存資料'}
-                  </button>
+              </div>
+
+              {/* Recent Matches */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-display font-bold tracking-wider text-[#2b1c10]">
+                    <History className="w-3.5 h-3.5 text-[#7a4416]" />
+                    <span>近期對局紀錄（最近 {recentMatches.length} 場）</span>
+                  </div>
                   <button
                     type="button"
-                    onClick={onClose}
-                    className="px-4 py-2.5 text-xs font-medium text-[#c7b8a3] hover:text-[#f5efe2] bg-[#16100f] hover:bg-[#221716] border border-[#8a6d50]/35 rounded-[3px] whitespace-nowrap cursor-pointer"
+                    onClick={onRefreshHistory}
+                    disabled={matchesLoading}
+                    className="medieval-parchment-btn flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-[3px] whitespace-nowrap cursor-pointer"
                   >
-                    繼續以訪客試玩
+                    <RefreshCw className={`w-3 h-3 ${matchesLoading ? 'animate-spin' : ''}`} />
+                    重新整理
                   </button>
                 </div>
-              </form>
-            )}
-          </div>
-        )}
+                <div className="medieval-scroll space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                  {matchesLoading && recentMatches.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-[#694d30]">載入雲端對局紀錄中…</div>
+                  ) : recentMatches.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-[#694d30] medieval-card-parchment rounded-[4px]">
+                      尚無雲端對局紀錄，完成一場單人或多人遊戲後將自動寫入。
+                    </div>
+                  ) : (
+                    recentMatches.map((m) => (
+                      <div
+                        key={m.id}
+                        className="medieval-card-parchment flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[4px] text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`font-display font-bold shrink-0 ${
+                              m.iWon ? 'text-[#1f5e3b]' : 'text-[#8b241b]'
+                            }`}
+                          >
+                            {m.iWon ? '勝' : '敗'}
+                          </span>
+                          <span className="text-[#2b1c10] font-bold truncate">
+                            {MAP_CATALOG[m.mapId]?.name ?? m.mapId}
+                          </span>
+                          <span className="text-[#5c432a] shrink-0">
+                            {m.mode === 'solo' ? '單人' : '多人'} · {m.role === 'ghost_P' ? '異度遊魂' : '調查員'}
+                          </span>
+                        </div>
+                        <div className="font-mono-num text-[11px] text-[#4f3720] flex items-center gap-2.5 shrink-0">
+                          {m.role === 'ghost_P' ? (
+                            <span>捕獲 {m.ghostCaptures} · 追擊 {formatDurationCompact(m.chasedTime)}</span>
+                          ) : (
+                            <span>
+                              存活 {formatDurationCompact(m.survivalTime)} · 被追 {formatDurationCompact(m.chasedTime)} · 道具 {m.itemsUsed}
+                            </span>
+                          )}
+                          <span className="text-[#6d5236]">{formatDateShort(m.createdAtMs)}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* === GUEST VIEW: LOGIN / REGISTER TABS === */
+            <div className="space-y-4">
+              {/* Current Guest Status Strip */}
+              <div className="medieval-card-parchment flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[4px] text-xs">
+                <span className="text-[#4f3720]">
+                  目前為訪客試玩 · 暫時 UID：
+                  <span className="font-mono-num text-[#7a4211] font-bold ml-1">{guestUid}</span>
+                </span>
+                <span className="text-[11px] text-[#6d5236]">註冊後自動繼承此 UID 與好友</span>
+              </div>
+
+              {/* Tab Bar */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('login');
+                    setFormError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-2 text-xs font-display font-bold tracking-wider rounded-[4px] cursor-pointer transition-colors ${
+                    tab === 'login'
+                      ? 'medieval-leather-btn'
+                      : 'medieval-parchment-btn'
+                  }`}
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  登入永久帳號
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('register');
+                    setFormError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-2 text-xs font-display font-bold tracking-wider rounded-[4px] cursor-pointer transition-colors ${
+                    tab === 'register'
+                      ? 'medieval-leather-btn'
+                      : 'medieval-parchment-btn'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  註冊新帳號
+                </button>
+              </div>
+
+              {tab === 'login' ? (
+                <form onSubmit={handleLogin} className="space-y-3.5">
+                  <div>
+                    <label htmlFor="auth-login-email" className="block text-xs font-semibold text-[#3e2915] mb-1">
+                      電子郵件信箱
+                    </label>
+                    <input
+                      id="auth-login-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@example.com"
+                      className="medieval-input-parchment w-full px-3 py-2 text-sm rounded-[3px] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="auth-login-password" className="block text-xs font-semibold text-[#3e2915] mb-1">
+                      登入密碼
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="auth-login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="請輸入密碼"
+                        className="medieval-input-parchment w-full pl-3 pr-10 py-2 text-sm rounded-[3px] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? '隱藏密碼' : '顯示密碼'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6d5236] hover:text-[#2b1c10] cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="medieval-leather-btn flex-1 flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-display font-bold disabled:opacity-50 rounded-[4px] cursor-pointer"
+                    >
+                      <BrassCornerClasps size="sm" />
+                      <LogIn className="w-4 h-4" />
+                      <span>{submitting ? '登入驗證中…' : '登入並同步帳號資料'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="medieval-parchment-btn px-4 py-2.5 text-xs font-bold rounded-[4px] whitespace-nowrap cursor-pointer"
+                    >
+                      繼續以訪客試玩
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handleRegister} className="space-y-3.5">
+                  <div>
+                    <label htmlFor="auth-reg-name" className="block text-xs font-semibold text-[#3e2915] mb-1">
+                      調查員暱稱（最多 14 字）
+                    </label>
+                    <input
+                      id="auth-reg-name"
+                      type="text"
+                      maxLength={14}
+                      value={registerName}
+                      onChange={(e) => setRegisterName(e.target.value)}
+                      placeholder="夜行探險者"
+                      className="medieval-input-parchment w-full px-3 py-2 text-sm rounded-[3px] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="auth-reg-email" className="block text-xs font-semibold text-[#3e2915] mb-1">
+                      電子郵件信箱
+                    </label>
+                    <input
+                      id="auth-reg-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@example.com"
+                      className="medieval-input-parchment w-full px-3 py-2 text-sm rounded-[3px] outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="auth-reg-pass" className="block text-xs font-semibold text-[#3e2915] mb-1">
+                        設定密碼（至少 6 碼）
+                      </label>
+                      <input
+                        id="auth-reg-pass"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="輸入密碼"
+                        className="medieval-input-parchment w-full px-3 py-2 text-sm rounded-[3px] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="auth-reg-pass2" className="block text-xs font-semibold text-[#3e2915] mb-1">
+                        確認密碼
+                      </label>
+                      <input
+                        id="auth-reg-pass2"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="new-password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="再次輸入密碼"
+                        className="medieval-input-parchment w-full px-3 py-2 text-sm rounded-[3px] outline-none"
+                      />
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs text-[#5a4027] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showPassword}
+                      onChange={(e) => setShowPassword(e.target.checked)}
+                      className="accent-[#7a4211]"
+                    />
+                    顯示密碼
+                  </label>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="medieval-leather-btn flex-1 flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-display font-bold disabled:opacity-50 rounded-[4px] cursor-pointer"
+                    >
+                      <BrassCornerClasps size="sm" />
+                      <UserPlus className="w-4 h-4" />
+                      <span>{submitting ? '建立帳號中…' : '建立永久帳號並保存資料'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="medieval-parchment-btn px-4 py-2.5 text-xs font-bold rounded-[4px] whitespace-nowrap cursor-pointer"
+                    >
+                      繼續以訪客試玩
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -139,7 +139,7 @@ export function LoginCover({
         </p>
       </div>
 
-      {/* First-time Nickname Registration Dialog */}
+      {/* First-time Nickname Registration Dialog (Medieval Folio) */}
       {showRegisterModal && (
         <div
           role="dialog"
@@ -147,64 +147,68 @@ export function LoginCover({
           aria-label="首次登入註冊暱稱"
           data-testid="first-login-modal"
           onClick={(e) => e.stopPropagation()}
-          className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#050407]/82 cursor-default"
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#070504]/80 cursor-default"
         >
           <form
             onSubmit={handleSubmit}
-            className="w-full max-w-[420px] p-6 sm:p-7 horror-chamber-panel rounded-[4px] border border-[#b57c3a]/48 space-y-5"
+            className="medieval-leather-panel relative w-full max-w-[440px] p-3 rounded-[8px]"
           >
-            <div className="space-y-1.5 text-center">
-              <h2 className="font-display text-2xl font-bold tracking-[0.18em] text-[#f5ebd9]">
-                尋跡異度
-              </h2>
-              <p className="text-xs text-[#b0a08d] leading-relaxed">
-                初次進入異度檔案室，請先輸入你的遊戲暱稱以完成註冊。
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <label
-                htmlFor="first-login-nickname"
-                className="block text-xs font-medium tracking-[0.12em] text-[#e5a446]"
-              >
-                遊戲暱稱
-              </label>
-              <input
-                ref={inputRef}
-                id="first-login-nickname"
-                data-testid="first-login-nickname"
-                type="text"
-                maxLength={14}
-                value={nickname}
-                onChange={(e) => {
-                  setNickname(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="輸入 1 至 14 字暱稱"
-                className="w-full px-3.5 py-2.5 text-sm text-[#f5ebd9] placeholder-[#6e6054] bg-[#0b0709] border border-[#9c6c30]/45 rounded-[3px] focus:border-[#e5a446] outline-none"
-              />
-              {error && (
-                <p className="text-xs text-[#fb7185]" role="alert">
-                  {error}
+            <div className="medieval-parchment-page rounded-[4px] p-5 sm:p-6 space-y-5">
+              <div className="space-y-1.5 text-center">
+                <h2 className="font-display text-2xl font-bold tracking-[0.2em] text-[#2b1c10]">
+                  尋跡異度
+                </h2>
+                <p className="text-xs text-[#5c4228] leading-relaxed">
+                  初次進入異度檔案室，請先輸入你的遊戲暱稱以完成註冊。
                 </p>
-              )}
-            </div>
+              </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowRegisterModal(false)}
-                className="px-4 py-2 text-xs text-[#b5a594] hover:text-[#f5ebd9] bg-[#160f11] hover:bg-[#24161a] border border-[#8a6554]/30 rounded-[3px] cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                data-testid="first-login-confirm"
-                className="px-6 py-2 font-display text-sm font-bold tracking-[0.2em] text-[#170f08] bg-[#e5a446] hover:bg-[#f2b85f] rounded-[3px] cursor-pointer transition-colors"
-              >
-                確定
-              </button>
+              <div className="space-y-2">
+                <label
+                  htmlFor="first-login-nickname"
+                  className="block font-display text-xs font-bold tracking-[0.14em] text-[#3e2915]"
+                >
+                  遊戲暱稱
+                </label>
+                <div className="medieval-banner-frame rounded-[5px]">
+                  <input
+                    ref={inputRef}
+                    id="first-login-nickname"
+                    data-testid="first-login-nickname"
+                    type="text"
+                    maxLength={14}
+                    value={nickname}
+                    onChange={(e) => {
+                      setNickname(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="輸入 1 至 14 字暱稱"
+                    className="medieval-input-parchment w-full px-3.5 py-2.5 text-sm font-medium rounded-[3px] outline-none"
+                  />
+                </div>
+                {error && (
+                  <p className="text-xs font-semibold text-[#8b241b]" role="alert">
+                    {error}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowRegisterModal(false)}
+                  className="medieval-parchment-btn px-4 py-2 text-xs font-display font-bold rounded-[4px] cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  data-testid="first-login-confirm"
+                  className="medieval-leather-btn px-6 py-2 font-display text-sm font-bold tracking-[0.2em] rounded-[4px] cursor-pointer"
+                >
+                  確定
+                </button>
+              </div>
             </div>
           </form>
         </div>

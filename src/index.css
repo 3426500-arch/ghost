@@ -249,3 +249,337 @@ input:focus-visible {
   animation: cursor-halo-dim-flicker 340ms ease-out forwards;
 }
 
+/* =====================================================================
+   Medieval Explorer UI Theme (Parchment, Stitched Leather & Brass)
+   Derived directly from attached reference sheet
+   ===================================================================== */
+:root {
+  --md-parchment-light: #f3e6c8;
+  --md-parchment-mid: #e4cfa2;
+  --md-parchment-edge: #c3a16c;
+  --md-ink-primary: #2b1c10;
+  --md-ink-secondary: #5a4027;
+  --md-ink-muted: #7a5e40;
+  --md-ink-rule: rgba(112, 79, 44, 0.34);
+
+  --md-leather-deep: #2b1b10;
+  --md-leather-dark: #3e2715;
+  --md-leather-mid: #5b3b21;
+  --md-leather-warm: #7b4a24;
+  --md-action-top: #8f5025;
+  --md-action-bot: #582d12;
+
+  --md-brass-hi: #d8b373;
+  --md-brass-mid: #a07941;
+  --md-brass-dark: #583d1b;
+  --md-stitch: rgba(206, 169, 108, 0.42);
+
+  --md-wax-hi: #a93226;
+  --md-wax-mid: #8b261d;
+  --md-wax-dark: #591610;
+
+  --md-cream: #f5e8cf;
+  --md-cream-muted: #d2ba92;
+}
+
+/* Outer stitched saddle-leather folio container */
+.medieval-leather-panel {
+  position: relative;
+  color: var(--md-cream);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(168, 120, 62, 0.16) 0%, transparent 56%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 224, 178, 0.015) 0px,
+      rgba(255, 224, 178, 0.015) 2px,
+      rgba(0, 0, 0, 0.025) 2px,
+      rgba(0, 0, 0, 0.025) 5px
+    ),
+    linear-gradient(180deg, #5e3e23 0%, #442b17 45%, #342011 100%);
+  border: 2px solid #2c1b0e;
+  box-shadow:
+    inset 0 1px 0 rgba(224, 186, 124, 0.28),
+    inset 0 -14px 28px rgba(18, 10, 5, 0.52),
+    0 24px 64px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(160, 121, 65, 0.45);
+}
+
+.medieval-leather-panel::before {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border: 1px dashed var(--md-stitch);
+  border-radius: 3px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Inner aged parchment page */
+.medieval-parchment-page {
+  position: relative;
+  color: var(--md-ink-primary);
+  background:
+    radial-gradient(ellipse at 50% 42%, #f4e8cd 0%, #e7d4ab 58%, #ccb07b 100%);
+  border: 1px solid #7d5b34;
+  box-shadow:
+    inset 0 0 26px rgba(92, 60, 26, 0.34),
+    inset 0 2px 6px rgba(58, 36, 15, 0.26),
+    0 1px 0 rgba(255, 232, 186, 0.22);
+}
+
+/* Slightly ragged/aged parchment input strip */
+.medieval-input-parchment {
+  color: var(--md-ink-primary);
+  background:
+    radial-gradient(ellipse at 50% 50%, #f5ebd2 0%, #e6d1a4 75%, #d3b680 100%);
+  border: 1px solid #8a673b;
+  box-shadow:
+    inset 0 2px 5px rgba(68, 43, 18, 0.24),
+    inset 0 -1px 0 rgba(255, 244, 214, 0.55);
+}
+
+.medieval-input-parchment::placeholder {
+  color: #7c6040;
+}
+
+.medieval-input-parchment:focus {
+  border-color: #6f3f1b;
+  box-shadow:
+    inset 0 2px 5px rgba(68, 43, 18, 0.22),
+    0 0 0 2px rgba(176, 126, 62, 0.45);
+}
+
+/* Dark recessed leather well (UID display, recessed badges) */
+.medieval-input-well {
+  color: var(--md-cream);
+  background: linear-gradient(180deg, #24160c 0%, #311f11 100%);
+  border: 1.5px solid #96723e;
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.65),
+    0 1px 0 rgba(226, 190, 128, 0.2);
+}
+
+/* Aged parchment tablet button with bronze trim */
+.medieval-parchment-btn {
+  position: relative;
+  color: var(--md-ink-primary);
+  background:
+    radial-gradient(ellipse at 50% 35%, #f4e8cc 0%, #e2cb9c 68%, #c7a66e 100%);
+  border: 2px solid #6e502c;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 222, 0.72),
+    inset 0 -3px 8px rgba(112, 78, 38, 0.28),
+    0 3px 8px rgba(0, 0, 0, 0.36);
+  transition: filter 160ms ease, transform 140ms ease, box-shadow 160ms ease;
+}
+
+.medieval-parchment-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 228, 0.84),
+    inset 0 -2px 8px rgba(112, 78, 38, 0.2),
+    0 5px 12px rgba(0, 0, 0, 0.42);
+}
+
+.medieval-parchment-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Burnished saddle-brown stitched leather action button */
+.medieval-leather-btn {
+  position: relative;
+  color: #f7ead0;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(224, 170, 96, 0.24) 0%, transparent 65%),
+    linear-gradient(180deg, #8e5025 0%, #6a3817 55%, #51280f 100%);
+  border: 2px solid #42220d;
+  box-shadow:
+    inset 0 1px 0 rgba(238, 194, 126, 0.45),
+    inset 0 -4px 10px rgba(32, 14, 4, 0.5),
+    0 4px 12px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(168, 126, 66, 0.52);
+  text-shadow: 0 1px 2px rgba(24, 10, 4, 0.72);
+  transition: filter 160ms ease, transform 140ms ease, box-shadow 160ms ease;
+}
+
+.medieval-leather-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.medieval-leather-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Compact square antique bronze/leather icon button */
+.medieval-icon-btn {
+  color: #f1dfb9;
+  background: linear-gradient(180deg, #744926 0%, #4b2d15 100%);
+  border: 1.5px solid #351e0d;
+  box-shadow:
+    inset 0 1px 0 rgba(226, 186, 120, 0.42),
+    inset 0 -2px 5px rgba(20, 10, 4, 0.46),
+    0 0 0 1px rgba(160, 120, 62, 0.55);
+  transition: filter 150ms ease, transform 120ms ease;
+}
+
+.medieval-icon-btn:hover:not(:disabled) {
+  filter: brightness(1.14);
+}
+
+.medieval-icon-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Dark bronze-leather plank bar (Developer Mode toggle bar) */
+.medieval-brass-bar {
+  position: relative;
+  color: var(--md-cream);
+  background:
+    radial-gradient(ellipse at 15% 50%, rgba(166, 122, 62, 0.16) 0%, transparent 55%),
+    linear-gradient(180deg, #5d4329 0%, #432f1c 56%, #312113 100%);
+  border: 2px solid #2b1b0e;
+  box-shadow:
+    inset 0 1px 0 rgba(218, 182, 118, 0.34),
+    inset 0 -6px 14px rgba(16, 9, 4, 0.5),
+    0 4px 12px rgba(0, 0, 0, 0.38),
+    0 0 0 1px rgba(146, 110, 58, 0.48);
+}
+
+.medieval-brass-bar-active {
+  background:
+    radial-gradient(ellipse at 85% 50%, rgba(168, 52, 36, 0.28) 0%, transparent 58%),
+    linear-gradient(180deg, #6b3b24 0%, #4e2716 56%, #381b0f 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(235, 186, 118, 0.45),
+    inset 0 0 18px rgba(148, 38, 28, 0.28),
+    0 4px 14px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(196, 146, 76, 0.65);
+}
+
+/* Framed leather-edged parchment banner (nickname input row) */
+.medieval-banner-frame {
+  position: relative;
+  background: linear-gradient(180deg, #6b4928 0%, #4c3119 100%);
+  border: 1.5px solid #2b1a0c;
+  padding: 5px;
+  box-shadow:
+    inset 0 1px 0 rgba(226, 188, 124, 0.36),
+    0 3px 10px rgba(0, 0, 0, 0.34),
+    0 0 0 1px rgba(154, 116, 62, 0.5);
+}
+
+/* Map / Dossier cards on parchment */
+.medieval-card-parchment {
+  position: relative;
+  color: var(--md-ink-primary);
+  background:
+    radial-gradient(ellipse at 50% 40%, #f1e3c4 0%, #e1ca9c 68%, #c7a772 100%);
+  border: 1.5px solid #967245;
+  box-shadow:
+    inset 0 0 18px rgba(96, 64, 30, 0.22),
+    0 2px 6px rgba(48, 28, 12, 0.24);
+  transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
+}
+
+.medieval-card-parchment:hover:not(:disabled) {
+  filter: brightness(1.03);
+}
+
+.medieval-card-active {
+  position: relative;
+  color: var(--md-ink-primary);
+  background:
+    radial-gradient(ellipse at 50% 35%, #f7ecd4 0%, #e7d2a4 66%, #cca96e 100%);
+  border: 2.5px solid #6b4620;
+  box-shadow:
+    inset 0 0 0 2px rgba(212, 174, 108, 0.72),
+    inset 0 0 22px rgba(122, 78, 30, 0.22),
+    0 6px 16px rgba(42, 24, 10, 0.36),
+    0 0 0 1px rgba(182, 134, 68, 0.65);
+}
+
+/* Flat crimson wax stamp badge */
+.medieval-wax-badge {
+  color: #fcebd8;
+  background: linear-gradient(180deg, #9d2e23 0%, #761d15 100%);
+  border: 1px solid #53130d;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 198, 176, 0.28),
+    0 1px 3px rgba(40, 12, 8, 0.38);
+}
+
+/* Sepia hairline divider */
+.medieval-divider {
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(116, 80, 42, 0.45) 15%,
+    rgba(116, 80, 42, 0.55) 50%,
+    rgba(116, 80, 42, 0.45) 85%,
+    transparent 100%
+  );
+}
+
+/* Subtle crimson-gold brass slider for audio settings */
+.medieval-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #2d1c10 0%, #4b311b 100%);
+  border: 1px solid #78552e;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.58);
+  cursor: pointer;
+}
+
+.medieval-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 38% 35%, #eed092 0%, #b78d4a 60%, #7a5828 100%);
+  border: 2px solid #3a2310;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+.medieval-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 38% 35%, #eed092 0%, #b78d4a 60%, #7a5828 100%);
+  border: 2px solid #3a2310;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+/* Medieval parchment inner scrollbar */
+.medieval-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.medieval-scroll::-webkit-scrollbar-track {
+  background: rgba(112, 78, 38, 0.14);
+  border-radius: 4px;
+}
+
+.medieval-scroll::-webkit-scrollbar-thumb {
+  background: rgba(118, 80, 40, 0.45);
+  border-radius: 4px;
+}
+
+.medieval-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(98, 62, 28, 0.65);
+}
+
+/* Deckled corner parchment subtle focus override inside light panels */
+.medieval-parchment-page button:focus-visible,
+.medieval-parchment-page input:focus-visible,
+.medieval-parchment-page textarea:focus-visible {
+  outline: 2px solid #8b4d24;
+  outline-offset: 2px;
+}

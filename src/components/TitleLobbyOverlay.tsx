@@ -33,6 +33,16 @@ import type { NetConnectionStatus } from '../game/netClient';
 import { PLAYER_COLORS } from '../game/models';
 import { FriendsPanel } from './FriendsPanel';
 import { GHOST_META, MultiMasksIcon, SoloLanternIcon, TitleEmblemSvg } from './ItemIcons';
+import {
+  ActiveCardCornerSeal,
+  BrassCompassRose,
+  BrassCornerClasps,
+  CrimsonWaxSeal,
+  InkCompassRose,
+  PostmarkSealStamp,
+  VintageFactorySketch,
+  VintageManorSketch,
+} from './MedievalMotifs';
 
 export type OverlayScreenMode = 'title' | 'solo_setup' | 'multi_setup' | 'lobby';
 export type LanternTransitionPhase = 'idle' | 'snuffing' | 'dark' | 'revealing';
@@ -40,13 +50,20 @@ export type LanternTransitionPhase = 'idle' | 'snuffing' | 'dark' | 'revealing';
 const COVER_BG_URL = '/src/assets/images/cover_corridor_bg_1797756052360.jpg';
 
 const ROLE_OPTIONS: Array<{ role: PlayerRole; label: string; short: string; accent: string }> = [
-  { role: 'human', label: '調查員（人）', short: '調查員', accent: '#e5a446' },
-  { role: 'ghost_P', label: '異度遊魂（玩家鬼 · 無特殊能力）', short: '異度遊魂', accent: '#cbd5e1' },
+  { role: 'human', label: '調查員（人）', short: '調查員', accent: '#7a4416' },
+  { role: 'ghost_P', label: '異度遊魂（玩家鬼 · 無特殊能力）', short: '異度遊魂', accent: '#6d231c' },
 ];
 
 function getRoleMeta(role: PlayerRole) {
   return ROLE_OPTIONS.find((r) => r.role === role) ?? ROLE_OPTIONS[0];
 }
+
+// High-contrast ink accents for ghost cards on warm parchment surfaces
+const GHOST_INK_ACCENT: Record<'A' | 'B' | 'C', string> = {
+  A: '#7a4211',
+  B: '#2d4a5e',
+  C: '#7b201a',
+};
 
 interface TitleLobbyOverlayProps {
   mode: OverlayScreenMode;
@@ -88,119 +105,12 @@ interface TitleLobbyOverlayProps {
   onCloseToDesk?: () => void;
 }
 
-function HorrorCornerClasps({ tone = 'amber' }: { tone?: 'amber' | 'crimson' }) {
-  const stroke = tone === 'crimson' ? 'rgba(190, 18, 60, 0.55)' : 'rgba(186, 134, 72, 0.52)';
-  const rivet = tone === 'crimson' ? '#6b2030' : '#6c4d2e';
-  return (
-    <>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        className="pointer-events-none absolute top-1.5 left-1.5 w-5 h-5"
-        fill="none"
-      >
-        <path d="M1 16V1H16" stroke={stroke} strokeWidth="1.4" />
-        <circle cx="5.5" cy="5.5" r="1.4" fill={rivet} />
-      </svg>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        className="pointer-events-none absolute top-1.5 right-1.5 w-5 h-5"
-        fill="none"
-      >
-        <path d="M23 16V1H8" stroke={stroke} strokeWidth="1.4" />
-        <circle cx="18.5" cy="5.5" r="1.4" fill={rivet} />
-      </svg>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        className="pointer-events-none absolute bottom-1.5 left-1.5 w-5 h-5"
-        fill="none"
-      >
-        <path d="M1 8V23H16" stroke={stroke} strokeWidth="1.4" />
-        <circle cx="5.5" cy="18.5" r="1.4" fill={rivet} />
-      </svg>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 24 24"
-        className="pointer-events-none absolute bottom-1.5 right-1.5 w-5 h-5"
-        fill="none"
-      >
-        <path d="M23 8V23H8" stroke={stroke} strokeWidth="1.4" />
-        <circle cx="18.5" cy="18.5" r="1.4" fill={rivet} />
-      </svg>
-    </>
-  );
-}
-
 const MAP_IDS: MapId[] = ['factory', 'ancient_village'];
-
-function MapSilhouetteSvg({ mapId, active }: { mapId: MapId; active: boolean }) {
-  if (mapId === 'ancient_village') {
-    return (
-      <svg viewBox="0 0 64 44" className="w-12 h-9 shrink-0" fill="none" aria-hidden="true">
-        {/* Pale moon */}
-        <circle
-          cx="50"
-          cy="11"
-          r="5"
-          fill={active ? 'rgba(235, 224, 198, 0.34)' : 'rgba(180, 170, 152, 0.16)'}
-        />
-        {/* Swept Chinese ancestral hall eaves */}
-        <path
-          d="M8 22 Q18 19 32 10 Q46 19 56 22 L52 25 H12 Z"
-          fill={active ? '#581c28' : '#2a1c20'}
-          stroke={active ? '#e5a446' : '#7b685a'}
-          strokeWidth="1.2"
-        />
-        <path
-          d="M15 17 Q24 14 32 7 Q40 14 49 17"
-          stroke={active ? '#f59e0b' : '#6c5a4e'}
-          strokeWidth="1.1"
-          strokeLinecap="round"
-        />
-        {/* Pillars & red lanterns */}
-        <path
-          d="M16 25 V39 M26 25 V39 M38 25 V39 M48 25 V39 M8 39 H56"
-          stroke={active ? '#c98236' : '#65564d'}
-          strokeWidth="1.4"
-        />
-        <circle cx="21" cy="29" r="2.2" fill={active ? '#e11d48' : '#7f1d1d'} />
-        <circle cx="43" cy="29" r="2.2" fill={active ? '#e11d48' : '#7f1d1d'} />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 64 44" className="w-12 h-9 shrink-0" fill="none" aria-hidden="true">
-      {/* Factory sawtooth roof & chimney */}
-      <path
-        d="M8 39 V18 L20 12 V18 L32 12 V18 L44 12 V39 H8 Z"
-        fill={active ? '#231d19' : '#181415'}
-        stroke={active ? '#d98c3e' : '#6e6258'}
-        strokeWidth="1.2"
-      />
-      <rect
-        x="48"
-        y="9"
-        width="6"
-        height="30"
-        fill={active ? '#2b221c' : '#1a1516'}
-        stroke={active ? '#c98236' : '#665b52'}
-        strokeWidth="1.2"
-      />
-      {/* Lit industrial windows */}
-      <rect x="13" y="24" width="5" height="6" fill={active ? '#e5a446' : '#574a3e'} opacity="0.7" />
-      <rect x="24" y="24" width="5" height="6" fill={active ? '#e5a446' : '#574a3e'} opacity="0.55" />
-      <rect x="35" y="24" width="5" height="6" fill={active ? '#e5a446' : '#574a3e'} opacity="0.7" />
-    </svg>
-  );
-}
 
 function MapSelectorGrid({
   selectedMapId,
   onSelect,
   disabled = false,
-  tone = 'amber',
   compact = false,
 }: {
   selectedMapId: MapId;
@@ -209,23 +119,18 @@ function MapSelectorGrid({
   tone?: 'amber' | 'crimson';
   compact?: boolean;
 }) {
-  const activeBorder = tone === 'crimson' ? 'border-[#e11d48]/75' : 'border-[#d98c3e]/75';
-  const activeGlow =
-    tone === 'crimson'
-      ? 'inset 0 0 22px rgba(190, 18, 60, 0.22), 0 0 0 1px rgba(225, 29, 72, 0.32)'
-      : 'inset 0 0 22px rgba(217, 119, 6, 0.2), 0 0 0 1px rgba(229, 164, 70, 0.3)';
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between text-xs text-[#b5a48f]">
-        <span className="font-display tracking-wider flex items-center gap-1.5">
-          <Compass className="w-3.5 h-3.5 text-[#c98236]" />
+      <div className="flex items-center justify-between text-xs text-[#5a4027]">
+        <span className="font-display font-bold tracking-[0.12em] flex items-center gap-1.5 text-[#3e2915]">
+          <Compass className="w-3.5 h-3.5 text-[#7c4d21]" />
           選擇禁地地圖{disabled ? '（由房主切換）' : ''}
         </span>
-        <span className="font-mono-num text-[#e5a446]">
+        <span className="font-display font-bold text-[#6e3f19]">
           {MAP_CATALOG[selectedMapId].name}
         </span>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {MAP_IDS.map((id) => {
           const meta = MAP_CATALOG[id];
           const active = selectedMapId === id;
@@ -237,37 +142,39 @@ function MapSelectorGrid({
               aria-pressed={active}
               disabled={disabled}
               onClick={() => onSelect(id)}
-              className={`relative text-left rounded-[4px] border transition-all duration-200 ${
-                compact ? 'p-2.5' : 'p-3.5'
-              } ${
-                active
-                  ? `bg-[#1c1013] ${activeBorder}`
-                  : 'bg-[#0b0709]/92 border-[#8a6554]/28 hover:border-[#b58458]/50 hover:bg-[#140d10]'
-              } ${disabled ? 'cursor-default opacity-85' : 'cursor-pointer'}`}
-              style={active ? { boxShadow: activeGlow } : undefined}
+              className={`relative overflow-hidden text-left rounded-[4px] ${
+                compact ? 'p-3' : 'p-3.5'
+              } ${active ? 'medieval-card-active' : 'medieval-card-parchment'} ${
+                disabled ? 'cursor-default opacity-85' : 'cursor-pointer'
+              }`}
             >
-              <div className="flex items-start gap-3">
-                <MapSilhouetteSvg mapId={id} active={active} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`font-display font-bold tracking-[0.12em] ${
-                        compact ? 'text-sm' : 'text-[15px]'
-                      } ${active ? 'text-[#fdf2dc]' : 'text-[#d8cab6]'}`}
-                    >
-                      {meta.name}
-                    </span>
-                    {id === 'ancient_village' && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-[#ffe4e6] bg-[#881337] border border-[#e11d48]/55 rounded-[2px]">
-                        新地圖
-                      </span>
-                    )}
+              {active && <BrassCornerClasps size="sm" />}
+              {active && (
+                <ActiveCardCornerSeal className="pointer-events-none absolute -bottom-2 -right-2 w-12 h-12 opacity-90" />
+              )}
+              {id === 'ancient_village' && (
+                <span className="medieval-wax-badge absolute top-2 right-2 px-1.5 py-0.5 text-[10px] font-bold tracking-wider rounded-[2px] z-10">
+                  新地圖
+                </span>
+              )}
+
+              <div className="relative z-10 flex items-start gap-3">
+                <div className="shrink-0 mt-0.5">
+                  {id === 'ancient_village' ? (
+                    <VintageManorSketch className={compact ? 'w-12 h-10' : 'w-14 h-11'} />
+                  ) : (
+                    <VintageFactorySketch className={compact ? 'w-12 h-10' : 'w-14 h-11'} />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 pr-6">
+                  <div className="font-display font-bold tracking-[0.12em] text-[#2b1c10] text-sm sm:text-[15px]">
+                    {meta.name}
                   </div>
-                  <div className="mt-0.5 text-[11px] font-medium text-[#c98236]">
+                  <div className="mt-0.5 text-[11px] font-semibold text-[#7a4416]">
                     {meta.subtitle}
                   </div>
                   {!compact && (
-                    <p className="mt-1 text-[11px] leading-relaxed text-[#9b8d7e]">
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#5c4228]">
                       {meta.desc}
                     </p>
                   )}
@@ -297,55 +204,58 @@ function DevModeToggleRow({
       aria-pressed={enabled}
       disabled={disabled}
       onClick={() => onToggle(!enabled)}
-      className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[4px] border text-left transition-all duration-200 ${
-        enabled
-          ? 'bg-[#220e14] border-[#e11d48]/65 shadow-[inset_0_0_18px_rgba(190,18,60,0.22)]'
-          : 'bg-[#0c080a] border-[#8a6554]/28 hover:border-[#b58458]/48 hover:bg-[#150e11]'
-      } ${disabled ? 'cursor-default opacity-80' : 'cursor-pointer'}`}
+      className={`medieval-brass-bar ${
+        enabled ? 'medieval-brass-bar-active' : ''
+      } w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-[5px] text-left transition-all duration-200 ${
+        disabled ? 'cursor-default opacity-80' : 'cursor-pointer hover:brightness-105'
+      }`}
     >
-      <div className="flex items-center gap-2.5 min-w-0">
+      <BrassCornerClasps size="sm" />
+      <div className="relative z-10 flex items-center gap-3 min-w-0">
         <div
-          className={`w-8 h-8 rounded-[3px] flex items-center justify-center border shrink-0 ${
+          className={`w-8 h-8 rounded-[4px] flex items-center justify-center shrink-0 border ${
             enabled
-              ? 'bg-[#4c1020] border-[#fb7185]/55 text-[#fecdd3]'
-              : 'bg-[#170f11] border-[#8a6554]/30 text-[#a59284]'
+              ? 'bg-[#6e241b] border-[#d6b06f] text-[#f9ebd0] shadow-[inset_0_1px_0_rgba(255,220,170,0.4)]'
+              : 'medieval-icon-btn border-[#2f1a0a] text-[#e0bc7e]'
           }`}
         >
           <Wrench className="w-4 h-4" />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-display text-xs sm:text-sm font-bold tracking-[0.12em] text-[#f3e7d4]">
+            <span className="font-display text-xs sm:text-sm font-bold tracking-[0.12em] text-[#f6e8ce]">
               開發者模式
             </span>
             <span
               className={`text-[10px] font-mono-num px-1.5 py-0.5 rounded-[2px] border ${
                 enabled
-                  ? 'bg-[#881337]/75 border-[#fb7185]/50 text-[#ffe4e6]'
-                  : 'bg-[#171012] border-[#786258]/30 text-[#9c8c80]'
+                  ? 'bg-[#8b241b] border-[#e0b878]/65 text-[#fdf0dc]'
+                  : 'bg-[#2a1b10] border-[#8b6b3e]/45 text-[#cfb68c]'
               }`}
             >
               {enabled ? '已啟用' : '未啟用'}
             </span>
           </div>
-          <p className="mt-0.5 text-[11px] text-[#9b8c7f] truncate">
+          <p className="mt-0.5 text-[11px] text-[#d0b892] truncate">
             無敵 · 3D 飛行 · 無限道具 · 極速 · 凍結鬼魂（局內按 F9 切換面板）
           </p>
         </div>
       </div>
 
-      {/* Crisp mechanical toggle */}
+      {/* Recessed pill-shaped antique brass toggle knob */}
       <span
         aria-hidden="true"
-        className={`relative w-10 h-5 rounded-[3px] border transition-colors shrink-0 ${
+        className={`relative z-10 w-12 h-6 rounded-full border-2 transition-colors shrink-0 shadow-[inset_0_2px_5px_rgba(0,0,0,0.65)] ${
           enabled
-            ? 'bg-[#9f1239] border-[#fb7185]/60'
-            : 'bg-[#1a1315] border-[#786258]/40'
+            ? 'bg-[#6f2018] border-[#cfa867]'
+            : 'bg-[#25170d] border-[#8d6a3c]'
         }`}
       >
         <span
-          className={`absolute top-0.5 w-3.5 h-3.5 rounded-[2px] transition-transform duration-200 ${
-            enabled ? 'translate-x-5 bg-[#ffe4e6]' : 'translate-x-0.5 bg-[#8a7c72]'
+          className={`absolute top-0.5 w-4 h-4 rounded-full border border-[#3a2310] transition-transform duration-200 shadow-md ${
+            enabled
+              ? 'translate-x-[26px] bg-gradient-to-br from-[#f2d699] to-[#a97f3c]'
+              : 'translate-x-0.5 bg-gradient-to-br from-[#cfb07a] to-[#7d5a2b]'
           }`}
         />
       </span>
@@ -770,21 +680,20 @@ export function TitleLobbyOverlay({
           </div>
         )}
 
-        {/* === 2. DEDICATED SOLO SIMULATION SETUP PAGE (EERIE HORROR RITUAL CHAMBER) === */}
+        {/* === 2. DEDICATED SOLO SIMULATION SETUP PAGE (MEDIEVAL EXPLORER FOLIO) === */}
         {mode === 'solo_setup' && (
-          <div className="relative mx-auto my-auto w-full max-w-[min(94vw,700px)] pointer-events-auto p-5 sm:p-7 horror-chamber-panel rounded-[4px] space-y-5 max-h-[calc(100dvh-5.5rem)] overflow-y-auto">
-            <HorrorCornerClasps tone="amber" />
+          <div className="medieval-leather-panel relative mx-auto my-auto w-full max-w-[min(94vw,720px)] pointer-events-auto p-3 sm:p-4 rounded-[8px] max-h-[calc(100dvh-5.5rem)] flex flex-col">
+            <BrassCornerClasps size="lg" />
 
-            <div className="relative flex flex-wrap items-center justify-between gap-3 pb-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-11 h-11 rounded-[4px] bg-[#160d09] border border-[#9c6c30]/45 shadow-inner flex items-center justify-center shrink-0">
-                  <SoloLanternIcon className="w-7 h-7 drop-shadow-[0_0_8px_rgba(245,158,11,0.35)]" />
-                </div>
+            {/* Leather Header Strip with Brass Compass Emblem & Parchment Tablet Buttons */}
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-2 sm:px-3 pt-1 pb-3">
+              <div className="flex items-center gap-3">
+                <BrassCompassRose className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 drop-shadow-[0_3px_6px_rgba(0,0,0,0.55)]" />
                 <div>
-                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[0.18em] text-[#f2e7d3]">
+                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[0.18em] text-[#f6e8ce]">
                     {deskOverlayMode ? '初步還原' : '單人模擬'}
                   </h1>
-                  <p className="text-xs text-[#9c8e7c] mt-0.5 tracking-wide">
+                  <p className="text-xs text-[#d1b991] mt-0.5 tracking-wide">
                     單人模擬 · 孤燈入廊，本機離線演練並自由調遣煞靈數量
                   </p>
                 </div>
@@ -793,10 +702,11 @@ export function TitleLobbyOverlay({
                 <button
                   type="button"
                   onClick={onOpenDossier}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e5c89b] hover:text-[#fff5e4] bg-[#19110e] hover:bg-[#2a1b14] border border-[#9c6c30]/40 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                  className="medieval-parchment-btn flex items-center gap-1.5 px-3.5 py-2 text-xs font-display font-bold tracking-[0.08em] rounded-[4px] whitespace-nowrap cursor-pointer"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-[#e5a446]" />
-                  回顧舊檔
+                  <BrassCornerClasps size="sm" />
+                  <BookOpen className="w-3.5 h-3.5 text-[#3e2915]" />
+                  <span>回顧舊檔</span>
                 </button>
                 <button
                   type="button"
@@ -806,180 +716,188 @@ export function TitleLobbyOverlay({
                       ? onCloseToDesk()
                       : onNavigateWithLantern('title')
                   }
-                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#261618] border border-[#8c644c]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                  className="medieval-parchment-btn flex items-center gap-1.5 px-3.5 py-2 text-xs font-display font-bold tracking-[0.08em] rounded-[4px] whitespace-nowrap cursor-pointer"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  {deskOverlayMode ? '返回書桌' : '返回封面'}
+                  <BrassCornerClasps size="sm" />
+                  <ArrowLeft className="w-3.5 h-3.5 text-[#3e2915]" />
+                  <span>{deskOverlayMode ? '返回書桌' : '返回封面'}</span>
                 </button>
               </div>
             </div>
 
-            <div className="horror-blood-rule" aria-hidden="true" />
+            {/* Inner Aged Parchment Page */}
+            <div className="medieval-parchment-page medieval-scroll relative z-10 rounded-[4px] p-4 sm:p-6 space-y-5 overflow-y-auto">
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="medieval-wax-badge px-3.5 py-2.5 text-sm rounded-[3px]"
+                >
+                  {errorMsg}
+                </div>
+              )}
 
-            {errorMsg && (
-              <div
-                role="alert"
-                className="px-3.5 py-2.5 text-sm text-[#fecdd3] bg-[#310d14] border border-[#be123c]/60 rounded-[3px]"
-              >
-                {errorMsg}
-              </div>
-            )}
-
-            <div>
-              <label
-                htmlFor="solo-name-input"
-                className="block font-display text-xs font-semibold tracking-[0.12em] text-[#c4b299] mb-1.5"
-              >
-                探險者名稱
-              </label>
-              <input
-                id="solo-name-input"
-                type="text"
-                maxLength={14}
-                value={playerName}
-                onChange={(e) => onChangeName(e.target.value)}
-                placeholder="輸入你的稱號"
-                className="w-full px-3.5 py-2.5 text-sm horror-ink-well text-[#f3e8d6] placeholder:text-[#6f645c] rounded-[3px] focus:border-[#c98236] outline-none"
-              />
-            </div>
-
-            <MapSelectorGrid
-              selectedMapId={selectedMapId}
-              onSelect={handleSelectMap}
-              tone="amber"
-            />
-
-            <DevModeToggleRow enabled={devModeEnabled} onToggle={handleToggleDev} />
-
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#b5a48f]">
-                <span className="font-display tracking-wider">
-                  鎮廊煞靈編制（總計至少 {MIN_TOTAL_GHOSTS} 隻，與惡念缺口 1:1 對應）
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => applyGhostPreset({ countA: 1, countB: 1, countC: 1 })}
-                    className={`px-2 py-0.5 text-[11px] rounded-[2px] border cursor-pointer ${
-                      totalAiGhosts === 3
-                        ? 'bg-[#3b1c0e] border-[#e5a446]/65 text-[#fef3c7]'
-                        : 'bg-[#140d0e] border-[#8a6554]/30 text-[#b5a48f] hover:text-[#f5ebd9]'
-                    }`}
-                  >
-                    3 鬼 / 3 缺口
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyGhostPreset({ countA: 2, countB: 2, countC: 1 })}
-                    className={`px-2 py-0.5 text-[11px] rounded-[2px] border cursor-pointer ${
-                      totalAiGhosts === 5
-                        ? 'bg-[#3b1c0e] border-[#e5a446]/65 text-[#fef3c7]'
-                        : 'bg-[#140d0e] border-[#8a6554]/30 text-[#b5a48f] hover:text-[#f5ebd9]'
-                    }`}
-                  >
-                    5 鬼 / 5 缺口
-                  </button>
-                  <span className="font-mono-num text-[#e5a446] font-semibold">
-                    {totalAiGhosts} 鬼 · {totalAiGhosts} 缺口
-                  </span>
+              {/* Nickname Banner with Postmark Rings & Crimson Wax Seal */}
+              <div>
+                <label
+                  htmlFor="solo-name-input"
+                  className="block font-display text-xs font-bold tracking-[0.12em] text-[#3e2915] mb-1.5"
+                >
+                  探險者名稱
+                </label>
+                <div className="medieval-banner-frame rounded-[5px]">
+                  <div className="medieval-input-parchment rounded-[3px] flex items-center pr-2 gap-2">
+                    <input
+                      id="solo-name-input"
+                      type="text"
+                      maxLength={14}
+                      value={playerName}
+                      onChange={(e) => onChangeName(e.target.value)}
+                      placeholder="輸入你的稱號"
+                      className="flex-1 min-w-0 px-3.5 py-2 text-sm font-medium bg-transparent text-[#2b1c10] placeholder:text-[#7c6040] outline-none"
+                    />
+                    <PostmarkSealStamp className="hidden sm:block h-7 w-20 shrink-0 pointer-events-none" />
+                    <CrimsonWaxSeal className="w-7 h-7 shrink-0 pointer-events-none" />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {(['A', 'B', 'C'] as const).map((gType) => {
-                  const key = `count${gType}` as keyof GhostConfig;
-                  const meta = GHOST_META[gType];
-                  return (
-                    <div
-                      key={gType}
-                      className="relative overflow-hidden p-3.5 horror-ink-well rounded-[4px] flex flex-col justify-between gap-3"
+              <MapSelectorGrid
+                selectedMapId={selectedMapId}
+                onSelect={handleSelectMap}
+                tone="amber"
+              />
+
+              <DevModeToggleRow enabled={devModeEnabled} onToggle={handleToggleDev} />
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5a4027]">
+                  <span className="font-display font-bold tracking-wider text-[#3e2915]">
+                    鎮廊煞靈編制（總計至少 {MIN_TOTAL_GHOSTS} 隻，與惡念缺口 1:1 對應）
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => applyGhostPreset({ countA: 1, countB: 1, countC: 1 })}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded-[3px] border cursor-pointer transition-colors ${
+                        totalAiGhosts === 3
+                          ? 'medieval-wax-badge'
+                          : 'bg-[#e9d5ab]/80 border-[#8f6a3c]/55 text-[#3e2915] hover:bg-[#dec38d]'
+                      }`}
                     >
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-0 top-0 h-[2px] opacity-65"
-                        style={{ backgroundColor: meta.accent }}
-                      />
-                      <div>
-                        <div
-                          className="font-display text-sm font-bold tracking-wider"
-                          style={{ color: meta.accent }}
-                        >
-                          {meta.name}
-                        </div>
-                        <p className="mt-1.5 text-xs leading-relaxed text-[#9e9080]">{meta.desc}</p>
-                      </div>
-                      <div className="flex items-center justify-between pt-2.5 border-t border-[#8a6554]/20">
-                        <button
-                          type="button"
-                          aria-label={`減少${meta.name}`}
-                          onClick={() => adjustGhost(key, -1)}
-                          disabled={localGhostConfig[key] <= 0 || totalAiGhosts <= MIN_TOTAL_GHOSTS}
-                          className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#1a1112] text-[#ede2cf] border border-[#8a6554]/30 hover:bg-[#2c1a1c] hover:border-[#c98236]/55 disabled:opacity-30 cursor-pointer transition-colors"
-                        >
-                          <Minus className="w-4 h-4" />
-                        </button>
+                      3 鬼 / 3 缺口
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyGhostPreset({ countA: 2, countB: 2, countC: 1 })}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded-[3px] border cursor-pointer transition-colors ${
+                        totalAiGhosts === 5
+                          ? 'medieval-wax-badge'
+                          : 'bg-[#e9d5ab]/80 border-[#8f6a3c]/55 text-[#3e2915] hover:bg-[#dec38d]'
+                      }`}
+                    >
+                      5 鬼 / 5 缺口
+                    </button>
+                    <span className="font-mono-num text-[#6f3d16] font-bold">
+                      {totalAiGhosts} 鬼 · {totalAiGhosts} 缺口
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {(['A', 'B', 'C'] as const).map((gType) => {
+                    const key = `count${gType}` as keyof GhostConfig;
+                    const meta = GHOST_META[gType];
+                    const inkAccent = GHOST_INK_ACCENT[gType];
+                    return (
+                      <div
+                        key={gType}
+                        className="medieval-card-parchment relative overflow-hidden p-3.5 rounded-[4px] flex flex-col justify-between gap-3"
+                      >
                         <span
-                          data-testid={`solo-ghost-${gType}`}
-                          className="font-mono-num text-lg font-bold text-[#f5ebda]"
-                        >
-                          {localGhostConfig[key]}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`增加${meta.name}`}
-                          onClick={() => adjustGhost(key, 1)}
-                          disabled={localGhostConfig[key] >= MAX_AI_GHOST_PER_TYPE}
-                          className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#1a1112] text-[#ede2cf] border border-[#8a6554]/30 hover:bg-[#2c1a1c] hover:border-[#c98236]/55 disabled:opacity-30 cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
+                          aria-hidden="true"
+                          className="absolute inset-x-0 top-0 h-[3px] opacity-80"
+                          style={{ backgroundColor: inkAccent }}
+                        />
+                        <div>
+                          <div
+                            className="font-display text-sm font-bold tracking-wider"
+                            style={{ color: inkAccent }}
+                          >
+                            {meta.name}
+                          </div>
+                          <p className="mt-1.5 text-xs leading-relaxed text-[#4f3720]">{meta.desc}</p>
+                        </div>
+                        <div className="flex items-center justify-between pt-2.5 border-t border-[#8b663a]/30">
+                          <button
+                            type="button"
+                            aria-label={`減少${meta.name}`}
+                            onClick={() => adjustGhost(key, -1)}
+                            disabled={localGhostConfig[key] <= 0 || totalAiGhosts <= MIN_TOTAL_GHOSTS}
+                            className="medieval-icon-btn w-8 h-8 flex items-center justify-center rounded-[4px] disabled:opacity-35 cursor-pointer"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <span
+                            data-testid={`solo-ghost-${gType}`}
+                            className="font-mono-num text-lg font-bold text-[#2b1c10]"
+                          >
+                            {localGhostConfig[key]}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`增加${meta.name}`}
+                            onClick={() => adjustGhost(key, 1)}
+                            disabled={localGhostConfig[key] >= MAX_AI_GHOST_PER_TYPE}
+                            className="medieval-icon-btn w-8 h-8 flex items-center justify-center rounded-[4px] disabled:opacity-35 cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="relative pt-1 flex items-center gap-3">
+                <button
+                  type="button"
+                  data-start="true"
+                  onClick={() => onQuickSoloStart(localGhostConfig, selectedMapId, devModeEnabled)}
+                  className="medieval-leather-btn flex-1 flex items-center justify-center gap-2.5 px-5 py-3.5 font-display text-base font-bold tracking-[0.2em] rounded-[5px] whitespace-nowrap cursor-pointer"
+                >
+                  <BrassCornerClasps size="sm" />
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>開始單人模擬</span>
+                </button>
+                <InkCompassRose className="hidden sm:block w-11 h-11 opacity-55 shrink-0 pointer-events-none" />
               </div>
             </div>
-
-            <button
-              type="button"
-              data-start="true"
-              onClick={() => onQuickSoloStart(localGhostConfig, selectedMapId, devModeEnabled)}
-              className="w-full flex items-center justify-center gap-2.5 px-5 py-3.5 font-display text-base font-bold tracking-[0.2em] text-[#fff6e6] rounded-[3px] transition-all duration-200 whitespace-nowrap cursor-pointer hover:brightness-110 active:translate-y-px"
-              style={{
-                background: 'linear-gradient(180deg, #9a4a18 0%, #632410 100%)',
-                boxShadow:
-                  'inset 0 1px 0 rgba(251, 191, 36, 0.42), 0 10px 26px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(217, 119, 6, 0.5)',
-              }}
-            >
-              <Play className="w-4 h-4 fill-current" />
-              開始單人模擬
-            </button>
           </div>
         )}
 
-        {/* === 3. DEDICATED MULTIPLAYER SETUP PAGE (CRIMSON FUNERAL CHAMBER + UID REGISTRY) === */}
+        {/* === 3. DEDICATED MULTIPLAYER SETUP PAGE (MEDIEVAL FOLIO + LEATHER FRIENDS PANEL) === */}
         {mode === 'multi_setup' && (
-          <div className="relative mx-auto my-auto w-full max-w-[min(94vw,920px)] pointer-events-auto p-5 sm:p-7 horror-chamber-panel-crimson rounded-[4px] space-y-5 max-h-[calc(100dvh-5.5rem)] overflow-y-auto">
-            <HorrorCornerClasps tone="crimson" />
+          <div className="medieval-leather-panel relative mx-auto my-auto w-full max-w-[min(95vw,980px)] pointer-events-auto p-3 sm:p-4 rounded-[8px] max-h-[calc(100dvh-5.5rem)] flex flex-col">
+            <BrassCornerClasps size="lg" />
 
-            <div className="relative flex flex-wrap items-center justify-between gap-3 pb-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-11 h-11 rounded-[4px] bg-[#1a0b10] border border-[#be123c]/45 shadow-inner flex items-center justify-center shrink-0">
-                  <MultiMasksIcon className="w-7 h-7 drop-shadow-[0_0_8px_rgba(225,29,72,0.4)]" />
-                </div>
+            {/* Leather Header Strip */}
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-2 sm:px-3 pt-1 pb-3">
+              <div className="flex items-center gap-3">
+                <BrassCompassRose className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 drop-shadow-[0_3px_6px_rgba(0,0,0,0.55)]" />
                 <div>
-                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[0.18em] text-[#f5e7e4]">
+                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-[0.18em] text-[#f6e8ce]">
                     {deskOverlayMode ? '線索拼湊' : '多人模擬'}
                   </h1>
-                  <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-[#9c8c88]">
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-[#d1b991]">
                     <span>多人模擬</span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono-num text-[#d8c4bc]">{connLabel}</span>
+                    <span className="font-mono-num text-[#f0dab2]">{connLabel}</span>
                     {connectionStatus !== 'connected' && (
                       <button
                         type="button"
                         onClick={onReconnectNow}
-                        className="px-2 py-0.5 text-[11px] font-semibold bg-[#7c2d12]/45 hover:bg-[#9a3412]/65 text-[#fdba74] border border-[#d97706]/45 rounded-[3px] cursor-pointer"
+                        className="medieval-wax-badge px-2 py-0.5 text-[11px] font-semibold rounded-[3px] cursor-pointer"
                       >
                         立即重連
                       </button>
@@ -991,10 +909,11 @@ export function TitleLobbyOverlay({
                 <button
                   type="button"
                   onClick={onOpenDossier}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#e5c89b] hover:text-[#fff5e4] bg-[#191012] hover:bg-[#2a171b] border border-[#9c6c30]/40 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                  className="medieval-parchment-btn flex items-center gap-1.5 px-3.5 py-2 text-xs font-display font-bold tracking-[0.08em] rounded-[4px] whitespace-nowrap cursor-pointer"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-[#e5a446]" />
-                  回顧舊檔
+                  <BrassCornerClasps size="sm" />
+                  <BookOpen className="w-3.5 h-3.5 text-[#3e2915]" />
+                  <span>回顧舊檔</span>
                 </button>
                 <button
                   type="button"
@@ -1004,51 +923,58 @@ export function TitleLobbyOverlay({
                       ? onCloseToDesk()
                       : onNavigateWithLantern('title')
                   }
-                  className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#d4c4ae] hover:text-[#fff5e4] bg-[#170f10] hover:bg-[#281519] border border-[#9a5c65]/35 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
+                  className="medieval-parchment-btn flex items-center gap-1.5 px-3.5 py-2 text-xs font-display font-bold tracking-[0.08em] rounded-[4px] whitespace-nowrap cursor-pointer"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  {deskOverlayMode ? '返回書桌' : '返回封面'}
+                  <BrassCornerClasps size="sm" />
+                  <ArrowLeft className="w-3.5 h-3.5 text-[#3e2915]" />
+                  <span>{deskOverlayMode ? '返回書桌' : '返回封面'}</span>
                 </button>
               </div>
             </div>
 
-            <div className="horror-blood-rule" aria-hidden="true" />
+            {/* Inner Parchment Sheet + Right Stitched Leather Friends Folio */}
+            <div className="relative z-10 medieval-scroll overflow-y-auto grid grid-cols-1 lg:grid-cols-[1.12fr_0.92fr] gap-4 pt-1">
+              {/* Left Parchment Setup Page */}
+              <div className="medieval-parchment-page rounded-[4px] p-4 sm:p-5 space-y-4">
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className="medieval-wax-badge flex items-center justify-between gap-3 px-3.5 py-2 text-xs sm:text-sm rounded-[3px]"
+                  >
+                    <span>{errorMsg}</span>
+                    <button
+                      type="button"
+                      onClick={onClearError}
+                      className="text-xs text-[#fde7cf] hover:text-white underline shrink-0 cursor-pointer"
+                    >
+                      關閉
+                    </button>
+                  </div>
+                )}
 
-            {errorMsg && (
-              <div
-                role="alert"
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm text-[#fecdd3] bg-[#310d14] border border-[#be123c]/60 rounded-[3px]"
-              >
-                <span>{errorMsg}</span>
-                <button
-                  type="button"
-                  onClick={onClearError}
-                  className="text-xs text-[#fda4af] hover:text-white underline shrink-0 cursor-pointer"
-                >
-                  關閉
-                </button>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Left column: Room creation / join / public rooms */}
-              <div className="space-y-4">
+                {/* Framed Nickname Banner with Postmark & Crimson Wax Seal */}
                 <div>
                   <label
                     htmlFor="multi-name-input"
-                    className="block font-display text-xs font-semibold tracking-[0.12em] text-[#c7b3a8] mb-1.5"
+                    className="block font-display text-xs font-bold tracking-[0.12em] text-[#3e2915] mb-1.5"
                   >
                     玩家暱稱
                   </label>
-                  <input
-                    id="multi-name-input"
-                    type="text"
-                    maxLength={14}
-                    value={playerName}
-                    onChange={(e) => onChangeName(e.target.value)}
-                    placeholder="輸入你的稱號"
-                    className="w-full px-3.5 py-2.5 text-sm horror-ink-well text-[#f3e8d6] placeholder:text-[#6f645c] rounded-[3px] focus:border-[#be123c] outline-none"
-                  />
+                  <div className="medieval-banner-frame rounded-[5px]">
+                    <div className="medieval-input-parchment rounded-[3px] flex items-center pr-2 gap-1.5">
+                      <input
+                        id="multi-name-input"
+                        type="text"
+                        maxLength={14}
+                        value={playerName}
+                        onChange={(e) => onChangeName(e.target.value)}
+                        placeholder="輸入你的稱號"
+                        className="flex-1 min-w-0 px-3 py-2 text-sm font-medium bg-transparent text-[#2b1c10] placeholder:text-[#7c6040] outline-none"
+                      />
+                      <PostmarkSealStamp className="hidden sm:block h-7 w-20 shrink-0 pointer-events-none" />
+                      <CrimsonWaxSeal className="w-7 h-7 shrink-0 pointer-events-none" />
+                    </div>
+                  </div>
                 </div>
 
                 <MapSelectorGrid
@@ -1063,17 +989,14 @@ export function TitleLobbyOverlay({
                 <button
                   type="button"
                   onClick={() => onCreateRoom(localGhostConfig, selectedMapId, devModeEnabled)}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 font-display text-sm font-bold tracking-[0.14em] text-[#fff1f2] rounded-[3px] transition-all duration-200 whitespace-nowrap cursor-pointer hover:brightness-110 active:translate-y-px"
-                  style={{
-                    background: 'linear-gradient(180deg, #93162f 0%, #590c1c 100%)',
-                    boxShadow:
-                      'inset 0 1px 0 rgba(251, 113, 133, 0.36), 0 10px 24px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(190, 18, 60, 0.55)',
-                  }}
+                  className="medieval-leather-btn w-full flex items-center justify-center gap-2 px-4 py-3 font-display text-sm font-bold tracking-[0.16em] rounded-[5px] whitespace-nowrap cursor-pointer"
                 >
+                  <BrassCornerClasps size="sm" />
                   <Users className="w-4 h-4" />
-                  建立多人房間（上限 16 人）
+                  <span>建立多人房間（上限 16 人）</span>
                 </button>
 
+                {/* Join Room Row: Parchment Input + Burnished Leather Door Button */}
                 <form onSubmit={handleJoinSubmit} className="flex gap-2">
                   <label htmlFor="room-code-input" className="sr-only">
                     輸入房間代碼
@@ -1085,24 +1008,30 @@ export function TitleLobbyOverlay({
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     placeholder="輸入 6 碼房間代碼加入"
-                    className="flex-1 px-3.5 py-2 text-sm font-mono-num uppercase tracking-wider horror-ink-well text-[#f3e8d6] placeholder:text-[#6f645c] rounded-[3px] focus:border-[#be123c] outline-none"
+                    className="medieval-input-parchment flex-1 min-w-0 px-3.5 py-2 text-sm font-mono-num uppercase tracking-wider rounded-[3px] outline-none"
                   />
                   <button
                     type="submit"
-                    className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[#f3e8d6] bg-[#1f1215] hover:bg-[#311a1f] border border-[#9a5c65]/38 rounded-[3px] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="medieval-leather-btn flex items-center gap-1.5 px-4 py-2 text-sm font-display font-bold tracking-[0.1em] rounded-[4px] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <DoorOpen className="w-4 h-4 text-[#fb7185]" />
-                    加入
+                    <BrassCornerClasps size="sm" />
+                    <DoorOpen className="w-4 h-4 text-[#f1d299]" />
+                    <span>加入</span>
                   </button>
                 </form>
 
-                <div className="pt-3 border-t border-[#8a585c]/24 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-[#a5928b]">
-                    <span className="font-display tracking-wider text-[#d4beb4]">線上公開房間</span>
+                <div className="medieval-divider" aria-hidden="true" />
+
+                {/* Public Rooms List */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-xs text-[#5a4027]">
+                    <span className="font-display font-bold tracking-wider text-[#3e2915]">
+                      線上公開房間
+                    </span>
                     <button
                       type="button"
                       onClick={onRefreshRooms}
-                      className="flex items-center gap-1 text-[#cbb6a6] hover:text-[#fff1f2] cursor-pointer"
+                      className="flex items-center gap-1 text-[#5e3e1f] hover:text-[#2b1c10] font-semibold cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
                       重新整理
@@ -1110,25 +1039,28 @@ export function TitleLobbyOverlay({
                   </div>
 
                   {publicRooms.length === 0 ? (
-                    <p className="text-xs text-[#80736d] leading-relaxed">
-                      目前尚無等待中的房間，建立房間後即可透過好友 UID 或邀請連結召集同伴。
-                    </p>
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-xs text-[#5c432a] leading-relaxed">
+                        目前尚無等待中的房間，建立房間後即可透過好友 UID 或邀請連結召集同伴。
+                      </p>
+                      <InkCompassRose className="w-10 h-10 opacity-50 shrink-0 hidden sm:block pointer-events-none" />
+                    </div>
                   ) : (
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                    <div className="medieval-scroll space-y-1.5 max-h-36 overflow-y-auto pr-1">
                       {publicRooms.map((r) => (
                         <div
                           key={r.code}
-                          className="flex items-center justify-between gap-2 px-3 py-2 horror-ink-well rounded-[3px] text-xs"
+                          className="medieval-card-parchment flex items-center justify-between gap-2 px-3 py-2 rounded-[3px] text-xs"
                         >
-                          <div className="min-w-0 truncate">
-                            <span className="font-mono-num font-bold text-[#e5a446] mr-2">
+                          <div className="min-w-0 truncate text-[#2b1c10]">
+                            <span className="font-mono-num font-bold text-[#7c3d12] mr-2">
                               {r.code}
                             </span>
-                            <span className="text-[#f0e4d4]">{r.hostName}</span>
-                            <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded-[2px] bg-[#1e1114] border border-[#8a5d58]/35 text-[#d7c0b0]">
+                            <span className="font-semibold">{r.hostName}</span>
+                            <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded-[2px] bg-[#d4b680]/65 border border-[#8f6a3c]/45 text-[#3e2915]">
                               {MAP_CATALOG[r.mapId]?.name ?? '廢棄工廠'}
                             </span>
-                            <span className="text-[#8e8078] ml-2 font-mono-num">
+                            <span className="text-[#694d30] ml-2 font-mono-num">
                               {r.playerCount}/{r.maxPlayers} 人
                             </span>
                           </div>
@@ -1136,7 +1068,7 @@ export function TitleLobbyOverlay({
                             type="button"
                             disabled={r.phase === 'playing' || r.playerCount >= r.maxPlayers}
                             onClick={() => onJoinRoom(r.code)}
-                            className="px-2.5 py-1 font-medium text-[#fff1f2] bg-[#5c1623] hover:bg-[#7d1c2f] border border-[#be123c]/45 rounded-[3px] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                            className="medieval-leather-btn px-2.5 py-1 text-[11px] font-bold rounded-[3px] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             {r.phase === 'playing' ? '進行中' : '加入'}
                           </button>
@@ -1147,8 +1079,8 @@ export function TitleLobbyOverlay({
                 </div>
               </div>
 
-              {/* Right column: UID Friends Panel */}
-              <div className="space-y-3">
+              {/* Right Column: Stitched Leather Friends Folio */}
+              <div className="min-h-0">
                 <FriendsPanel
                   myUid={playerUid}
                   friends={friends}
@@ -1161,31 +1093,36 @@ export function TitleLobbyOverlay({
           </div>
         )}
 
-        {/* === 4. MULTIPLAYER ROOM LOBBY (HAUNTED ASSEMBLY HALL — 16 PLAYERS, ROLES, INVITE) === */}
+        {/* === 4. MULTIPLAYER ROOM LOBBY (MEDIEVAL ASSEMBLY FOLIO) === */}
         {mode === 'lobby' && room && (
-          <div className="relative mx-auto my-auto w-full max-w-[min(94vw,950px)] pointer-events-auto p-5 sm:p-7 horror-chamber-panel-crimson rounded-[4px] space-y-5 max-h-[calc(100dvh-5.5rem)] overflow-y-auto">
-            <HorrorCornerClasps tone="crimson" />
+          <div className="medieval-leather-panel relative mx-auto my-auto w-full max-w-[min(95vw,980px)] pointer-events-auto p-3 sm:p-4 rounded-[8px] max-h-[calc(100dvh-5.5rem)] flex flex-col">
+            <BrassCornerClasps size="lg" />
 
-            <div className="relative flex flex-wrap items-start justify-between gap-4 pb-4">
-              <div>
-                <div className="text-xs text-[#a59088] tracking-wider">
-                  尋跡異度 · 多人模擬等待室 · 上限 {room.maxPlayers} 人
+            {/* Leather Header Strip */}
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-2 sm:px-3 pt-1 pb-3">
+              <div className="flex items-center gap-3">
+                <BrassCompassRose className="w-11 h-11 shrink-0 drop-shadow-[0_3px_6px_rgba(0,0,0,0.55)]" />
+                <div>
+                  <div className="text-[11px] text-[#d1b991] tracking-wider">
+                    尋跡異度 · 多人模擬等待室 · 上限 {room.maxPlayers} 人
+                  </div>
+                  <h1 className="font-display text-xl sm:text-2xl font-bold tracking-[0.14em] text-[#f6e8ce]">
+                    房間代碼{' '}
+                    <span className="font-mono-num text-[#e6c07b] tracking-widest">{room.code}</span>
+                  </h1>
                 </div>
-                <h1 className="mt-1 font-display text-2xl font-bold tracking-[0.14em] text-[#f5e7e4]">
-                  房間代碼{' '}
-                  <span className="font-mono-num text-[#e5a446] tracking-widest">{room.code}</span>
-                </h1>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => handleCopy(room.code, 'code')}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#efe3d2] bg-[#1a1013] hover:bg-[#2a171c] border border-[#9a5c65]/35 rounded-[3px] whitespace-nowrap cursor-pointer"
+                  className="medieval-parchment-btn flex items-center gap-1.5 px-3 py-2 text-xs font-display font-bold rounded-[4px] whitespace-nowrap cursor-pointer"
                 >
+                  <BrassCornerClasps size="sm" />
                   {copiedType === 'code' ? (
-                    <Check className="w-3.5 h-3.5 text-[#86efac]" />
+                    <Check className="w-3.5 h-3.5 text-[#1f5e3b]" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-3.5 h-3.5 text-[#3e2915]" />
                   )}
                   {copiedType === 'code' ? '已複製代碼' : '複製代碼'}
                 </button>
@@ -1195,281 +1132,279 @@ export function TitleLobbyOverlay({
                     const url = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
                     handleCopy(url, 'link');
                   }}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#efe3d2] bg-[#1a1013] hover:bg-[#2a171c] border border-[#9a5c65]/35 rounded-[3px] whitespace-nowrap cursor-pointer"
+                  className="medieval-parchment-btn flex items-center gap-1.5 px-3 py-2 text-xs font-display font-bold rounded-[4px] whitespace-nowrap cursor-pointer"
                 >
+                  <BrassCornerClasps size="sm" />
                   {copiedType === 'link' ? (
-                    <Check className="w-3.5 h-3.5 text-[#86efac]" />
+                    <Check className="w-3.5 h-3.5 text-[#1f5e3b]" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-3.5 h-3.5 text-[#3e2915]" />
                   )}
                   {copiedType === 'link' ? '已複製邀請連結' : '邀請連結'}
                 </button>
               </div>
             </div>
 
-            <div className="horror-blood-rule" aria-hidden="true" />
+            {/* Inner Parchment Sheet */}
+            <div className="medieval-parchment-page medieval-scroll relative z-10 rounded-[4px] p-4 sm:p-5 space-y-5 overflow-y-auto">
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="medieval-wax-badge px-3.5 py-2.5 text-sm rounded-[3px]"
+                >
+                  {errorMsg}
+                </div>
+              )}
 
-            {errorMsg && (
-              <div
-                role="alert"
-                className="px-3.5 py-2.5 text-sm text-[#fecdd3] bg-[#310d14] border border-[#be123c]/60 rounded-[3px]"
-              >
-                {errorMsg}
-              </div>
-            )}
-
-            {/* Local Player Role Selector */}
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#b5a398]">
-                <span className="font-display tracking-wider">
-                  選擇你的身份（鬼不必強求玩家擔任，可全部交由系統 AI）
-                </span>
-                <span className="font-mono-num text-[#d8c4b8]">
-                  調查員 {lobbyHumans} · 玩家鬼 {lobbyPlayerGhosts} · AI 鬼 {totalAiGhosts} · 惡念缺口{' '}
-                  {Math.max(MIN_TOTAL_GHOSTS, totalGhostsInMatch)}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {ROLE_OPTIONS.map((opt) => {
-                  const active = myMember?.role === opt.role;
-                  const isGhostRole = opt.role !== 'human';
-                  return (
-                    <button
-                      key={opt.role}
-                      type="button"
-                      data-testid={`role-btn-${opt.role}`}
-                      onClick={() => onSetRole(opt.role)}
-                      className={`flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-[3px] border transition-colors whitespace-nowrap cursor-pointer ${
-                        active
-                          ? 'bg-[#211116] text-[#f5efe2]'
-                          : 'bg-[#0b0709] text-[#9b8c82] border-[#8a5d58]/26 hover:text-[#f5efe2] hover:bg-[#170e11]'
-                      }`}
-                      style={
-                        active
-                          ? {
-                              borderColor: opt.accent,
-                              color: opt.accent,
-                              boxShadow: `inset 0 0 18px ${opt.accent}22`,
-                            }
-                          : undefined
-                      }
-                    >
-                      {isGhostRole ? (
-                        <Ghost className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <User className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span className="truncate">{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-[#9b8c82]">
-                玩家扮演鬼魂時將使用獨立第四種「異度遊魂」：無任何特殊能力、看不到惡念缺口，以標準移速追捕並可被調查員拍照一次。
-              </p>
-            </div>
-
-            {/* Roster + Friends Invite Side by Side on Desktop */}
-            <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4">
-              {/* Player Roster */}
-              <div>
-                <div className="flex items-center justify-between text-xs text-[#b5a398] mb-2">
-                  <span className="font-display tracking-wider">房間成員</span>
-                  <span className="font-mono-num">
-                    {room.members.length} / {room.maxPlayers} 人
+              {/* Local Player Role Selector */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5a4027]">
+                  <span className="font-display font-bold tracking-wider text-[#3e2915]">
+                    選擇你的身份（鬼不必強求玩家擔任，可全部交由系統 AI）
+                  </span>
+                  <span className="font-mono-num font-semibold text-[#6e3f19]">
+                    調查員 {lobbyHumans} · 玩家鬼 {lobbyPlayerGhosts} · AI 鬼 {totalAiGhosts} · 惡念缺口{' '}
+                    {Math.max(MIN_TOTAL_GHOSTS, totalGhostsInMatch)}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
-                  {room.members.map((member) => {
-                    const color = PLAYER_COLORS[member.colorIndex % PLAYER_COLORS.length];
-                    const rMeta = getRoleMeta(member.role);
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {ROLE_OPTIONS.map((opt) => {
+                    const active = myMember?.role === opt.role;
+                    const isGhostRole = opt.role !== 'human';
+                    return (
+                      <button
+                        key={opt.role}
+                        type="button"
+                        data-testid={`role-btn-${opt.role}`}
+                        onClick={() => onSetRole(opt.role)}
+                        className={`flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-display font-bold rounded-[4px] transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'medieval-leather-btn'
+                            : 'medieval-card-parchment text-[#3e2915] hover:brightness-105'
+                        }`}
+                      >
+                        {active && <BrassCornerClasps size="sm" />}
+                        {isGhostRole ? (
+                          <Ghost className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <User className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#5c432a]">
+                  玩家扮演鬼魂時將使用獨立第四種「異度遊魂」：無任何特殊能力、看不到惡念缺口，以標準移速追捕並可被調查員拍照一次。
+                </p>
+              </div>
+
+              {/* Roster + Friends Invite Side by Side on Desktop */}
+              <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-4">
+                {/* Player Roster */}
+                <div>
+                  <div className="flex items-center justify-between text-xs text-[#3e2915] mb-2">
+                    <span className="font-display font-bold tracking-wider">房間成員</span>
+                    <span className="font-mono-num font-semibold">
+                      {room.members.length} / {room.maxPlayers} 人
+                    </span>
+                  </div>
+                  <div className="medieval-scroll grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-1">
+                    {room.members.map((member) => {
+                      const color = PLAYER_COLORS[member.colorIndex % PLAYER_COLORS.length];
+                      const rMeta = getRoleMeta(member.role);
+                      return (
+                        <div
+                          key={member.id}
+                          className="medieval-card-parchment px-3 py-2 rounded-[3px]"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-2.5 h-2.5 rounded-[2px] border border-[#3a2310]/45 shrink-0"
+                              style={{ backgroundColor: color }}
+                              aria-hidden="true"
+                            />
+                            <span className="text-xs font-display font-bold text-[#2b1c10] truncate">
+                              {member.name}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center justify-between text-[11px]">
+                            <span className="font-semibold" style={{ color: rMeta.accent }}>
+                              {rMeta.short}
+                            </span>
+                            <span className="text-[#694d30]">
+                              {member.isHost ? '房主' : member.id === playerId ? '你' : ''}
+                              {!member.connected ? ' 斷線' : ''}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {room.members.length < room.maxPlayers && (
+                      <div className="px-3 py-3 border border-dashed border-[#8a663b]/45 bg-[#dfc899]/35 rounded-[3px] text-[11px] text-[#6d5234] flex items-center justify-center">
+                        還可加入 {room.maxPlayers - room.members.length} 人
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Friends Invite Panel */}
+                <FriendsPanel
+                  myUid={playerUid}
+                  friends={friends}
+                  inRoomCode={room.code}
+                  onAddFriend={onAddFriend}
+                  onRemoveFriend={onRemoveFriend}
+                  onRefreshFriends={onRefreshFriends}
+                  onInviteFriend={onInviteFriend}
+                  compact
+                />
+              </div>
+
+              {/* Map Selection & Developer Mode */}
+              <div className="space-y-3">
+                <MapSelectorGrid
+                  selectedMapId={activeMapId}
+                  onSelect={handleSelectMap}
+                  disabled={!isHost}
+                  tone="crimson"
+                  compact
+                />
+                <DevModeToggleRow
+                  enabled={activeDevMode}
+                  onToggle={handleToggleDev}
+                  disabled={!isHost}
+                />
+              </div>
+
+              {/* AI Ghost Configuration Panel */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5a4027]">
+                  <span className="font-display font-bold tracking-wider text-[#3e2915]">
+                    系統 AI 鬼魂數量{isHost ? `（全場總鬼數至少 ${MIN_TOTAL_GHOSTS} 隻，與惡念缺口 1:1 對應）` : '（由房主調整）'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {isHost && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyGhostPreset({
+                              countA: Math.max(0, 1 - Math.max(0, lobbyPlayerGhosts - 2)),
+                              countB: Math.max(0, 1 - Math.max(0, lobbyPlayerGhosts - 1)),
+                              countC: Math.max(0, 1 - Math.min(1, lobbyPlayerGhosts)),
+                            })
+                          }
+                          className="px-2 py-0.5 text-[11px] font-semibold rounded-[3px] border bg-[#e9d5ab]/80 border-[#8f6a3c]/55 text-[#3e2915] hover:bg-[#dec38d] cursor-pointer"
+                        >
+                          3 鬼 / 3 缺口
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyGhostPreset({ countA: 2, countB: 2, countC: 1 })}
+                          className="px-2 py-0.5 text-[11px] font-semibold rounded-[3px] border bg-[#e9d5ab]/80 border-[#8f6a3c]/55 text-[#3e2915] hover:bg-[#dec38d] cursor-pointer"
+                        >
+                          5 鬼 / 5 缺口
+                        </button>
+                      </>
+                    )}
+                    <span className="font-mono-num font-bold text-[#6f3d16]">
+                      總計 {totalGhostsInMatch} 鬼 · {Math.max(MIN_TOTAL_GHOSTS, totalGhostsInMatch)} 缺口
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(['A', 'B', 'C'] as const).map((gType) => {
+                    const key = `count${gType}` as keyof GhostConfig;
+                    const meta = GHOST_META[gType];
+                    const inkAccent = GHOST_INK_ACCENT[gType];
                     return (
                       <div
-                        key={member.id}
-                        className="px-3 py-2 horror-ink-well rounded-[3px]"
+                        key={gType}
+                        className="medieval-card-parchment relative overflow-hidden p-3 rounded-[4px] flex flex-col justify-between gap-2.5"
                       >
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="w-2.5 h-2.5 rounded-[2px] shrink-0"
-                            style={{ backgroundColor: color }}
-                            aria-hidden="true"
-                          />
-                          <span className="text-xs font-semibold text-[#f3e8d6] truncate">
-                            {member.name}
-                          </span>
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 top-0 h-[3px] opacity-80"
+                          style={{ backgroundColor: inkAccent }}
+                        />
+                        <div>
+                          <div
+                            className="font-display text-sm font-bold tracking-wider"
+                            style={{ color: inkAccent }}
+                          >
+                            {meta.name}
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-[#4f3720]">{meta.desc}</p>
                         </div>
-                        <div className="mt-1 flex items-center justify-between text-[11px]">
-                          <span style={{ color: rMeta.accent }}>{rMeta.short}</span>
-                          <span className="text-[#8e8076]">
-                            {member.isHost ? '房主' : member.id === playerId ? '你' : ''}
-                            {!member.connected ? ' 斷線' : ''}
+                        <div className="flex items-center justify-between pt-2 border-t border-[#8b663a]/30">
+                          <button
+                            type="button"
+                            aria-label={`減少${meta.name}數量`}
+                            disabled={
+                              !isHost ||
+                              room.ghostConfig[key] <= 0 ||
+                              totalGhostsInMatch <= MIN_TOTAL_GHOSTS
+                            }
+                            onClick={() => adjustGhost(key, -1)}
+                            className="medieval-icon-btn w-8 h-8 flex items-center justify-center rounded-[4px] disabled:opacity-35 cursor-pointer"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <span
+                            data-testid={`ghost-count-${gType}`}
+                            className="font-mono-num text-base font-bold text-[#2b1c10]"
+                          >
+                            {room.ghostConfig[key]}
                           </span>
+                          <button
+                            type="button"
+                            aria-label={`增加${meta.name}數量`}
+                            disabled={!isHost || room.ghostConfig[key] >= MAX_AI_GHOST_PER_TYPE}
+                            onClick={() => adjustGhost(key, 1)}
+                            className="medieval-icon-btn w-8 h-8 flex items-center justify-center rounded-[4px] disabled:opacity-35 cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
                         </div>
                       </div>
                     );
                   })}
-                  {room.members.length < room.maxPlayers && (
-                    <div className="px-3 py-3 bg-[#0a0608]/65 border border-dashed border-[#8a5d58]/24 rounded-[3px] text-[11px] text-[#756860] flex items-center justify-center">
-                      還可加入 {room.maxPlayers - room.members.length} 人
-                    </div>
-                  )}
                 </div>
               </div>
 
-              {/* Friends Invite Panel */}
-              <FriendsPanel
-                myUid={playerUid}
-                friends={friends}
-                inRoomCode={room.code}
-                onAddFriend={onAddFriend}
-                onRemoveFriend={onRemoveFriend}
-                onRefreshFriends={onRefreshFriends}
-                onInviteFriend={onInviteFriend}
-                compact
-              />
-            </div>
+              <div className="medieval-divider" aria-hidden="true" />
 
-            {/* Map Selection & Developer Mode */}
-            <div className="space-y-3">
-              <MapSelectorGrid
-                selectedMapId={activeMapId}
-                onSelect={handleSelectMap}
-                disabled={!isHost}
-                tone="crimson"
-                compact
-              />
-              <DevModeToggleRow
-                enabled={activeDevMode}
-                onToggle={handleToggleDev}
-                disabled={!isHost}
-              />
-            </div>
-
-            {/* AI Ghost Configuration Panel */}
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#b5a398]">
-                <span className="font-display tracking-wider">
-                  系統 AI 鬼魂數量{isHost ? `（全場總鬼數至少 ${MIN_TOTAL_GHOSTS} 隻，與惡念缺口 1:1 對應）` : '（由房主調整）'}
-                </span>
-                <div className="flex items-center gap-2">
-                  {isHost && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          applyGhostPreset({
-                            countA: Math.max(0, 1 - Math.max(0, lobbyPlayerGhosts - 2)),
-                            countB: Math.max(0, 1 - Math.max(0, lobbyPlayerGhosts - 1)),
-                            countC: Math.max(0, 1 - Math.min(1, lobbyPlayerGhosts)),
-                          })
-                        }
-                        className="px-2 py-0.5 text-[11px] rounded-[2px] border bg-[#160d10] border-[#9a5c65]/35 text-[#d4beb4] hover:text-white cursor-pointer"
-                      >
-                        3 鬼 / 3 缺口
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyGhostPreset({ countA: 2, countB: 2, countC: 1 })}
-                        className="px-2 py-0.5 text-[11px] rounded-[2px] border bg-[#160d10] border-[#9a5c65]/35 text-[#d4beb4] hover:text-white cursor-pointer"
-                      >
-                        5 鬼 / 5 缺口
-                      </button>
-                    </>
-                  )}
-                  <span className="font-mono-num text-[#e5a446]">
-                    總計 {totalGhostsInMatch} 鬼 · {Math.max(MIN_TOTAL_GHOSTS, totalGhostsInMatch)} 缺口
-                  </span>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {(['A', 'B', 'C'] as const).map((gType) => {
-                  const key = `count${gType}` as keyof GhostConfig;
-                  const meta = GHOST_META[gType];
-                  return (
-                    <div
-                      key={gType}
-                      className="relative overflow-hidden p-3 horror-ink-well rounded-[4px] flex flex-col justify-between gap-2.5"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-0 top-0 h-[2px] opacity-65"
-                        style={{ backgroundColor: meta.accent }}
-                      />
-                      <div>
-                        <div
-                          className="font-display text-sm font-bold tracking-wider"
-                          style={{ color: meta.accent }}
-                        >
-                          {meta.name}
-                        </div>
-                        <p className="mt-1 text-xs leading-relaxed text-[#9e9080]">{meta.desc}</p>
-                      </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-[#8a5d58]/20">
-                        <button
-                          type="button"
-                          aria-label={`減少${meta.name}數量`}
-                          disabled={
-                            !isHost ||
-                            room.ghostConfig[key] <= 0 ||
-                            totalGhostsInMatch <= MIN_TOTAL_GHOSTS
-                          }
-                          onClick={() => adjustGhost(key, -1)}
-                          className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#1a1113] text-[#ede2cf] border border-[#8a5d58]/30 hover:bg-[#2d181c] disabled:opacity-30 cursor-pointer transition-colors"
-                        >
-                          <Minus className="w-4 h-4" />
-                        </button>
-                        <span
-                          data-testid={`ghost-count-${gType}`}
-                          className="font-mono-num text-base font-bold text-[#f5ebda]"
-                        >
-                          {room.ghostConfig[key]}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`增加${meta.name}數量`}
-                          disabled={!isHost || room.ghostConfig[key] >= MAX_AI_GHOST_PER_TYPE}
-                          onClick={() => adjustGhost(key, 1)}
-                          className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#1a1113] text-[#ede2cf] border border-[#8a5d58]/30 hover:bg-[#2d181c] disabled:opacity-30 cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Lobby Actions */}
-            <div className="flex items-center justify-between gap-3 pt-3 border-t border-[#8a585c]/26">
-              <button
-                type="button"
-                onClick={onLeaveRoom}
-                className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-[#cbb9ab] hover:text-[#fff1f2] bg-[#1a1013] hover:bg-[#2a171c] border border-[#9a5c65]/32 rounded-[3px] transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                離開房間
-              </button>
-
-              {isHost ? (
+              {/* Lobby Actions */}
+              <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  data-start="true"
-                  disabled={lobbyHumans === 0}
-                  onClick={onStartMatch}
-                  className="flex items-center gap-2 px-6 py-2.5 font-display text-sm font-bold tracking-[0.14em] text-[#fff1f2] disabled:opacity-40 rounded-[3px] transition-all duration-200 whitespace-nowrap cursor-pointer hover:brightness-110"
-                  style={{
-                    background: 'linear-gradient(180deg, #93162f 0%, #590c1c 100%)',
-                    boxShadow:
-                      'inset 0 1px 0 rgba(251, 113, 133, 0.36), 0 8px 22px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(190, 18, 60, 0.55)',
-                  }}
+                  onClick={onLeaveRoom}
+                  className="medieval-parchment-btn flex items-center gap-1.5 px-4 py-2.5 text-sm font-display font-bold rounded-[4px] whitespace-nowrap cursor-pointer"
                 >
-                  <Play className="w-4 h-4 fill-current" />
-                  {lobbyHumans === 0 ? '至少需 1 名調查員' : '開始 5 分鐘尋跡對局'}
+                  <BrassCornerClasps size="sm" />
+                  <LogOut className="w-4 h-4 text-[#3e2915]" />
+                  <span>離開房間</span>
                 </button>
-              ) : (
-                <div className="text-sm text-[#c7b5a8]">等待房主開始遊戲…</div>
-              )}
+
+                {isHost ? (
+                  <button
+                    type="button"
+                    data-start="true"
+                    disabled={lobbyHumans === 0}
+                    onClick={onStartMatch}
+                    className="medieval-leather-btn flex items-center gap-2 px-6 py-2.5 font-display text-sm font-bold tracking-[0.14em] disabled:opacity-45 rounded-[5px] whitespace-nowrap cursor-pointer"
+                  >
+                    <BrassCornerClasps size="sm" />
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>{lobbyHumans === 0 ? '至少需 1 名調查員' : '開始 5 分鐘尋跡對局'}</span>
+                  </button>
+                ) : (
+                  <div className="text-sm font-display font-semibold text-[#5a4027]">
+                    等待房主開始遊戲…
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1477,7 +1412,7 @@ export function TitleLobbyOverlay({
 
       {/* Bottom flat borderless control hint (hidden on pure cover so artwork breathes) */}
       {mode !== 'title' && (
-        <div className="relative z-10 text-xs text-[#9c8c80] hud-text-shadow flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+        <div className="relative z-10 text-xs text-[#d1ba92] hud-text-shadow flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <span>WASD / 方向鍵 移動</span>
           <span aria-hidden="true">·</span>
           <span>Space 跳躍</span>

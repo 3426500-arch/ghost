@@ -3,6 +3,11 @@ import {
   DEFAULT_AUDIO_PREFS,
   type AudioPreferences,
 } from '../game/audio';
+import {
+  BrassCornerClasps,
+  InkCompassRose,
+  MEDIEVAL_CLOSE_BTN_CLASS,
+} from './MedievalMotifs';
 
 interface AudioSettingsModalProps {
   prefs: AudioPreferences;
@@ -60,16 +65,18 @@ export function AudioSettingsModal({
       aria-modal="true"
       aria-label="降燥除煩 音效設定"
       data-testid="audio-settings-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050407]/82"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#070504]/80"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative w-full max-w-[540px] max-h-[90dvh] flex flex-col horror-chamber-panel rounded-[4px] border border-[#9c6c30]/45">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-[#8a6554]/30 shrink-0">
+      <div className="medieval-leather-panel relative w-full max-w-[560px] max-h-[90dvh] flex flex-col rounded-[8px] p-3 sm:p-3.5">
+        <BrassCornerClasps size="lg" />
+
+        {/* Leather Header */}
+        <div className="relative z-10 flex items-center justify-between gap-3 px-2.5 pt-1 pb-3 shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-[3px] bg-[#1a0e0b] border border-[#c98236]/45 flex items-center justify-center text-[#e5a446] shrink-0">
+            <div className="medieval-icon-btn w-9 h-9 rounded-[4px] flex items-center justify-center text-[#f1d39b] shrink-0">
               {sfxPercent === 0 && bgmPercent === 0 ? (
                 <VolumeX className="w-4 h-4" />
               ) : (
@@ -77,10 +84,10 @@ export function AudioSettingsModal({
               )}
             </div>
             <div>
-              <h2 className="font-display text-xl font-bold tracking-[0.16em] text-[#f5ebd9]">
+              <h2 className="font-display text-xl font-bold tracking-[0.16em] text-[#f6e8ce]">
                 降燥除煩
               </h2>
-              <p className="text-[11px] text-[#9b8d7e]">
+              <p className="text-[11px] text-[#d1b991]">
                 調節遊戲音效、背景音效與細部聽覺開關
               </p>
             </div>
@@ -90,32 +97,32 @@ export function AudioSettingsModal({
             aria-label="關閉降燥除煩"
             data-testid="close-audio-settings"
             onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center rounded-[3px] bg-[#170f11] hover:bg-[#2a171b] border border-[#8a6554]/35 text-[#d4c4ae] hover:text-white cursor-pointer"
+            className={MEDIEVAL_CLOSE_BTN_CLASS}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+        {/* Parchment Body */}
+        <div className="medieval-parchment-page medieval-scroll relative z-10 flex-1 overflow-y-auto rounded-[4px] p-4 sm:p-5 space-y-5">
           {/* Volume Sliders */}
-          <div className="space-y-4">
-            <div className="p-4 horror-ink-well rounded-[3px] space-y-2.5">
+          <div className="space-y-3.5">
+            <div className="medieval-card-parchment p-4 rounded-[4px] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="slider-sfx-volume"
-                  className="font-display text-sm font-bold tracking-[0.1em] text-[#f2e7d4]"
+                  className="font-display text-sm font-bold tracking-[0.1em] text-[#2b1c10]"
                 >
                   遊戲音效
                 </label>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono-num text-xs text-[#e5a446] min-w-[3.25rem] text-right">
+                  <span className="font-mono-num text-xs font-bold text-[#6e3f19] min-w-[3.25rem] text-right">
                     {sfxPercent}%
                   </span>
                   <button
                     type="button"
                     onClick={onTestSfx}
-                    className="px-2 py-1 text-[11px] text-[#d8c8b2] hover:text-[#fff6e6] bg-[#1e1410] hover:bg-[#312018] border border-[#c98236]/40 rounded-[2px] cursor-pointer"
+                    className="medieval-parchment-btn px-2.5 py-1 text-[11px] font-bold rounded-[3px] cursor-pointer"
                   >
                     試聽
                   </button>
@@ -130,22 +137,22 @@ export function AudioSettingsModal({
                 step={1}
                 value={sfxPercent}
                 onChange={(e) => update({ sfxVolume: Number(e.target.value) / 100 })}
-                className="w-full h-2 accent-[#c98236] cursor-pointer bg-[#2a1f1b] rounded-full"
+                className="medieval-range"
               />
-              <p className="text-[11px] text-[#8f8274]">
+              <p className="text-[11px] text-[#5c4228]">
                 腳步聲、快門、道具互動、鬼魂警報與心跳聲之主音量。
               </p>
             </div>
 
-            <div className="p-4 horror-ink-well rounded-[3px] space-y-2.5">
+            <div className="medieval-card-parchment p-4 rounded-[4px] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="slider-bgm-volume"
-                  className="font-display text-sm font-bold tracking-[0.1em] text-[#f2e7d4]"
+                  className="font-display text-sm font-bold tracking-[0.1em] text-[#2b1c10]"
                 >
                   背景音效
                 </label>
-                <span className="font-mono-num text-xs text-[#e5a446] min-w-[3.25rem] text-right">
+                <span className="font-mono-num text-xs font-bold text-[#6e3f19] min-w-[3.25rem] text-right">
                   {bgmPercent}%
                 </span>
               </div>
@@ -158,20 +165,23 @@ export function AudioSettingsModal({
                 step={1}
                 value={bgmPercent}
                 onChange={(e) => update({ bgmVolume: Number(e.target.value) / 100 })}
-                className="w-full h-2 accent-[#c98236] cursor-pointer bg-[#2a1f1b] rounded-full"
+                className="medieval-range"
               />
-              <p className="text-[11px] text-[#8f8274]">
+              <p className="text-[11px] text-[#5c4228]">
                 異度空間配樂、風聲、木構回響與環境氛圍音量。
               </p>
             </div>
           </div>
 
-          <div className="horror-blood-rule" />
+          <div className="medieval-divider" aria-hidden="true" />
 
           {/* Checkboxes */}
           <div className="space-y-2.5">
-            <div className="font-display text-xs font-bold tracking-[0.16em] text-[#c98236]">
-              聲音細節開關
+            <div className="flex items-center justify-between">
+              <span className="font-display text-xs font-bold tracking-[0.16em] text-[#3e2915]">
+                聲音細節開關
+              </span>
+              <InkCompassRose className="w-7 h-7 opacity-45 pointer-events-none" />
             </div>
             <div className="space-y-2">
               {SOUND_TOGGLES.map((item) => {
@@ -179,10 +189,10 @@ export function AudioSettingsModal({
                 return (
                   <label
                     key={item.key}
-                    className={`flex items-start gap-3 p-3 rounded-[3px] border cursor-pointer transition-colors ${
+                    className={`flex items-start gap-3 p-3 rounded-[4px] border cursor-pointer transition-colors ${
                       checked
-                        ? 'bg-[#19110e] border-[#c98236]/45 text-[#f5ebd9]'
-                        : 'bg-[#0e0a0b] border-[#8a6554]/22 text-[#8f8274]'
+                        ? 'medieval-card-parchment border-[#7b5228] text-[#2b1c10]'
+                        : 'bg-[#d9c192]/45 border-[#9a7648]/40 text-[#6e5438]'
                     }`}
                   >
                     <input
@@ -190,13 +200,13 @@ export function AudioSettingsModal({
                       checked={checked}
                       onChange={(e) => update({ [item.key]: e.target.checked })}
                       data-testid={`toggle-${item.key}`}
-                      className="mt-0.5 w-4 h-4 accent-[#c98236] shrink-0 cursor-pointer"
+                      className="mt-0.5 w-4 h-4 accent-[#7a4211] shrink-0 cursor-pointer"
                     />
                     <div className="space-y-0.5 min-w-0">
-                      <div className="text-xs sm:text-sm font-medium leading-snug">
+                      <div className="text-xs sm:text-sm font-semibold leading-snug">
                         {item.label}
                       </div>
-                      <div className="text-[11px] leading-relaxed text-[#948678]">
+                      <div className="text-[11px] leading-relaxed opacity-85">
                         {item.desc}
                       </div>
                     </div>
@@ -205,25 +215,27 @@ export function AudioSettingsModal({
               })}
             </div>
           </div>
-        </div>
 
-        {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-[#8a6554]/28 flex items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => onChange({ ...DEFAULT_AUDIO_PREFS })}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs text-[#b8a998] hover:text-[#f5ebd9] bg-[#160f11] hover:bg-[#24161a] border border-[#8a6554]/30 rounded-[3px] cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            恢復預設值
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2 font-display text-xs sm:text-sm font-bold tracking-[0.16em] text-[#14100a] bg-[#e5a446] hover:bg-[#f0b459] rounded-[3px] cursor-pointer"
-          >
-            確定
-          </button>
+          {/* Footer inside parchment */}
+          <div className="pt-2 border-t border-[#8b663a]/30 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => onChange({ ...DEFAULT_AUDIO_PREFS })}
+              className="medieval-parchment-btn flex items-center gap-1.5 px-3.5 py-2 text-xs font-display font-bold rounded-[4px] cursor-pointer"
+            >
+              <BrassCornerClasps size="sm" />
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>恢復預設值</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="medieval-leather-btn px-6 py-2 font-display text-xs sm:text-sm font-bold tracking-[0.16em] rounded-[4px] cursor-pointer"
+            >
+              <BrassCornerClasps size="sm" />
+              <span>確定</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
