@@ -1,3 +1,4 @@
+import factoryCollision from './factory_collision.json';
 import type {
   ElevatedDeck,
   InteractableProp,
@@ -8,12 +9,17 @@ import type {
   RampZone,
 } from './types';
 
-export const ARENA_HALF = 120; // 240m x 240m enclosed indoor factory & warehouse
-export const PLAYABLE_HALF = 116.4; // Keeps entities cleanly inside perimeter steel I-beam columns (±117.45)
+export const ARENA_HALF = factoryCollision.playableHalf; // 88m playable half-extent from factory_collision.json
+export const PLAYABLE_HALF = factoryCollision.playableHalf;
 export const VILLAGE_ARENA_HALF = 240; // 480m x 480m expanded 2x ancient Chinese village!
 export const VILLAGE_PLAYABLE_HALF = 236.0;
-export const FLOOR_2_Y = 5.4; // Factory 2nd-floor steel mezzanine & catwalk surface height
+export const FLOOR_2_Y = factoryCollision.floorHeight; // 5.4m Factory 2nd-floor surface height
 export const CEILING_Y = 12.6; // Factory enclosed indoor roof deck
+export const FACTORY_ESCAPE_RIFT = {
+  x: factoryCollision.escapeRift.x,
+  y: factoryCollision.escapeRift.y,
+  z: factoryCollision.escapeRift.z,
+} as const;
 export const VILLAGE_FLOOR_2_Y = 4.8; // Ancient Mansion 2nd floor surface height
 export const VILLAGE_FLOOR_3_Y = 9.6; // Ancient Mansion 3rd floor surface height
 export const VILLAGE_MANSION_ROOF_Y = 14.4; // Ancient Mansion crowning roof eave height
@@ -98,93 +104,62 @@ export interface Point2D {
 }
 
 /**
- * 2nd-floor elevated steel decks & overhead gantry catwalks inside the 240x240m factory.
- * Large central atrium stays open so players can see threats moving overhead or below.
+ * 2nd-floor elevated steel decks & overhead gantry catwalks loaded from factory_collision.json.
  */
-export const ELEVATED_DECKS: ElevatedDeck[] = [
-  // Four spacious corner mezzanine galleries (each 64m x 64m)
-  { id: 'deck_nw', x: -72, z: -72, w: 64, d: 64, y: FLOOR_2_Y, label: '化工監控夾層' },
-  { id: 'deck_ne', x: 72, z: -72, w: 64, d: 64, y: FLOOR_2_Y, label: '北區高架倉儲' },
-  { id: 'deck_se', x: 72, z: 72, w: 64, d: 64, y: FLOOR_2_Y, label: '貨運調度二層' },
-  { id: 'deck_sw', x: -72, z: 72, w: 64, d: 64, y: FLOOR_2_Y, label: '鍋爐檢修平台' },
-  // Four wide gantry catwalk bridges linking the 4 corner galleries into a giant 2F loop
-  { id: 'catwalk_n', x: 0, z: -56, w: 80, d: 10, y: FLOOR_2_Y, label: '北側天橋' },
-  { id: 'catwalk_s', x: 0, z: 56, w: 80, d: 10, y: FLOOR_2_Y, label: '南側天橋' },
-  { id: 'catwalk_w', x: -56, z: 0, w: 10, d: 80, y: FLOOR_2_Y, label: '西側天橋' },
-  { id: 'catwalk_e', x: 56, z: 0, w: 10, d: 80, y: FLOOR_2_Y, label: '東側天橋' },
-  // Central observation command platform suspended at center of the atrium (linked by 2 cross bridges)
-  { id: 'deck_center', x: 0, z: 0, w: 16, d: 16, y: FLOOR_2_Y, label: '中央監控台' },
-  { id: 'bridge_ew_mid', x: 0, z: 0, w: 102, d: 6.5, y: FLOOR_2_Y, label: '中央東西懸橋' },
-];
+export const ELEVATED_DECKS: ElevatedDeck[] = factoryCollision.elevatedDecks.map((deck) => ({
+  id: deck.name,
+  x: (deck.minX + deck.maxX) * 0.5,
+  z: (deck.minZ + deck.maxZ) * 0.5,
+  w: deck.maxX - deck.minX,
+  d: deck.maxZ - deck.minZ,
+  y: deck.y,
+}));
 
 /**
- * 8 wide industrial steel staircases / cargo ramps connecting 1F (y=0) <-> 2F (y=5.4m).
- * Each ramp is 5.8m wide and 16m long for smooth, snag-free panic escapes.
+ * Factory staircases / ramps loaded from factory_collision.json (interpolated along Z using yAtMinZ -> yAtMaxZ).
  */
-export const RAMP_ZONES: RampZone[] = [
-  // Inner atrium stairs leading up to the 4 catwalks
-  { id: 'ramp_n_l', x: -24, z: -43, w: 5.8, d: 16, axis: 'z', dir: -1, yLow: 0, yHigh: FLOOR_2_Y },
-  { id: 'ramp_n_r', x: 24, z: -43, w: 5.8, d: 16, axis: 'z', dir: -1, yLow: 0, yHigh: FLOOR_2_Y },
-  { id: 'ramp_s_l', x: -24, z: 43, w: 5.8, d: 16, axis: 'z', dir: 1, yLow: 0, yHigh: FLOOR_2_Y },
-  { id: 'ramp_s_r', x: 24, z: 43, w: 5.8, d: 16, axis: 'z', dir: 1, yLow: 0, yHigh: FLOOR_2_Y },
-  // Outer warehouse cargo ramps leading up to the 4 corner mezzanine galleries
-  { id: 'ramp_nw', x: -72, z: -32, w: 6.4, d: 16, axis: 'z', dir: -1, yLow: 0, yHigh: FLOOR_2_Y },
-  { id: 'ramp_ne', x: 72, z: -32, w: 6.4, d: 16, axis: 'z', dir: -1, yLow: 0, yHigh: FLOOR_2_Y },
-  { id: 'ramp_se', x: 72, z: 32, w: 6.4, d: 16, axis: 'z', dir: 1, yLow: 0, yHigh: FLOOR_2_Y },
-  { id: 'ramp_sw', x: -72, z: 32, w: 6.4, d: 16, axis: 'z', dir: 1, yLow: 0, yHigh: FLOOR_2_Y },
-];
+export const RAMP_ZONES: RampZone[] = factoryCollision.rampZones.map((r) => ({
+  id: r.name,
+  x: (r.minX + r.maxX) * 0.5,
+  z: (r.minZ + r.maxZ) * 0.5,
+  w: r.maxX - r.minX,
+  d: r.maxZ - r.minZ,
+  axis: r.axis === 'x' ? 'x' : 'z',
+  dir: r.yAtMaxZ >= r.yAtMinZ ? 1 : -1,
+  yLow: Math.min(r.yAtMinZ, r.yAtMaxZ),
+  yHigh: Math.max(r.yAtMinZ, r.yAtMaxZ),
+  minX: r.minX,
+  maxX: r.maxX,
+  minZ: r.minZ,
+  maxZ: r.maxZ,
+  yAtMinZ: r.yAtMinZ,
+  yAtMaxZ: r.yAtMaxZ,
+}));
 
-/** Exact 2F steel mezzanine perimeter guardrails (shared 1:1 between visual rails & 2F collision boxes) */
-export const FACTORY_2F_RAILS: Array<{ x1: number; z1: number; x2: number; z2: number }> = [
-  // NW inner edges (ramp_nw lands at x=-72, z=-40 -> gap [-76.2,-67.8]; catwalk_w at x∈[-61,-51] -> gap [-61.5,-50.5])
-  { x1: -104, z1: -40, x2: -76.2, z2: -40 },
-  { x1: -67.8, z1: -40, x2: -61.5, z2: -40 },
-  { x1: -50.5, z1: -40, x2: -40, z2: -40 },
-  { x1: -40, z1: -104, x2: -40, z2: -61.5 },
-  // NE inner edges (catwalk_e at x∈[51,61] -> gap [50.5,61.5]; ramp_ne -> gap [67.8,76.2])
-  { x1: 40, z1: -40, x2: 50.5, z2: -40 },
-  { x1: 61.5, z1: -40, x2: 67.8, z2: -40 },
-  { x1: 76.2, z1: -40, x2: 104, z2: -40 },
-  { x1: 40, z1: -104, x2: 40, z2: -61.5 },
-  // SW inner edges (ramp_sw -> gap [-76.2,-67.8]; catwalk_w -> gap [-61.5,-50.5])
-  { x1: -104, z1: 40, x2: -76.2, z2: 40 },
-  { x1: -67.8, z1: 40, x2: -61.5, z2: 40 },
-  { x1: -50.5, z1: 40, x2: -40, z2: 40 },
-  { x1: -40, z1: 61.5, x2: -40, z2: 104 },
-  // SE inner edges (catwalk_e -> gap [50.5,61.5]; ramp_se -> gap [67.8,76.2])
-  { x1: 40, z1: 40, x2: 50.5, z2: 40 },
-  { x1: 61.5, z1: 40, x2: 67.8, z2: 40 },
-  { x1: 76.2, z1: 40, x2: 104, z2: 40 },
-  { x1: 40, z1: 61.5, x2: 40, z2: 104 },
-];
+// Factory static obstacles mapped from factory_collision.json
+const FACTORY_STATIC_OBSTACLES: Obstacle[] = factoryCollision.obstacles.map((o, idx) => ({
+  id: `obs_${idx}`,
+  x: o.x,
+  z: o.z,
+  w: o.w,
+  d: o.d,
+  h: o.h,
+  kind: o.kind as ObstacleKind,
+  variant: 0,
+  floor: (o.floor === 1 ? 1 : 0) as 0 | 1,
+}));
 
-/** Exact 1F mezzanine steel support columns (shared 1:1 between visual columns & 1F collision boxes) */
-export const FACTORY_SUPPORT_COLUMNS: Array<{ x: number; z: number }> = (() => {
-  const cols: Array<{ x: number; z: number }> = [];
-  for (const deck of ELEVATED_DECKS) {
-    if (!deck.id.startsWith('deck_')) continue;
-    const minX = deck.x - deck.w * 0.5;
-    const minZ = deck.z - deck.d * 0.5;
-    const colStepX = deck.w > 20 ? 3 : 2;
-    const colStepZ = deck.d > 20 ? 3 : 2;
-    for (let ix = 0; ix < colStepX; ix++) {
-      for (let iz = 0; iz < colStepZ; iz++) {
-        if (ix > 0 && ix < colStepX - 1 && iz > 0 && iz < colStepZ - 1) continue;
-        const sx = Math.round((minX + 1.8 + ((deck.w - 3.6) * ix) / Math.max(1, colStepX - 1)) * 10) / 10;
-        const sz = Math.round((minZ + 1.8 + ((deck.d - 3.6) * iz) / Math.max(1, colStepZ - 1)) * 10) / 10;
-        // Never place a support column inside a ramp mouth or overlapping a main core column
-        const blocksRamp = RAMP_ZONES.some(
-          (r) => Math.abs(sx - r.x) < r.w * 0.5 + 1.8 && Math.abs(sz - r.z) < r.d * 0.5 + 1.8,
-        );
-        if (blocksRamp) continue;
-        cols.push({ x: sx, z: sz });
-      }
-    }
-  }
-  return cols;
-})();
+// 16 starting zones for Factory loaded from factory_collision.json
+export const FACTORY_PLAYER_SPAWN_ZONES: Array<{ x: number; y: number; z: number; floor: 0 | 1; yaw: number }> =
+  factoryCollision.playerSpawns.map((sp) => ({
+    x: sp.x,
+    y: sp.y,
+    z: sp.z,
+    floor: (sp.floor === 1 ? 1 : 0) as 0 | 1,
+    yaw: sp.yaw,
+  }));
 
-// 16 open starting zones in the Central Factory Assembly Hall (1F)
+// 16 starting zones for Ancient Village (kept unchanged)
 export const PLAYER_SPAWN_ZONES: Array<{ x: number; z: number; yaw: number }> = [
   { x: 0, z: 22, yaw: 0 },
   { x: 0, z: -22, yaw: Math.PI },
@@ -204,25 +179,26 @@ export const PLAYER_SPAWN_ZONES: Array<{ x: number; z: number; yaw: number }> = 
   { x: -24, z: -8, yaw: -Math.PI / 2 - 0.2 },
 ];
 
-// Ghost spawn anchors spread across outer factory/warehouse wings (1F & far corners)
-export const GHOST_SPAWN_ANCHORS: Point2D[] = [
-  { x: -96, z: -96 },
-  { x: 96, z: -96 },
-  { x: 96, z: 96 },
-  { x: -96, z: 96 },
-  { x: 0, z: -98 },
-  { x: 0, z: 98 },
-  { x: -98, z: 0 },
-  { x: 98, z: 0 },
-  { x: -84, z: 48 },
-  { x: 84, z: -48 },
-  { x: 48, z: 84 },
-  { x: -48, z: -84 },
-  { x: -102, z: -44 },
-  { x: 102, z: 44 },
-  { x: 44, z: -102 },
-  { x: -44, z: 102 },
-];
+export function getPlayerSpawnZones(
+  mapId: MapId = 'factory',
+): Array<{ x: number; z: number; yaw: number; y?: number }> {
+  return mapId === 'ancient_village' ? PLAYER_SPAWN_ZONES : FACTORY_PLAYER_SPAWN_ZONES;
+}
+
+// Item spawn spots for Factory loaded from factory_collision.json
+export const FACTORY_ITEM_SPOTS: Array<{ x: number; y: number; z: number; floor: 0 | 1 }> =
+  factoryCollision.itemSpots.map((spot) => ({
+    x: spot.x,
+    y: spot.y,
+    z: spot.z,
+    floor: (spot.floor === 1 ? 1 : 0) as 0 | 1,
+  }));
+
+// Ghost spawn anchors for Factory loaded from factory_collision.json
+export const GHOST_SPAWN_ANCHORS: Point2D[] = factoryCollision.ghostSpawns.map((s) => ({
+  x: s.x,
+  z: s.z,
+}));
 
 // Ghost spawn anchors spread across the 2x expanded 480x480m ancient village (plus mid-ring patrols)
 export const VILLAGE_GHOST_SPAWN_ANCHORS: Point2D[] = [
@@ -284,6 +260,24 @@ function getRampProgressAndHeight(
   r: RampZone,
   pad = 0.16,
 ): { inBounds: boolean; t: number; rampY: number } {
+  if (
+    r.axis === 'z' &&
+    r.minX !== undefined &&
+    r.maxX !== undefined &&
+    r.minZ !== undefined &&
+    r.maxZ !== undefined &&
+    r.yAtMinZ !== undefined &&
+    r.yAtMaxZ !== undefined
+  ) {
+    if (x < r.minX - pad || x > r.maxX + pad || z < r.minZ - pad || z > r.maxZ + pad) {
+      return { inBounds: false, t: 0, rampY: r.yLow };
+    }
+    const span = Math.max(1e-6, r.maxZ - r.minZ);
+    const u = Math.max(0, Math.min(1, (z - r.minZ) / span));
+    const rampY = r.yAtMinZ + u * (r.yAtMaxZ - r.yAtMinZ);
+    const t = r.yAtMaxZ >= r.yAtMinZ ? u : 1 - u;
+    return { inBounds: true, t, rampY };
+  }
   if (Math.abs(x - r.x) > r.w * 0.5 + pad || Math.abs(z - r.z) > r.d * 0.5 + pad) {
     return { inBounds: false, t: 0, rampY: r.yLow };
   }
@@ -401,26 +395,36 @@ export function areEntitiesSeparatedVertically(
   return false;
 }
 
-/** Factory 2F catwalk & mezzanine hub graph so AI ghosts traverse elevated decks without walking off ledges */
-const FACTORY_2F_HUBS: Array<{ x: number; z: number; neighbors: number[] }> = [
-  { x: -56, z: -56, neighbors: [1, 15] }, // 0: NW gallery inner hub
-  { x: -40, z: -56, neighbors: [0, 2] },  // 1: catwalk_n west
-  { x: 0, z: -56, neighbors: [1, 3] },    // 2: catwalk_n mid
-  { x: 40, z: -56, neighbors: [2, 4] },   // 3: catwalk_n east
-  { x: 56, z: -56, neighbors: [3, 5] },   // 4: NE gallery inner hub
-  { x: 56, z: -40, neighbors: [4, 6] },   // 5: catwalk_e north
-  { x: 56, z: 0, neighbors: [5, 7, 16] }, // 6: catwalk_e mid
-  { x: 56, z: 40, neighbors: [6, 8] },    // 7: catwalk_e south
-  { x: 56, z: 56, neighbors: [7, 9] },    // 8: SE gallery inner hub
-  { x: 40, z: 56, neighbors: [8, 10] },   // 9: catwalk_s east
-  { x: 0, z: 56, neighbors: [9, 11] },    // 10: catwalk_s mid
-  { x: -40, z: 56, neighbors: [10, 12] }, // 11: catwalk_s west
-  { x: -56, z: 56, neighbors: [11, 13] }, // 12: SW gallery inner hub
-  { x: -56, z: 40, neighbors: [12, 14] }, // 13: catwalk_w south
-  { x: -56, z: 0, neighbors: [13, 15, 16] }, // 14: catwalk_w mid
-  { x: -56, z: -40, neighbors: [14, 0] }, // 15: catwalk_w north
-  { x: 0, z: 0, neighbors: [6, 14] },     // 16: center command deck
-];
+interface FactoryNavGraph {
+  hubs: Array<{ x: number; z: number }>;
+  adj: Array<Array<{ to: number; dist: number }>>;
+}
+
+function buildFactoryNavGraph(raw: { hubs: Array<{ x: number; z: number }>; edges: number[][] }): FactoryNavGraph {
+  const hubs = raw.hubs.map((h) => ({ x: h.x, z: h.z }));
+  const adj: Array<Array<{ to: number; dist: number }>> = Array.from({ length: hubs.length }, () => []);
+  for (let i = 0; i < raw.edges.length; i++) {
+    const edge = raw.edges[i];
+    const u = edge[0];
+    const v = edge[1];
+    if (u < 0 || u >= hubs.length || v < 0 || v >= hubs.length || u === v) continue;
+    const dist = Math.hypot(hubs[v].x - hubs[u].x, hubs[v].z - hubs[u].z);
+    adj[u].push({ to: v, dist });
+    adj[v].push({ to: u, dist });
+  }
+  return { hubs, adj };
+}
+
+/** Factory 1F & 2F navigation graphs built from factory_collision.json nav.floor0 / nav.floor1 */
+const FACTORY_NAV_GRAPHS: Record<0 | 1, FactoryNavGraph> = {
+  0: buildFactoryNavGraph(factoryCollision.nav.floor0),
+  1: buildFactoryNavGraph(factoryCollision.nav.floor1),
+};
+
+const FACTORY_OBSTACLES_BY_FLOOR: Record<0 | 1, Obstacle[]> = {
+  0: FACTORY_STATIC_OBSTACLES.filter((o) => (o.floor ?? 0) === 0),
+  1: FACTORY_STATIC_OBSTACLES.filter((o) => (o.floor ?? 0) === 1),
+};
 
 function isSegmentOverFactory2F(x1: number, z1: number, x2: number, z2: number): boolean {
   const dist = Math.hypot(x2 - x1, z2 - z1);
@@ -434,64 +438,172 @@ function isSegmentOverFactory2F(x1: number, z1: number, x2: number, z2: number):
   return true;
 }
 
-function findNextFactory2FHub(gx: number, gz: number, tx: number, tz: number): Point2D {
-  if (isSegmentOverFactory2F(gx, gz, tx, tz)) {
+function isFactoryNavSegmentClear(
+  floor: 0 | 1,
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+): boolean {
+  if (floor === 1 && !isSegmentOverFactory2F(x1, z1, x2, z2)) {
+    return false;
+  }
+  const obsList = FACTORY_OBSTACLES_BY_FLOOR[floor];
+  for (let i = 0; i < obsList.length; i++) {
+    const obs = obsList[i];
+    // Expand obstacle slightly so wide ghosts don't clip corners when cutting directly
+    const pad = 0.45;
+    const minX = obs.x - obs.w * 0.5 - pad;
+    const maxX = obs.x + obs.w * 0.5 + pad;
+    const minZ = obs.z - obs.d * 0.5 - pad;
+    const maxZ = obs.z + obs.d * 0.5 + pad;
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    let tmin = 0;
+    let tmax = 1;
+    if (Math.abs(dx) < 1e-8) {
+      if (x1 < minX || x1 > maxX) continue;
+    } else {
+      let t1 = (minX - x1) / dx;
+      let t2 = (maxX - x1) / dx;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    if (Math.abs(dz) < 1e-8) {
+      if (z1 < minZ || z1 > maxZ) continue;
+    } else {
+      let t1 = (minZ - z1) / dz;
+      let t2 = (maxZ - z1) / dz;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+    if (tmax >= 0 && tmin <= 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function findNextFactoryNavHub(
+  floor: 0 | 1,
+  gx: number,
+  gz: number,
+  tx: number,
+  tz: number,
+): Point2D {
+  const directDist = Math.hypot(tx - gx, tz - gz);
+  if (directDist <= 2.4 || isFactoryNavSegmentClear(floor, gx, gz, tx, tz)) {
     return { x: tx, z: tz };
   }
-  // Find best start hub (preferring one directly connected over decks) and best end hub
+
+  const graph = FACTORY_NAV_GRAPHS[floor];
+  const { hubs, adj } = graph;
+  const n = hubs.length;
+  if (n === 0) return { x: tx, z: tz };
+
+  // Find best start hub and end hub (preferring unobstructed hubs on the same floor)
   let startIdx = 0;
   let bestStartScore = Infinity;
   let endIdx = 0;
   let bestEndScore = Infinity;
-  for (let i = 0; i < FACTORY_2F_HUBS.length; i++) {
-    const h = FACTORY_2F_HUBS[i];
-    const ds = Math.hypot(h.x - gx, h.z - gz) + (isSegmentOverFactory2F(gx, gz, h.x, h.z) ? 0 : 120);
+  for (let i = 0; i < n; i++) {
+    const h = hubs[i];
+    const dg = Math.hypot(h.x - gx, h.z - gz);
+    const startPenalty = dg < bestStartScore && !isFactoryNavSegmentClear(floor, gx, gz, h.x, h.z) ? 90 : 0;
+    const ds = dg + startPenalty;
     if (ds < bestStartScore) {
       bestStartScore = ds;
       startIdx = i;
     }
-    const de = Math.hypot(h.x - tx, h.z - tz) + (isSegmentOverFactory2F(h.x, h.z, tx, tz) ? 0 : 120);
+    const dt = Math.hypot(h.x - tx, h.z - tz);
+    const endPenalty = dt < bestEndScore && !isFactoryNavSegmentClear(floor, h.x, h.z, tx, tz) ? 90 : 0;
+    const de = dt + endPenalty;
     if (de < bestEndScore) {
       bestEndScore = de;
       endIdx = i;
     }
   }
+
   if (startIdx === endIdx) {
-    const h = FACTORY_2F_HUBS[startIdx];
-    return Math.hypot(h.x - gx, h.z - gz) < 3.0 ? { x: tx, z: tz } : { x: h.x, z: h.z };
+    const h = hubs[startIdx];
+    return Math.hypot(h.x - gx, h.z - gz) < 2.6 ? { x: tx, z: tz } : { x: h.x, z: h.z };
   }
 
-  // Dijkstra across the 17-node 2F graph
-  const n = FACTORY_2F_HUBS.length;
-  const dist = new Array<number>(n).fill(Infinity);
-  const prev = new Array<number>(n).fill(-1);
-  const visited = new Array<boolean>(n).fill(false);
+  // Dijkstra across nav.floor0 / nav.floor1 using a lightweight binary min-heap
+  const dist = new Float64Array(n).fill(Infinity);
+  const prev = new Int32Array(n).fill(-1);
+  const visited = new Uint8Array(n);
   dist[startIdx] = 0;
 
-  for (let iter = 0; iter < n; iter++) {
-    let u = -1;
-    let bestD = Infinity;
-    for (let i = 0; i < n; i++) {
-      if (!visited[i] && dist[i] < bestD) {
-        bestD = dist[i];
-        u = i;
+  const heapNodes: number[] = [startIdx];
+  const heapDists: number[] = [0];
+
+  const heapPush = (node: number, d: number) => {
+    heapNodes.push(node);
+    heapDists.push(d);
+    let idx = heapNodes.length - 1;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (heapDists[parent] <= heapDists[idx]) break;
+      [heapNodes[parent], heapNodes[idx]] = [heapNodes[idx], heapNodes[parent]];
+      [heapDists[parent], heapDists[idx]] = [heapDists[idx], heapDists[parent]];
+      idx = parent;
+    }
+  };
+
+  const heapPop = (): number => {
+    const top = heapNodes[0];
+    const lastNode = heapNodes.pop()!;
+    const lastDist = heapDists.pop()!;
+    if (heapNodes.length > 0) {
+      heapNodes[0] = lastNode;
+      heapDists[0] = lastDist;
+      let idx = 0;
+      const len = heapNodes.length;
+      while (true) {
+        const l = idx * 2 + 1;
+        const r = l + 1;
+        let smallest = idx;
+        if (l < len && heapDists[l] < heapDists[smallest]) smallest = l;
+        if (r < len && heapDists[r] < heapDists[smallest]) smallest = r;
+        if (smallest === idx) break;
+        [heapNodes[idx], heapNodes[smallest]] = [heapNodes[smallest], heapNodes[idx]];
+        [heapDists[idx], heapDists[smallest]] = [heapDists[smallest], heapDists[idx]];
+        idx = smallest;
       }
     }
-    if (u === -1 || u === endIdx) break;
-    visited[u] = true;
-    const hu = FACTORY_2F_HUBS[u];
-    for (const v of hu.neighbors) {
-      if (visited[v]) continue;
-      const hv = FACTORY_2F_HUBS[v];
-      const w = Math.hypot(hv.x - hu.x, hv.z - hu.z);
-      if (dist[u] + w < dist[v]) {
-        dist[v] = dist[u] + w;
-        prev[v] = u;
+    return top;
+  };
+
+  while (heapNodes.length > 0) {
+    const u = heapPop();
+    if (visited[u]) continue;
+    visited[u] = 1;
+    if (u === endIdx) break;
+    const du = dist[u];
+    const edges = adj[u];
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
+      if (visited[e.to]) continue;
+      const nd = du + e.dist;
+      if (nd < dist[e.to]) {
+        dist[e.to] = nd;
+        prev[e.to] = u;
+        heapPush(e.to, nd);
       }
     }
   }
 
-  // Reconstruct path from startIdx -> endIdx
+  if (!visited[endIdx]) {
+    const first = hubs[startIdx];
+    return Math.hypot(first.x - gx, first.z - gz) < 2.6 ? { x: tx, z: tz } : { x: first.x, z: first.z };
+  }
+
+  // Reconstruct shortest path startIdx -> endIdx
   const path: number[] = [];
   let cur = endIdx;
   while (cur !== -1) {
@@ -502,19 +614,27 @@ function findNextFactory2FHub(gx: number, gz: number, tx: number, tz: number): P
   path.reverse();
   if (path.length === 0) return { x: tx, z: tz };
 
-  // Skip first hub if we are already close to it or can cleanly see the second hub over decks
-  if (path.length >= 2) {
-    const h0 = FACTORY_2F_HUBS[path[0]];
-    const h1 = FACTORY_2F_HUBS[path[1]];
-    if (Math.hypot(h0.x - gx, h0.z - gz) < 3.2 || isSegmentOverFactory2F(gx, gz, h1.x, h1.z)) {
-      return { x: h1.x, z: h1.z };
+  // Smooth lookahead: advance past hubs already reached or directly visible without obstacles
+  let pick = 0;
+  const maxLookahead = Math.min(path.length - 1, 3);
+  for (let k = maxLookahead; k >= 1; k--) {
+    const hk = hubs[path[k]];
+    if (isFactoryNavSegmentClear(floor, gx, gz, hk.x, hk.z)) {
+      pick = k;
+      break;
     }
   }
-  const first = FACTORY_2F_HUBS[path[0]];
-  return { x: first.x, z: first.z };
+  if (pick === 0 && path.length >= 2) {
+    const h0 = hubs[path[0]];
+    if (Math.hypot(h0.x - gx, h0.z - gz) < 2.4) {
+      pick = 1;
+    }
+  }
+  const chosen = hubs[path[pick]];
+  return { x: chosen.x, z: chosen.z };
 }
 
-function getRampEndpoints(r: RampZone, margin = 2.4): { lowX: number; lowZ: number; highX: number; highZ: number } {
+function getRampEndpoints(r: RampZone, margin = 2.0): { lowX: number; lowZ: number; highX: number; highZ: number } {
   const halfSpan = (r.axis === 'z' ? r.d : r.w) * 0.5;
   if (r.axis === 'z') {
     return {
@@ -541,7 +661,7 @@ export interface GhostNavWaypoint {
 
 /**
  * Resolve the immediate 2D steering waypoint for an AI ghost chasing/wandering toward (tx, ty, tz).
- * Automatically routes across 1F <-> 2F <-> 3F staircases, Ancient Mansion doorways, and Factory 2F catwalks.
+ * Automatically routes across 1F <-> 2F <-> 3F staircases, Ancient Mansion doorways, and Factory nav graphs.
  */
 export function resolveGhostNavigationWaypoint(
   gx: number,
@@ -566,7 +686,7 @@ export function resolveGhostNavigationWaypoint(
       if (rt.inBounds && Math.abs(ty - rt.rampY) <= 1.2) {
         return { x: tx, z: tz, stayOnFloor: false, onRamp: true };
       }
-      const ep = getRampEndpoints(r, 2.6);
+      const ep = getRampEndpoints(r, mapId === 'factory' ? 2.0 : 2.6);
       const lowFloor = getFloorIndex(r.yLow, mapId);
       const highFloor = getFloorIndex(r.yHigh, mapId);
       if (tFloor >= highFloor || ty > gy + 0.6) {
@@ -611,6 +731,7 @@ export function resolveGhostNavigationWaypoint(
       }
     }
 
+    const rampMargin = mapId === 'factory' ? 2.0 : 2.4;
     let bestRamp: RampZone | null = null;
     let bestCost = Infinity;
     for (let i = 0; i < ramps.length; i++) {
@@ -621,7 +742,7 @@ export function resolveGhostNavigationWaypoint(
         ? rLow === gFloor && rHigh === nextFloor
         : rHigh === gFloor && rLow === nextFloor;
       if (!matches) continue;
-      const ep = getRampEndpoints(r, 2.4);
+      const ep = getRampEndpoints(r, rampMargin);
       const startX = ascending ? ep.lowX : ep.highX;
       const startZ = ascending ? ep.lowZ : ep.highZ;
       const endX = ascending ? ep.highX : ep.lowX;
@@ -634,7 +755,7 @@ export function resolveGhostNavigationWaypoint(
     }
 
     if (bestRamp) {
-      const ep = getRampEndpoints(bestRamp, 2.4);
+      const ep = getRampEndpoints(bestRamp, rampMargin);
       const startX = ascending ? ep.lowX : ep.highX;
       const startZ = ascending ? ep.lowZ : ep.highZ;
       const endX = ascending ? ep.highX : ep.lowX;
@@ -650,20 +771,22 @@ export function resolveGhostNavigationWaypoint(
         return { x: endX, z: endZ, stayOnFloor: false, onRamp: true };
       }
 
-      // If descending from Factory 2F, use the 2F catwalk graph to reach the ramp's top mouth safely
-      if (mapId === 'factory' && gFloor === 1) {
-        const nextHub = findNextFactory2FHub(gx, gz, startX, startZ);
-        return { x: nextHub.x, z: nextHub.z, stayOnFloor: true, onRamp: false };
+      // On Factory, route cleanly along nav.floor0 / nav.floor1 Dijkstra graph to reach the ramp mouth
+      if (mapId === 'factory') {
+        const fl: 0 | 1 = gFloor >= 1 ? 1 : 0;
+        const nextHub = findNextFactoryNavHub(fl, gx, gz, startX, startZ);
+        return { x: nextHub.x, z: nextHub.z, stayOnFloor: fl === 1, onRamp: false };
       }
 
       return { x: startX, z: startZ, stayOnFloor: gFloor > 0, onRamp: false };
     }
   }
 
-  // 3. Same floor on Factory 2F: route across catwalks so ghost stays elevated
-  if (mapId === 'factory' && gFloor === 1) {
-    const nextHub = findNextFactory2FHub(gx, gz, tx, tz);
-    return { x: nextHub.x, z: nextHub.z, stayOnFloor: true, onRamp: false };
+  // 3. Same floor on Factory (both 1F & 2F): route via Dijkstra over nav.floor0 / nav.floor1
+  if (mapId === 'factory') {
+    const fl: 0 | 1 = gFloor >= 1 ? 1 : 0;
+    const nextHub = findNextFactoryNavHub(fl, gx, gz, tx, tz);
+    return { x: nextHub.x, z: nextHub.z, stayOnFloor: fl === 1, onRamp: false };
   }
 
   // 4. Same floor on Ancient Village 2F/3F: stay inside mansion floor decks
@@ -720,265 +843,7 @@ export function generateMapObstacles(seed: number, mapId: MapId = 'factory'): Ob
   if (mapId === 'ancient_village') {
     return generateAncientVillageObstacles(seed);
   }
-  const rng = createRng(seed);
-  const obstacles: Obstacle[] = [];
-  let idx = 0;
-
-  const pushObstacle = (
-    x: number,
-    z: number,
-    w: number,
-    d: number,
-    h: number,
-    kind: ObstacleKind,
-    variant = 0,
-    floor: 0 | 1 = 0,
-  ) => {
-    obstacles.push({ id: `obs_${idx++}`, x, z, w, d, h, kind, variant, floor });
-  };
-
-  // 1. Massive Central Atrium Structural Columns supporting the 2F observation platform
-  const coreCols = [
-    [-10, -10],
-    [10, -10],
-    [10, 10],
-    [-10, 10],
-  ];
-  for (const [cx, cz] of coreCols) {
-    pushObstacle(cx, cz, 2.4, 2.4, CEILING_Y, 'bell_tower_pillar', 0, 0);
-  }
-
-  // 2. Heavy Structural Factory Pillars Grid supporting the 2F Mezzanine Decks
-  const supportCoords = [-92, -52, 52, 92];
-  for (const sx of supportCoords) {
-    for (const sz of supportCoords) {
-      if (Math.hypot(sx, sz) < 34) continue;
-      pushObstacle(sx, sz, 2.2, 2.2, FLOOR_2_Y, 'pillar', 1, 0);
-    }
-  }
-
-  // 2B. Exact 1F Mezzanine Perimeter Steel Support Columns (1:1 matched with visual columns in models.ts!)
-  for (const sc of FACTORY_SUPPORT_COLUMNS) {
-    pushObstacle(sc.x, sc.z, 0.9, 0.9, FLOOR_2_Y - 0.42, 'factory_support', 0, 0);
-  }
-
-  // 2C. Exact 2F Mezzanine Inner Guardrails (1:1 matched with visual yellow guardrails in models.ts!)
-  for (const r of FACTORY_2F_RAILS) {
-    const cx = (r.x1 + r.x2) * 0.5;
-    const cz = (r.z1 + r.z2) * 0.5;
-    const horiz = Math.abs(r.x2 - r.x1) >= Math.abs(r.z2 - r.z1);
-    const w = horiz ? Math.abs(r.x2 - r.x1) : 0.38;
-    const d = horiz ? 0.38 : Math.abs(r.z2 - r.z1);
-    pushObstacle(cx, cz, w, d, 1.05, 'factory_rail', 0, 1);
-  }
-
-  // 3. Four Quadrant Industrial Blast-Gate Frames (matching the 4 barricade interactables)
-  const quadCenters: Point2D[] = [
-    { x: -46, z: -46 },
-    { x: 46, z: -46 },
-    { x: 46, z: 46 },
-    { x: -46, z: 46 },
-  ];
-  for (let q = 0; q < quadCenters.length; q++) {
-    const qc = quadCenters[q];
-    const horiz = q % 2 === 0;
-    if (horiz) {
-      pushObstacle(qc.x - 4.2, qc.z, 2.2, 2.4, FLOOR_2_Y, 'arch_pillar', q, 0);
-      pushObstacle(qc.x + 4.2, qc.z, 2.2, 2.4, FLOOR_2_Y, 'arch_pillar', q, 0);
-    } else {
-      pushObstacle(qc.x, qc.z - 4.2, 2.4, 2.2, FLOOR_2_Y, 'arch_pillar', q, 0);
-      pushObstacle(qc.x, qc.z + 4.2, 2.4, 2.2, FLOOR_2_Y, 'arch_pillar', q, 0);
-    }
-  }
-
-  // 4. Structured Warehouse Cargo Aisles in NE & SE wings (dramatic shelving rows!)
-  const warehouseRowsZ = [-96, -84, -72, -60];
-  for (let i = 0; i < warehouseRowsZ.length; i++) {
-    const rz = warehouseRowsZ[i];
-    if (Math.abs(rz - -72) < 4) continue;
-    pushObstacle(68, rz, 20, 2.4, 4.4, 'crates', i % 4, 0);
-    pushObstacle(98, rz, 18, 2.4, 4.4, 'crates', (i + 2) % 4, 0);
-  }
-  const dockRowsX = [60, 74, 88, 102];
-  for (let i = 0; i < dockRowsX.length; i++) {
-    const rx = dockRowsX[i];
-    pushObstacle(rx, 68, 2.4, 18, 4.2, 'crates', i % 4, 0);
-    pushObstacle(rx, 96, 2.4, 16, 4.0, 'ruin_wall', (i + 1) % 4, 0);
-  }
-
-  // 5. Chaotic Factory Assembly Walls & Pipe Blocks in NW & SW wings
-  const factoryWalls: Array<[number, number, number, number, number, ObstacleKind]> = [
-    [-86, -86, 18, 2.0, 4.2, 'ruin_wall'],
-    [-64, -74, 2.2, 16, 4.6, 'ruin_wall'],
-    [-96, -60, 16, 2.2, 4.0, 'shrine'],
-    [-62, 68, 2.0, 18, 4.4, 'ruin_wall'],
-    [-88, 76, 18, 2.4, 4.6, 'well'],
-    [-102, 92, 14, 2.4, 4.2, 'ruin_wall'],
-    [-68, 98, 20, 2.2, 3.8, 'hedge'],
-  ];
-  factoryWalls.forEach(([x, z, w, d, h, kind], i) => {
-    pushObstacle(x, z, w, d, h, kind, i % 4, 0);
-  });
-
-  // Helper checking ramp clearance so stairs are NEVER blocked
-  const overlapsAnyRamp = (x: number, z: number, w: number, d: number, pad = 2.8) => {
-    for (const r of RAMP_ZONES) {
-      if (aabbOverlap(x, z, w, d, r.x, r.z, r.w, r.d, pad)) return true;
-    }
-    return false;
-  };
-
-  // 6. Dense Procedural 1F Chaos Obstacles (wrecked machinery, collapsed walls, crates, barrels, debris)
-  const canPlace1F = (x: number, z: number, w: number, d: number): boolean => {
-    const marginFromBoundary = 5.0;
-    if (
-      Math.abs(x) + w * 0.5 > PLAYABLE_HALF - marginFromBoundary ||
-      Math.abs(z) + d * 0.5 > PLAYABLE_HALF - marginFromBoundary
-    ) {
-      return false;
-    }
-    // Keep central atrium spawn area walkable
-    if (Math.abs(x) < 15 && Math.abs(z) < 15) return false;
-
-    for (const sp of PLAYER_SPAWN_ZONES) {
-      if (Math.hypot(x - sp.x, z - sp.z) < Math.max(w, d) * 0.5 + 5.0) return false;
-    }
-    for (const gp of GHOST_SPAWN_ANCHORS) {
-      if (Math.hypot(x - gp.x, z - gp.z) < Math.max(w, d) * 0.5 + 4.2) return false;
-    }
-    if (overlapsAnyRamp(x, z, w, d, 3.4)) return false;
-
-    // Keep interactable prop zones clear
-    const propZones: Point2D[] = [
-      { x: -28, z: -28 },
-      { x: 28, z: -28 },
-      { x: 28, z: 28 },
-      { x: -28, z: 28 },
-      { x: -34, z: 4 },
-      { x: 34, z: -4 },
-      { x: 4, z: 34 },
-      { x: -4, z: -34 },
-      { x: -46, z: -46 },
-      { x: 46, z: -46 },
-      { x: 46, z: 46 },
-      { x: -46, z: 46 },
-    ];
-    for (const pz of propZones) {
-      if (Math.hypot(x - pz.x, z - pz.z) < Math.max(w, d) * 0.5 + 4.0) return false;
-    }
-
-    // Tighter, more chaotic factory corridors (min 3.3m clearance for players & ghosts)
-    for (const existing of obstacles) {
-      if ((existing.floor ?? 0) !== 0) continue;
-      if (aabbOverlap(x, z, w, d, existing.x, existing.z, existing.w, existing.d, 3.3)) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  let attempts = 0;
-  let placed1F = 0;
-  const target1F = 115;
-  while (placed1F < target1F && attempts < 2800) {
-    attempts++;
-    const x = (rng() * 2 - 1) * (PLAYABLE_HALF - 7);
-    const z = (rng() * 2 - 1) * (PLAYABLE_HALF - 7);
-    const roll = rng();
-
-    let kind: ObstacleKind;
-    let w: number;
-    let d: number;
-    let h: number;
-
-    if (roll < 0.28) {
-      kind = 'ruin_wall';
-      const horizontal = rng() < 0.5;
-      const len = 5.5 + rng() * 9.0;
-      w = horizontal ? len : 1.7;
-      d = horizontal ? 1.7 : len;
-      h = 3.2 + rng() * 1.8;
-    } else if (roll < 0.56) {
-      kind = 'crates';
-      w = 3.0 + rng() * 3.4;
-      d = 2.6 + rng() * 2.8;
-      h = 2.4 + rng() * 1.8;
-    } else if (roll < 0.70) {
-      kind = 'hedge'; // repurposed visually as twisted steel rubble / ruined tarp racks
-      const horizontal = rng() < 0.5;
-      const len = 5.0 + rng() * 6.5;
-      w = horizontal ? len : 2.1;
-      d = horizontal ? 2.1 : len;
-      h = 2.6 + rng() * 1.0;
-    } else if (roll < 0.82) {
-      kind = 'gravestone_cluster'; // repurposed as toppled industrial drums & debris piles
-      w = 3.6 + rng() * 1.8;
-      d = 3.0 + rng() * 1.6;
-      h = 2.0 + rng() * 0.9;
-    } else if (roll < 0.91) {
-      kind = 'well'; // repurposed as rusted chemical vats / silos
-      w = 3.2;
-      d = 3.2;
-      h = 3.8 + rng() * 1.2;
-    } else {
-      kind = 'statue'; // repurposed as abandoned forklift / broken boiler machinery
-      w = 2.8;
-      d = 3.4;
-      h = 3.6 + rng() * 1.0;
-    }
-
-    const rx = Math.round(x * 10) / 10;
-    const rz = Math.round(z * 10) / 10;
-    const rw = Math.round(w * 10) / 10;
-    const rd = Math.round(d * 10) / 10;
-    const rh = Math.round(h * 10) / 10;
-
-    if (canPlace1F(rx, rz, rw, rd)) {
-      pushObstacle(rx, rz, rw, rd, rh, kind, Math.floor(rng() * 4), 0);
-      placed1F++;
-    }
-  }
-
-  // 7. 2nd-Floor Mezzanine Obstacles (placed on the 4 large corner galleries — control rooms, upper crates, broken shelves)
-  const cornerDecks = ELEVATED_DECKS.slice(0, 4);
-  for (const dk of cornerDecks) {
-    let placed2F = 0;
-    let tries2F = 0;
-    while (placed2F < 11 && tries2F < 260) {
-      tries2F++;
-      const x = dk.x + (rng() * 2 - 1) * (dk.w * 0.5 - 6);
-      const z = dk.z + (rng() * 2 - 1) * (dk.d * 0.5 - 6);
-      const horiz = rng() < 0.5;
-      const isCrate = rng() < 0.55;
-      const w = isCrate ? 3.2 + rng() * 2.8 : horiz ? 6.0 + rng() * 5.0 : 1.5;
-      const d = isCrate ? 2.6 + rng() * 2.2 : horiz ? 1.5 : 6.0 + rng() * 5.0;
-      const h = isCrate ? 2.4 + rng() * 1.2 : 3.4 + rng() * 1.1;
-
-      if (overlapsAnyRamp(x, z, w, d, 4.2)) continue;
-      let blocked = false;
-      for (const existing of obstacles) {
-        if ((existing.floor ?? 0) !== 1) continue;
-        if (aabbOverlap(x, z, w, d, existing.x, existing.z, existing.w, existing.d, 3.6)) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) continue;
-      pushObstacle(
-        Math.round(x * 10) / 10,
-        Math.round(z * 10) / 10,
-        Math.round(w * 10) / 10,
-        Math.round(d * 10) / 10,
-        Math.round(h * 10) / 10,
-        isCrate ? 'crates' : 'ruin_wall',
-        Math.floor(rng() * 4),
-        1,
-      );
-      placed2F++;
-    }
-  }
-
-  return obstacles;
+  return FACTORY_STATIC_OBSTACLES.map((obs) => ({ ...obs }));
 }
 
 /**
@@ -1428,40 +1293,25 @@ export function generateMapInteractables(_seed: number, mapId: MapId = 'factory'
     return props;
   }
 
-  // Factory map default: 4 blast shutters, 4 oil braziers, 4 alarm gongs
-
-  // 1. 4 Heavy Steel Blast-Gate Barricades matching quadrant arch frames
-  const quadCenters: Point2D[] = [
-    { x: -46, z: -46 },
-    { x: 46, z: -46 },
-    { x: 46, z: 46 },
-    { x: -46, z: 46 },
-  ];
-  quadCenters.forEach((qc, q) => {
-    const horiz = q % 2 === 0;
+  // Factory interactables loaded from factory_collision.json (barricades, braziers, wardGongs)
+  factoryCollision.barricades.forEach((b) => {
+    const horiz = b.w >= b.d;
     props.push({
       id: `prop_${idx++}`,
       kind: 'barricade',
-      x: qc.x,
-      z: qc.z,
-      w: horiz ? 6.2 : 1.4,
-      d: horiz ? 1.4 : 6.2,
+      x: b.x,
+      z: b.z,
+      w: b.w,
+      d: b.d,
       yaw: horiz ? 0 : Math.PI / 2,
       activeTimer: 0,
       cooldownTimer: 0,
       stunCharges: 0,
-      floor: 0,
+      floor: (b.floor === 1 ? 1 : 0) as 0 | 1,
     });
   });
 
-  // 2. 4 Fuel-Oil Burn Drums (press F to erupt searing flame)
-  const braziers: Point2D[] = [
-    { x: -28, z: -28 },
-    { x: 28, z: -28 },
-    { x: 28, z: 28 },
-    { x: -28, z: 28 },
-  ];
-  braziers.forEach((b, i) => {
+  factoryCollision.braziers.forEach((b, i) => {
     props.push({
       id: `prop_${idx++}`,
       kind: 'brazier',
@@ -1473,18 +1323,11 @@ export function generateMapInteractables(_seed: number, mapId: MapId = 'factory'
       activeTimer: 0,
       cooldownTimer: 0,
       stunCharges: 0,
-      floor: 0,
+      floor: (b.floor === 1 ? 1 : 0) as 0 | 1,
     });
   });
 
-  // 3. 4 Industrial Emergency Bronze Gongs (press F to shockwave-stun & slow nearby ghosts)
-  const gongs: Array<{ x: number; z: number; yaw: number }> = [
-    { x: -34, z: 4, yaw: Math.PI / 2 },
-    { x: 34, z: -4, yaw: -Math.PI / 2 },
-    { x: 4, z: 34, yaw: 0 },
-    { x: -4, z: -34, yaw: Math.PI },
-  ];
-  gongs.forEach((g) => {
+  factoryCollision.wardGongs.forEach((g, i) => {
     props.push({
       id: `prop_${idx++}`,
       kind: 'ward_gong',
@@ -1492,11 +1335,11 @@ export function generateMapInteractables(_seed: number, mapId: MapId = 'factory'
       z: g.z,
       w: 1.6,
       d: 1.2,
-      yaw: g.yaw,
+      yaw: (i * Math.PI) / 2,
       activeTimer: 0,
       cooldownTimer: 0,
       stunCharges: 0,
-      floor: 0,
+      floor: (g.floor === 1 ? 1 : 0) as 0 | 1,
     });
   });
 
@@ -1789,7 +1632,7 @@ export function hasLineOfSight(
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
     // Waist-high guardrails do not block visual line-of-sight
-    if (obs.h <= 1.4 || obs.kind === 'factory_rail') continue;
+    if (obs.h <= 1.4 || obs.kind === 'factory_rail' || obs.kind === 'rail') continue;
     const obsFloor = obs.floor ?? 0;
     const tallFactoryCol =
       mapId === 'factory' && obsFloor === 0 && floor === 1 && obs.h > FLOOR_2_Y + 0.8;
@@ -1816,14 +1659,14 @@ interface ReachabilityGrid {
  * Guarantees every point marked visited is physically reachable on foot by a normal human player (never on a roof or sealed behind obstacles).
  */
 function computeReachableFloorGrid(obstacles: Obstacle[], mapId: MapId): ReachabilityGrid {
-  const cellSize = 4.0;
+  const cellSize = mapId === 'factory' ? 2.0 : 4.0;
   const playableHalf = getPlayableHalf(mapId);
   const halfExtent = Math.ceil(playableHalf / cellSize) * cellSize;
   const cols = Math.round((halfExtent * 2) / cellSize) + 1;
   const floors = mapId === 'ancient_village' ? 3 : 2;
   const layerSize = cols * cols;
   const visited = new Uint8Array(floors * layerSize);
-  const walkRadius = PLAYER_RADIUS + 0.2;
+  const walkRadius = mapId === 'factory' ? PLAYER_RADIUS + 0.05 : PLAYER_RADIUS + 0.2;
 
   const toGrid = (v: number) => Math.max(0, Math.min(cols - 1, Math.round((v + halfExtent) / cellSize)));
   const toWorld = (i: number) => i * cellSize - halfExtent;
@@ -1855,13 +1698,13 @@ function computeReachableFloorGrid(obstacles: Obstacle[], mapId: MapId): Reachab
     queue.push(id);
   };
 
-  const spawn = PLAYER_SPAWN_ZONES[0];
+  const spawn = getPlayerSpawnZones(mapId)[0];
   enqueue(0, toGrid(spawn.x), toGrid(spawn.z));
 
   // Precompute ramp portal connections between floors
   const ramps = mapId === 'ancient_village' ? VILLAGE_RAMP_ZONES : RAMP_ZONES;
   const rampPortals = ramps.map((r) => {
-    const ep = getRampEndpoints(r, 2.2);
+    const ep = getRampEndpoints(r, mapId === 'factory' ? 2.0 : 2.2);
     return {
       lowFloor: getFloorIndex(r.yLow, mapId),
       highFloor: getFloorIndex(r.yHigh, mapId),
@@ -1999,7 +1842,8 @@ export function isBreachLocationReachable(
   }
 
   // Generous clearance from all obstacles on this floor (and pitched-roof overhangs in ancient_village)
-  if (!isPositionClear(x, z, 1.5, obstacles, expectedY, mapId)) return false;
+  const clearanceRadius = mapId === 'factory' ? 0.55 : 1.5;
+  if (!isPositionClear(x, z, clearanceRadius, obstacles, expectedY, mapId)) return false;
   if (mapId === 'ancient_village' && floor === 0) {
     for (let i = 0; i < obstacles.length; i++) {
       const obs = obstacles[i];
@@ -2036,9 +1880,10 @@ export function generateMaliceBreaches(
   const total = Math.max(3, count);
   const breaches: MaliceBreach[] = [];
   const reachGrid = computeReachableFloorGrid(obstacles, mapId);
+  const spawnList = getPlayerSpawnZones(mapId);
   const avoid: Array<{ x: number; z: number; minDist: number }> = [
     { x: 0, z: 0, minDist: 22 }, // Keep central plaza escape rift clean
-    ...PLAYER_SPAWN_ZONES.slice(0, 4).map((s) => ({ x: s.x, z: s.z, minDist: 16 })),
+    ...spawnList.slice(0, 4).map((s) => ({ x: s.x, z: s.z, minDist: 16 })),
   ];
 
   // Curated elevated candidate spots (strictly on walkable 2F/3F floor decks, NEVER on roofs!)
@@ -2049,14 +1894,12 @@ export function generateMaliceBreaches(
           { x: 0, y: VILLAGE_FLOOR_3_Y, z: -56.0, floor: 2 },
           { x: -13.5, y: VILLAGE_FLOOR_3_Y, z: -43.5, floor: 2 },
         ]
-      : [
-          { x: -72, y: FLOOR_2_Y, z: -72, floor: 1 },
-          { x: 72, y: FLOOR_2_Y, z: -72, floor: 1 },
-          { x: 72, y: FLOOR_2_Y, z: 72, floor: 1 },
-          { x: -72, y: FLOOR_2_Y, z: 72, floor: 1 },
-          { x: -56, y: FLOOR_2_Y, z: -56, floor: 1 },
-          { x: 56, y: FLOOR_2_Y, z: 56, floor: 1 },
-        ];
+      : factoryCollision.breachElevated.map((b) => ({
+          x: b.x,
+          y: b.y,
+          z: b.z,
+          floor: (b.floor === 1 ? 1 : 0) as 0 | 1 | 2,
+        }));
 
   // Shuffle elevated pool deterministically
   for (let i = elevatedPool.length - 1; i > 0; i--) {
@@ -2068,6 +1911,7 @@ export function generateMaliceBreaches(
   // Place 1-2 breaches on elevated walkable floors (when count >= 3) so players explore multi-level architecture
   const elevatedQuota = Math.min(elevatedPool.length, total >= 5 ? 2 : 1);
   let placedElevated = 0;
+  const usedElevated = new Set<number>();
 
   for (let i = 0; i < elevatedPool.length && placedElevated < elevatedQuota && breaches.length < total; i++) {
     const cand = elevatedPool[i];
@@ -2088,7 +1932,60 @@ export function generateMaliceBreaches(
       fragmentIndex: breaches.length,
     });
     avoid.push({ x: cand.x, z: cand.z, minDist: minSpacing * 0.75 });
+    usedElevated.add(i);
     placedElevated++;
+  }
+
+  // For Factory, fill remaining breaches from factory_collision.json breachGround (and leftover breachElevated if needed)
+  if (mapId === 'factory') {
+    const groundPool = factoryCollision.breachGround.map((b) => ({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      floor: (b.floor === 1 ? 1 : 0) as 0 | 1 | 2,
+    }));
+    for (let i = groundPool.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [groundPool[i], groundPool[j]] = [groundPool[j], groundPool[i]];
+    }
+    for (const cand of groundPool) {
+      if (breaches.length >= total) break;
+      if (!isBreachLocationReachable(cand.x, cand.y, cand.z, cand.floor, obstacles, mapId, reachGrid)) {
+        continue;
+      }
+      breaches.push({
+        id: `breach_${breaches.length}`,
+        x: cand.x,
+        y: cand.y,
+        z: cand.z,
+        floor: cand.floor,
+        sealed: false,
+        sealedBy: null,
+        sealedByName: null,
+        fragmentIndex: breaches.length,
+      });
+      avoid.push({ x: cand.x, z: cand.z, minDist: minSpacing * 0.75 });
+    }
+    // If more breaches are requested than breachGround + initial elevatedQuota, use remaining elevated spots
+    for (let i = 0; i < elevatedPool.length && breaches.length < total; i++) {
+      if (usedElevated.has(i)) continue;
+      const cand = elevatedPool[i];
+      if (!isBreachLocationReachable(cand.x, cand.y, cand.z, cand.floor, obstacles, mapId, reachGrid)) {
+        continue;
+      }
+      breaches.push({
+        id: `breach_${breaches.length}`,
+        x: cand.x,
+        y: cand.y,
+        z: cand.z,
+        floor: cand.floor,
+        sealed: false,
+        sealedBy: null,
+        sealedByName: null,
+        fragmentIndex: breaches.length,
+      });
+      avoid.push({ x: cand.x, z: cand.z, minDist: minSpacing * 0.75 });
+    }
   }
 
   // Place remaining breaches randomly across strictly reachable 1F coordinates (excluding ramps & overhead roof overhangs)
@@ -2114,7 +2011,7 @@ export function generateMaliceBreaches(
         break;
       }
     }
-    const finalPos = chosen ?? { x: 0, z: 22 };
+    const finalPos = chosen ?? { x: spawnList[0].x, z: spawnList[0].z };
     breaches.push({
       id: `breach_${breaches.length}`,
       x: finalPos.x,

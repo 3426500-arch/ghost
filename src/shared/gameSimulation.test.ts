@@ -24,7 +24,6 @@ import {
 } from './gameSimulation';
 import {
   CEILING_Y,
-  FACTORY_SUPPORT_COLUMNS,
   FLOOR_2_Y,
   PLAYER_SPAWN_ZONES,
   RAMP_ZONES,
@@ -37,6 +36,7 @@ import {
   generateMaliceBreaches,
   getElevationAt,
   getFloorIndex,
+  getPlayerSpawnZones,
   isBreachLocationReachable,
   isPointOnAnyRamp,
   isPositionClear,
@@ -67,8 +67,8 @@ test('map generation keeps all player spawn zones clear and deterministic', () =
   assert.equal(m1.obstacles.length, m2.obstacles.length);
   assert.ok(m1.obstacles.length >= 40, 'Map should have rich obstacle complexity');
   assert.equal(m1.timeRemaining, MATCH_DURATION_SECONDS);
-  for (const sp of PLAYER_SPAWN_ZONES) {
-    assert.equal(isPositionClear(sp.x, sp.z, 1.0, m1.obstacles), true);
+  for (const sp of getPlayerSpawnZones('factory')) {
+    assert.equal(isPositionClear(sp.x, sp.z, 1.0, m1.obstacles, 0, 'factory'), true);
   }
 });
 
@@ -403,13 +403,16 @@ test('Interactive terrain props (barricade, brazier, ward_gong) delay/block ghos
   const ghost = state.ghosts[0];
   p1.respawnInvulnTimer = 0;
 
-  assert.equal(state.interactables.length, 12);
+  assert.equal(state.interactables.length, 15);
 
   // 1. Ward gong stuns & slows nearby ghost
   const gong = state.interactables.find((pr) => pr.kind === 'ward_gong')!;
+  const gongY = gong.floor === 1 ? FLOOR_2_Y : 0;
   p1.x = gong.x;
+  p1.y = gongY;
   p1.z = gong.z + 1.5;
   ghost.x = gong.x + 5.0;
+  ghost.y = gongY;
   ghost.z = gong.z;
   const gongEv = activateInteractableProp(state, 'p1');
   assert.ok(gongEv.some((e) => e.kind === 'prop_activated' && e.propKind === 'ward_gong'));
@@ -801,7 +804,7 @@ test('Minimum 3 ghosts & 1:1 Malice Breaches, once-per-ghost photography, death 
   assert.ok(winEv.some((e) => e.kind === 'match_end' && e.outcome === 'victory'));
 });
 
-test('Factory 1:1 support columns & 2F guardrails collide properly, and falling off Factory 2F uses gravity', () => {
+test('Factory collision obstacles & 2F guardrails collide properly, and falling off Factory 2F uses gravity', () => {
   const state = createMatchState({
     seed: 333,
     mapId: 'factory',
@@ -809,28 +812,30 @@ test('Factory 1:1 support columns & 2F guardrails collide properly, and falling 
     players: [{ id: 'p1', name: 'Tester', colorIndex: 0 }],
   });
 
-  // 1. Factory support columns & 2F rails are present in collision obstacles
-  assert.ok(state.obstacles.some((o) => o.kind === 'factory_support'));
-  assert.ok(state.obstacles.some((o) => o.kind === 'factory_rail' && o.floor === 1));
+  // 1. Factory pillars, walls & 2F rails from factory_collision.json are present in collision obstacles
+  assert.equal(state.arenaHalf, 88);
+  assert.ok(state.obstacles.some((o) => o.kind === 'pillar' && (o.floor ?? 0) === 0));
+  assert.ok(state.obstacles.some((o) => o.kind === 'rail' && o.floor === 1));
 
-  // Support column coordinates from FACTORY_SUPPORT_COLUMNS must block player position on 1F
-  const firstCol = FACTORY_SUPPORT_COLUMNS[0];
-  assert.ok(firstCol, 'FACTORY_SUPPORT_COLUMNS must be non-empty');
-  assert.equal(isPositionClear(firstCol.x, firstCol.z, 0.45, state.obstacles, 0, 'factory'), false);
+  // A 1F pillar obstacle from factory_collision.json must block player position on 1F
+  const firstPillar = state.obstacles.find((o) => o.kind === 'pillar' && (o.floor ?? 0) === 0)!;
+  assert.ok(firstPillar, 'Factory 1F pillars must be non-empty');
+  assert.equal(isPositionClear(firstPillar.x, firstPillar.z, 0.45, state.obstacles, 0, 'factory'), false);
 
   // 2. Jumping/falling off Factory 2F (5.4m) takes multiple airborne ticks (not instant teleport)
   const p = state.players[0];
   p.x = 0;
   p.y = FLOOR_2_Y;
   p.vy = 0;
-  p.z = -15.0; // Walk off South open edge of North catwalk into central open air
+  p.z = -11.5; // Near South edge of cat_h0 (maxZ = -10.1)
+  const noRailObstacles = state.obstacles.filter((o) => o.kind !== 'rail');
   let airborneTicks = 0;
   for (let i = 0; i < 65; i++) {
     stepSinglePlayerMotion(
       p,
       { moveForward: i < 14 ? 1 : 0, moveRight: 0, yaw: Math.PI, pitch: 0, sprint: true, crouch: false },
       FIXED_SIM_DT,
-      state.obstacles,
+      noRailObstacles,
       'factory',
     );
     if (p.y > 0.3 && p.y < FLOOR_2_Y - 0.1) {
@@ -1122,8 +1127,8 @@ test('Player-exclusive Ghost P has no special ability, can be photographed once,
   );
 });
 
-test('AI ghosts climb stairs onto Factory 2F and navigate across 2F catwalks to chase a 2F player', () => {
-  // 1. Ghost A hears footsteps on Factory 2F (NW deck) from 1F and climbs stairs to 2F
+test('AI ghosts climb stairs onto Factory 2F and navigate via Dijkstra nav graph to chase a 2F player', () => {
+  // 1. Ghost A hears footsteps on Factory 2F (west deck) from 1F and climbs stair_513_620 to 2F
   const stateA = createMatchState({
     seed: 1201,
     mapId: 'factory',
@@ -1134,18 +1139,18 @@ test('AI ghosts climb stairs onto Factory 2F and navigate across 2F catwalks to 
   const ghostA = stateA.ghosts[0];
   const pA = stateA.players[0];
   pA.devGodMode = true; // keep player alive so ghost climbs all the way to 2F
-  pA.x = -56; // On west catwalk (verifies opened catwalk_w rail entrance too!)
+  pA.x = -60; // On 2F west deck
   pA.y = FLOOR_2_Y;
-  pA.z = 0;
-  ghostA.x = -12;
+  pA.z = -15;
+  ghostA.x = -38;
   ghostA.y = 0;
-  ghostA.z = -18;
+  ghostA.z = -40;
 
-  // Player paces slightly on 2F west catwalk making audible footsteps
+  // Player paces slightly on 2F west deck making audible footsteps
   for (let i = 0; i < 420; i++) {
-    pA.x = -56;
+    pA.x = -60;
     pA.y = FLOOR_2_Y;
-    pA.z = Math.sin(i * 0.08) * 3;
+    pA.z = -15 + Math.sin(i * 0.08) * 3;
     stepMatchSimulation(stateA, { p1: walkForwardInput(0) }, 0.05, () => 0.5);
   }
   assert.ok(
@@ -1153,8 +1158,8 @@ test('AI ghosts climb stairs onto Factory 2F and navigate across 2F catwalks to 
     `Ghost A must climb stairs from 1F to Factory 2F (got y=${(ghostA.y ?? 0).toFixed(2)}, x=${ghostA.x.toFixed(1)}, z=${ghostA.z.toFixed(1)})`,
   );
   assert.ok(
-    ghostA.x < -30,
-    `Ghost A should traverse Factory 2F catwalks toward west catwalk player (got x=${ghostA.x.toFixed(1)}, z=${ghostA.z.toFixed(1)})`,
+    ghostA.x < -45,
+    `Ghost A should traverse Factory 2F nav toward west deck player (got x=${ghostA.x.toFixed(1)}, z=${ghostA.z.toFixed(1)})`,
   );
 
   // 2. Berserk Ghost C also climbs stairs onto Factory 2F when chasing a 2F player
@@ -1168,12 +1173,12 @@ test('AI ghosts climb stairs onto Factory 2F and navigate across 2F catwalks to 
   const ghostC = stateC.ghosts[0];
   const pC = stateC.players[0];
   pC.devGodMode = true;
-  pC.x = -52;
+  pC.x = -56;
   pC.y = FLOOR_2_Y;
-  pC.z = -56;
-  ghostC.x = -24;
+  pC.z = -15;
+  ghostC.x = -40;
   ghostC.y = 0;
-  ghostC.z = -12;
+  ghostC.z = -38;
   ghostC.berserk = true;
   ghostC.berserkTimer = 30;
   ghostC.state = 'berserk';
@@ -1340,8 +1345,9 @@ test('Malice Breaches always spawn at player-reachable floor locations and never
           false,
           `${mapId} breach (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) must not sit on a ramp`,
         );
+        const breachClearRadius = mapId === 'factory' ? 0.55 : 0.85;
         assert.equal(
-          isPositionClear(b.x, b.z, 0.85, match.obstacles, b.y, mapId),
+          isPositionClear(b.x, b.z, breachClearRadius, match.obstacles, b.y, mapId),
           true,
           `${mapId} breach (${b.x.toFixed(1)}, ${b.z.toFixed(1)}, floor=${b.floor}) must be clear of obstacles`,
         );

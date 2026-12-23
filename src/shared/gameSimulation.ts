@@ -1,7 +1,8 @@
 import {
+  FACTORY_ESCAPE_RIFT,
+  FACTORY_ITEM_SPOTS,
   GHOST_RADIUS,
   PLAYER_RADIUS,
-  PLAYER_SPAWN_ZONES,
   VILLAGE_FLOOR_2_Y,
   VILLAGE_FLOOR_3_Y,
   areEntitiesSeparatedVertically,
@@ -16,6 +17,7 @@ import {
   getFloorIndex,
   getFloorSurfaceY,
   getGhostSpawnAnchors,
+  getPlayerSpawnZones,
   hasLineOfSight,
   isPointOnAnyRamp,
   pickRandomNavigablePoint,
@@ -203,14 +205,15 @@ export function createMatchState(params: {
   const obstacles = generateMapObstacles(params.seed, mapId);
   const interactables = generateMapInteractables(params.seed, mapId);
 
+  const spawnZones = getPlayerSpawnZones(mapId);
   const players: PlayerState[] = params.players.map((p, idx) => {
-    const spawn = PLAYER_SPAWN_ZONES[idx % PLAYER_SPAWN_ZONES.length];
+    const spawn = spawnZones[idx % spawnZones.length];
     return {
       id: p.id,
       name: p.name,
       colorIndex: p.colorIndex,
       x: spawn.x,
-      y: 0,
+      y: spawn.y ?? 0,
       vy: 0,
       z: spawn.z,
       yaw: spawn.yaw,
@@ -383,24 +386,50 @@ export function createMatchState(params: {
     }
   }
 
-  const totalGroundItems = mapId === 'ancient_village' ? 42 : 32;
-  const minSpacing = mapId === 'ancient_village' ? 18.0 : 12.0;
-  for (let i = 0; i < totalGroundItems; i++) {
-    const pos = findRandomClearPoint(obstacles, rng, 0.7, itemAvoid, mapId);
-    itemAvoid.push({ x: pos.x, z: pos.z, minDist: minSpacing });
-    items.push({
-      id: `item_${itemIdx++}`,
-      type: ITEM_POOL[i % ITEM_POOL.length],
-      x: pos.x,
-      y: 0,
-      z: pos.z,
-      active: true,
-      respawnTimer: 0,
-    });
+  if (mapId === 'factory') {
+    // Use curated 1F/2F itemSpots from factory_collision.json (shuffled deterministically)
+    const spots = FACTORY_ITEM_SPOTS.slice();
+    for (let i = spots.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [spots[i], spots[j]] = [spots[j], spots[i]];
+    }
+    const factoryItemCount = Math.min(32, spots.length);
+    for (let i = 0; i < factoryItemCount; i++) {
+      const spot = spots[i];
+      items.push({
+        id: `item_${itemIdx++}`,
+        type: ITEM_POOL[i % ITEM_POOL.length],
+        x: spot.x,
+        y: spot.y,
+        z: spot.z,
+        active: true,
+        respawnTimer: 0,
+      });
+    }
+  } else {
+    const totalGroundItems = 42;
+    const minSpacing = 18.0;
+    for (let i = 0; i < totalGroundItems; i++) {
+      const pos = findRandomClearPoint(obstacles, rng, 0.7, itemAvoid, mapId);
+      itemAvoid.push({ x: pos.x, z: pos.z, minDist: minSpacing });
+      items.push({
+        id: `item_${itemIdx++}`,
+        type: ITEM_POOL[i % ITEM_POOL.length],
+        x: pos.x,
+        y: 0,
+        z: pos.z,
+        active: true,
+        respawnTimer: 0,
+      });
+    }
   }
 
   // Generate Malice Breaches (惡念缺口) strictly 1:1 with total ghost count (min 3)!
   const maliceBreaches = generateMaliceBreaches(params.seed, mapId, ghosts.length, obstacles);
+  const initialEscapeRift =
+    mapId === 'factory'
+      ? { active: false, x: FACTORY_ESCAPE_RIFT.x, y: FACTORY_ESCAPE_RIFT.y, z: FACTORY_ESCAPE_RIFT.z }
+      : { active: false, x: 0, y: 0, z: 0 };
 
   return {
     seed: params.seed,
@@ -417,7 +446,7 @@ export function createMatchState(params: {
     interactables,
     maliceBreaches,
     droppedRemnants: [],
-    escapeRift: { active: false, x: 0, y: 0, z: 0 },
+    escapeRift: initialEscapeRift,
     maliceAmp: 1.0,
     storyAct: 2,
     players,
@@ -991,15 +1020,18 @@ export function activateInteractableProp(
 
     const remainingUnsealed = state.maliceBreaches.filter((b) => !b.sealed).length;
     if (remainingUnsealed === 0) {
-      state.escapeRift = { active: true, x: 0, y: 0, z: 0 };
+      const rx = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.x : 0;
+      const ry = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.y : 0;
+      const rz = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.z : 0;
+      state.escapeRift = { active: true, x: rx, y: ry, z: rz };
       state.storyAct = 4;
       events.push({
         kind: 'escape_rift_opened',
         playerId: player.id,
         playerName: player.name,
-        x: 0,
-        y: 0,
-        z: 0,
+        x: rx,
+        y: ry,
+        z: rz,
         timestamp: now,
       });
     } else if (state.storyAct < 3) {
@@ -1199,9 +1231,9 @@ export function applyDevCommand(
   }
 
   if (command.action === 'teleport_center') {
-    const spawn = PLAYER_SPAWN_ZONES[0];
+    const spawn = getPlayerSpawnZones(state.mapId)[0];
     player.x = spawn.x;
-    player.y = 0;
+    player.y = spawn.y ?? 0;
     player.vy = 0;
     player.z = spawn.z;
     player.yaw = spawn.yaw;
@@ -1757,16 +1789,41 @@ export function stepMatchSimulation(
     if (!item.active) {
       item.respawnTimer -= clampedDt;
       if (item.respawnTimer <= 0) {
-        const respawnAvoid: Array<{ x: number; z: number; minDist: number }> = [
-          ...state.players.filter((p) => p.alive).map((p) => ({ x: p.x, z: p.z, minDist: 8.0 })),
-          ...state.items
-            .filter((it) => it.active && it.id !== item.id && (it.y ?? 0) <= 0.5)
-            .map((it) => ({ x: it.x, z: it.z, minDist: 8.0 })),
-        ];
-        const pos = findRandomClearPoint(state.obstacles, rng, 0.7, respawnAvoid, state.mapId);
-        item.x = pos.x;
-        item.y = 0;
-        item.z = pos.z;
+        if (state.mapId === 'factory' && FACTORY_ITEM_SPOTS.length > 0) {
+          const candidates = FACTORY_ITEM_SPOTS.filter((spot) => {
+            const nearPlayer = state.players.some(
+              (p) =>
+                p.alive &&
+                Math.abs((p.y ?? 0) - spot.y) < 2.5 &&
+                Math.hypot(p.x - spot.x, p.z - spot.z) < 8.0,
+            );
+            if (nearPlayer) return false;
+            const occupied = state.items.some(
+              (it) =>
+                it.active &&
+                it.id !== item.id &&
+                Math.abs((it.y ?? 0) - spot.y) < 2.0 &&
+                Math.hypot(it.x - spot.x, it.z - spot.z) < 2.0,
+            );
+            return !occupied;
+          });
+          const pool = candidates.length > 0 ? candidates : FACTORY_ITEM_SPOTS;
+          const chosen = pool[Math.floor(rng() * pool.length)];
+          item.x = chosen.x;
+          item.y = chosen.y;
+          item.z = chosen.z;
+        } else {
+          const respawnAvoid: Array<{ x: number; z: number; minDist: number }> = [
+            ...state.players.filter((p) => p.alive).map((p) => ({ x: p.x, z: p.z, minDist: 8.0 })),
+            ...state.items
+              .filter((it) => it.active && it.id !== item.id && (it.y ?? 0) <= 0.5)
+              .map((it) => ({ x: it.x, z: it.z, minDist: 8.0 })),
+          ];
+          const pos = findRandomClearPoint(state.obstacles, rng, 0.7, respawnAvoid, state.mapId);
+          item.x = pos.x;
+          item.y = 0;
+          item.z = pos.z;
+        }
         item.type = ITEM_POOL[Math.floor(rng() * ITEM_POOL.length)];
         item.active = true;
         item.respawnTimer = 0;

@@ -6,6 +6,7 @@ import {
   LogOut,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   UserPlus,
 } from 'lucide-react';
 import { AFTERMATH_EPILOGUE } from '../shared/storyContent';
@@ -24,6 +25,7 @@ interface PauseModalProps {
   isSolo: boolean;
   isGhost: boolean;
   onResume: () => void;
+  onOpenSettings?: () => void;
   onOpenDossier: () => void;
   onLeave: () => void;
 }
@@ -33,6 +35,7 @@ export function PauseModal({
   isSolo,
   isGhost,
   onResume,
+  onOpenSettings,
   onOpenDossier,
   onLeave,
 }: PauseModalProps) {
@@ -82,6 +85,16 @@ export function PauseModal({
             <Play className="w-4 h-4 fill-current" />
             繼續遊戲
           </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="flex items-center justify-center gap-2 w-full px-4 py-2.5 text-sm font-medium text-[#f5e3c3] bg-[#161c28] hover:bg-[#20293b] border border-[#d6c6ae]/25 rounded-lg cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-[#e5a446]" />
+              音效與燈光設定
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenDossier}

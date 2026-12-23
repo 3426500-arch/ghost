@@ -1,12 +1,5 @@
 import * as THREE from 'three';
 import {
-  ARENA_HALF,
-  CEILING_Y,
-  ELEVATED_DECKS,
-  FACTORY_2F_RAILS,
-  FACTORY_SUPPORT_COLUMNS,
-  FLOOR_2_Y,
-  RAMP_ZONES,
   VILLAGE_3F_WINDOWS,
   VILLAGE_ARENA_HALF,
   VILLAGE_ELEVATED_DECKS,
@@ -19,6 +12,7 @@ import {
 } from '../shared/mapGen';
 import type { GhostType, InteractableProp, ItemType, MapId, Obstacle } from '../shared/types';
 import { instantiateBrideGhost, loadBrideGhostGltf } from './brideGhost';
+import { loadFactoryMap, type LoadedFactoryMap } from './factoryMap';
 import {
   instantiateLanternSpirit,
   loadLanternSpiritGltf,
@@ -108,663 +102,16 @@ export function createContactShadow(
   return mesh;
 }
 
-/**
- * Build the 240m x 240m fully enclosed 2-floor Abandoned Factory & Warehouse:
- * concrete floor, sealed steel-truss roof ceiling (100% indoor), perimeter walls,
- * 4 corner mezzanines + catwalk bridges (FLOOR_2_Y = 5.4m), 8 sloped industrial ramps,
- * overhead gantry crane, blood/oil tragedy decals, and industrial obstacles.
- */
-export function buildCourtyardEnvironment(
-  scene: THREE.Scene,
-  obstacles: Obstacle[],
-  textures: ProceduralTexturePack,
-): THREE.Group {
-  const envGroup = new THREE.Group();
-
-  // Shared Industrial Horror Materials
-  const concreteFloorMat = new THREE.MeshStandardMaterial({
-    color: 0x363a40,
-    map: textures.groundColor,
-    bumpMap: textures.groundBump,
-    bumpScale: 0.12,
-    roughness: 0.88,
-    metalness: 0.14,
-  });
-  const wallConcreteMat = new THREE.MeshStandardMaterial({
-    color: 0x4b4e54,
-    map: textures.stoneColor,
-    bumpMap: textures.stoneBump,
-    bumpScale: 0.16,
-    roughness: 0.86,
-    metalness: 0.12,
-  });
-  const ceilingMat = new THREE.MeshStandardMaterial({
-    color: 0x16191f,
-    roughness: 0.96,
-    metalness: 0.3,
-  });
-  const rustedSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x2d2420,
-    roughness: 0.62,
-    metalness: 0.68,
-  });
-  const darkIronMat = new THREE.MeshStandardMaterial({
-    color: 0x1f242c,
-    roughness: 0.48,
-    metalness: 0.78,
-  });
-  const deckSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x2f353d,
-    bumpMap: textures.stoneBump,
-    bumpScale: 0.08,
-    roughness: 0.56,
-    metalness: 0.72,
-  });
-  const hazardYellowMat = new THREE.MeshStandardMaterial({
-    color: 0x8f6b1c,
-    roughness: 0.72,
-    metalness: 0.18,
-  });
-  const woodCrateMat = new THREE.MeshStandardMaterial({
-    color: 0x6b5239,
-    map: textures.woodColor,
-    roughness: 0.84,
-    metalness: 0.06,
-  });
-  const rackingCargoMat = new THREE.MeshStandardMaterial({
-    color: 0x3d3833,
-    map: textures.hedgeColor,
-    roughness: 0.88,
-    metalness: 0.18,
-  });
-  const rustDrumMat = new THREE.MeshStandardMaterial({
-    color: 0x5c2c24,
-    roughness: 0.58,
-    metalness: 0.52,
-  });
-  const bloodOilMat = new THREE.MeshBasicMaterial({
-    color: 0x29070a,
-    transparent: true,
-    opacity: 0.76,
-    depthWrite: false,
-  });
-  const oilMat = new THREE.MeshBasicMaterial({
-    color: 0x0b0d10,
-    transparent: true,
-    opacity: 0.72,
-    depthWrite: false,
-  });
-  const emergencyRedMat = new THREE.MeshStandardMaterial({
-    color: 0xff3b30,
-    emissive: 0xb91c1c,
-    emissiveIntensity: 2.3,
-    roughness: 0.28,
-  });
-  const dyingTubeMat = new THREE.MeshStandardMaterial({
-    color: 0xa5b4b0,
-    emissive: 0x4b635e,
-    emissiveIntensity: 1.05,
-    roughness: 0.35,
-  });
-  const wardStripMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: textures.boundaryWard,
-    emissive: 0x991b1b,
-    emissiveMap: textures.boundaryWard,
-    emissiveIntensity: 0.9,
-    roughness: 0.45,
-    metalness: 0.25,
-  });
-
-  // 1. Ground Concrete Slab (240x240m) & Faded Factory Aisle Stripes
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(ARENA_HALF * 2 + 2, ARENA_HALF * 2 + 2),
-    concreteFloorMat,
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.receiveShadow = true;
-  envGroup.add(floor);
-
-  const aisleMat = new THREE.MeshStandardMaterial({
-    color: 0x26292e,
-    roughness: 0.82,
-    metalness: 0.16,
-  });
-  const aisleNS = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.04, ARENA_HALF * 1.96), aisleMat);
-  aisleNS.position.set(0, 0.02, 0);
-  aisleNS.receiveShadow = true;
-  const aisleEW = new THREE.Mesh(new THREE.BoxGeometry(ARENA_HALF * 1.96, 0.04, 10.5), aisleMat);
-  aisleEW.position.set(0, 0.022, 0);
-  aisleEW.receiveShadow = true;
-  envGroup.add(aisleNS, aisleEW);
-
-  // Subtle yellow industrial lane guide lines flanking main hall
-  for (const side of [-5.4, 5.4]) {
-    const lineNS = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.045, ARENA_HALF * 1.92), hazardYellowMat);
-    lineNS.position.set(side, 0.025, 0);
-    const lineEW = new THREE.Mesh(new THREE.BoxGeometry(ARENA_HALF * 1.92, 0.045, 0.28), hazardYellowMat);
-    lineEW.position.set(0, 0.026, side);
-    envGroup.add(lineNS, lineEW);
-  }
-
-  // Central Assembly Pit Floor Plate & Warning Circle
-  const pitPlate = new THREE.Mesh(new THREE.CylinderGeometry(12.5, 13.0, 0.08, 28), darkIronMat);
-  pitPlate.position.set(0, 0.04, 0);
-  pitPlate.receiveShadow = true;
-  const pitRing = new THREE.Mesh(
-    new THREE.RingGeometry(12.6, 13.5, 36),
-    new THREE.MeshBasicMaterial({
-      color: 0x9c6f19,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-    }),
-  );
-  pitRing.rotation.x = -Math.PI / 2;
-  pitRing.position.y = 0.055;
-  envGroup.add(pitPlate, pitRing);
-
-  // 2. Sealed Indoor Factory Ceiling (y = CEILING_Y = 12.6m) — ZERO open sky!
-  const ceiling = new THREE.Mesh(
-    new THREE.PlaneGeometry(ARENA_HALF * 2 + 4, ARENA_HALF * 2 + 4),
-    ceilingMat,
-  );
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.y = CEILING_Y;
-  envGroup.add(ceiling);
-
-  // Steel Roof Trusses spanning X across the factory ceiling every 30m
-  const trussGeo = new THREE.BoxGeometry(ARENA_HALF * 2, 0.9, 0.75);
-  const trussCoords = [-90, -60, -30, 0, 30, 60, 90];
-  const trussInst = new THREE.InstancedMesh(trussGeo, rustedSteelMat, trussCoords.length);
-  const dummy = new THREE.Object3D();
-  trussCoords.forEach((tz, idx) => {
-    dummy.position.set(0, CEILING_Y - 0.55, tz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    trussInst.setMatrixAt(idx, dummy.matrix);
-  });
-  trussInst.computeBoundingSphere();
-  envGroup.add(trussInst);
-
-  // Overhead Ventilation Ducts running North-South
-  const ductGeo = new THREE.BoxGeometry(2.6, 1.35, ARENA_HALF * 1.98);
-  const ductXPositions = [-68, -22, 22, 68];
-  const ductInst = new THREE.InstancedMesh(ductGeo, darkIronMat, ductXPositions.length);
-  ductXPositions.forEach((dx, idx) => {
-    dummy.position.set(dx, CEILING_Y - 1.55, 0);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    ductInst.setMatrixAt(idx, dummy.matrix);
-  });
-  ductInst.computeBoundingSphere();
-  envGroup.add(ductInst);
-
-  // 3. Enclosed Reinforced Concrete Perimeter Walls (±120m, full height to ceiling)
-  const wallLen = ARENA_HALF * 2 + 4;
-  const wallH = CEILING_Y + 0.6;
-  const wallT = 3.2;
-  const wallSpecs = [
-    { x: 0, z: -ARENA_HALF, w: wallLen, d: wallT, inX: 0, inZ: 1.66 },
-    { x: 0, z: ARENA_HALF, w: wallLen, d: wallT, inX: 0, inZ: -1.66 },
-    { x: -ARENA_HALF, z: 0, w: wallT, d: wallLen, inX: 1.66, inZ: 0 },
-    { x: ARENA_HALF, z: 0, w: wallT, d: wallLen, inX: -1.66, inZ: 0 },
-  ];
-  for (const ws of wallSpecs) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(ws.w, wallH, ws.d), wallConcreteMat);
-    wall.position.set(ws.x, wallH * 0.5, ws.z);
-    wall.receiveShadow = true;
-    envGroup.add(wall);
-
-    // Dim crimson warning strip at eye level on both 1F and 2F
-    const stripW = ws.w > ws.d ? ARENA_HALF * 2 - 3.2 : 0.16;
-    const stripD = ws.w > ws.d ? 0.16 : ARENA_HALF * 2 - 3.2;
-    const strip1 = new THREE.Mesh(new THREE.BoxGeometry(stripW, 0.36, stripD), wardStripMat);
-    strip1.position.set(ws.x + ws.inX, 1.35, ws.z + ws.inZ);
-    const strip2 = strip1.clone();
-    strip2.position.y = FLOOR_2_Y + 1.35;
-    envGroup.add(strip1, strip2);
-  }
-
-  // Instanced Perimeter Steel I-Beam Columns & Red Emergency Bulkhead Lamps
-  const colPositions: Array<{ x: number; z: number; wallNormal: 'n' | 's' | 'w' | 'e' }> = [];
-  for (let p = -96; p <= 96; p += 24) {
-    colPositions.push({ x: p, z: -ARENA_HALF + 1.8, wallNormal: 's' });
-    colPositions.push({ x: p, z: ARENA_HALF - 1.8, wallNormal: 'n' });
-    colPositions.push({ x: -ARENA_HALF + 1.8, z: p, wallNormal: 'e' });
-    colPositions.push({ x: ARENA_HALF - 1.8, z: p, wallNormal: 'w' });
-  }
-  const perimColInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(1.5, CEILING_Y, 1.5),
-    rustedSteelMat,
-    colPositions.length,
-  );
-  const perimLampInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.45, 0.9, 0.45),
-    emergencyRedMat,
-    colPositions.length,
-  );
-  colPositions.forEach((cp, idx) => {
-    dummy.position.set(cp.x, CEILING_Y * 0.5, cp.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    perimColInst.setMatrixAt(idx, dummy.matrix);
-
-    const lx = cp.x + (cp.wallNormal === 'e' ? 0.9 : cp.wallNormal === 'w' ? -0.9 : 0);
-    const lz = cp.z + (cp.wallNormal === 's' ? 0.9 : cp.wallNormal === 'n' ? -0.9 : 0);
-    dummy.position.set(lx, 3.6, lz);
-    dummy.updateMatrix();
-    perimLampInst.setMatrixAt(idx, dummy.matrix);
-  });
-  perimColInst.computeBoundingSphere();
-  perimLampInst.computeBoundingSphere();
-  envGroup.add(perimColInst, perimLampInst);
-
-  // 4. Overhead Flickering/Dead Fluorescent Tube Grid & Emergency Red Interior Beacons
-  const tubeCoords: Array<{ x: number; z: number; y: number }> = [];
-  for (let x = -90; x <= 90; x += 30) {
-    for (let z = -90; z <= 90; z += 30) {
-      if ((Math.abs(x) + Math.abs(z)) % 60 === 0) {
-        tubeCoords.push({ x, z, y: CEILING_Y - 1.15 });
-      }
-    }
-  }
-  const tubeInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(4.2, 0.16, 0.34),
-    dyingTubeMat,
-    tubeCoords.length,
-  );
-  tubeCoords.forEach((tc, idx) => {
-    dummy.position.set(tc.x, tc.y, tc.z);
-    dummy.rotation.set(0, (idx % 2) * (Math.PI / 2), 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    tubeInst.setMatrixAt(idx, dummy.matrix);
-  });
-  tubeInst.computeBoundingSphere();
-  envGroup.add(tubeInst);
-
-  // Strategic Low-Count Local Emergency PointLights (fast WebGL, atmospheric red/amber pools)
-  const emergencySpots: Array<[number, number, number, number, number, number]> = [
-    [-70, 9.2, -70, 0xb91c1c, 22, 56],
-    [70, 9.2, -70, 0xb91c1c, 22, 56],
-    [70, 9.2, 70, 0x991b1b, 22, 56],
-    [-70, 9.2, 70, 0x991b1b, 22, 56],
-    [0, 3.8, -50, 0xd97706, 18, 48],
-    [0, 3.8, 50, 0xd97706, 18, 48],
-  ];
-  for (const [lx, ly, lz, color, intensity, dist] of emergencySpots) {
-    const pt = new THREE.PointLight(color, intensity, dist, 1.45);
-    pt.position.set(lx, ly, lz);
-    envGroup.add(pt);
-  }
-
-  // 5. Overhead Abandoned Gantry Crane spanning the Central Assembly Hall
-  const craneGroup = new THREE.Group();
-  const craneGirderA = new THREE.Mesh(new THREE.BoxGeometry(58, 1.4, 1.2), hazardYellowMat);
-  craneGirderA.position.set(0, 10.6, -6);
-  const craneGirderB = craneGirderA.clone();
-  craneGirderB.position.z = 6;
-  const craneTrolley = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.2, 13.5), rustedSteelMat);
-  craneTrolley.position.set(4, 10.8, 0);
-  const chainL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.0, 6), darkIronMat);
-  chainL.position.set(2.8, 9.6, -1.6);
-  const chainR = chainL.clone();
-  chainR.position.set(5.2, 9.6, 1.6);
-  const hookBar = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.65, 3.8), hazardYellowMat);
-  hookBar.position.set(4, 8.6, 0);
-  craneGroup.add(craneGirderA, craneGirderB, craneTrolley, chainL, chainR, hookBar);
-  envGroup.add(craneGroup);
-
-  // 6. SECOND FLOOR: Elevated Mezzanine Decks & Catwalk Bridges (FLOOR_2_Y = 5.4m)
-  const deckSlabThickness = 0.42;
-
-  for (const deck of ELEVATED_DECKS) {
-    const deckW = deck.w;
-    const deckD = deck.d;
-    const cx = deck.x;
-    const cz = deck.z;
-    const minX = cx - deckW * 0.5;
-    const maxX = cx + deckW * 0.5;
-    const minZ = cz - deckD * 0.5;
-    const maxZ = cz + deckD * 0.5;
-
-    const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(deckW, deckSlabThickness, deckD),
-      deckSteelMat,
-    );
-    slab.position.set(cx, deck.y - deckSlabThickness * 0.5, cz);
-    slab.receiveShadow = true;
-    slab.castShadow = false;
-    envGroup.add(slab);
-
-    // Subtle yellow safety fascia band around deck rim so 2F edges pop clearly in flashlight beam
-    const rimH = 0.24;
-    const rimN = new THREE.Mesh(new THREE.BoxGeometry(deckW, rimH, 0.22), hazardYellowMat);
-    rimN.position.set(cx, deck.y - rimH * 0.5, minZ);
-    const rimS = rimN.clone();
-    rimS.position.z = maxZ;
-    const rimW = new THREE.Mesh(new THREE.BoxGeometry(0.22, rimH, deckD), hazardYellowMat);
-    rimW.position.set(minX, deck.y - rimH * 0.5, cz);
-    const rimE = rimW.clone();
-    rimE.position.x = maxX;
-    envGroup.add(rimN, rimS, rimW, rimE);
-  }
-
-  // 1:1 collision-synced 1F mezzanine support columns (matching FACTORY_SUPPORT_COLUMNS)
-  if (FACTORY_SUPPORT_COLUMNS.length > 0) {
-    const supInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.92, FLOOR_2_Y - deckSlabThickness, 0.92),
-      rustedSteelMat,
-      FACTORY_SUPPORT_COLUMNS.length,
-    );
-    FACTORY_SUPPORT_COLUMNS.forEach((sp, idx) => {
-      dummy.position.set(sp.x, (FLOOR_2_Y - deckSlabThickness) * 0.5, sp.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      supInst.setMatrixAt(idx, dummy.matrix);
-    });
-    supInst.computeBoundingSphere();
-    envGroup.add(supInst);
-  }
-
-  // 1:1 collision-synced 2F safety guardrails (matching FACTORY_2F_RAILS)
-  const railHeight = 0.96;
-  for (const r of FACTORY_2F_RAILS) {
-    const len = Math.hypot(r.x2 - r.x1, r.z2 - r.z1);
-    const angle = Math.atan2(r.z2 - r.z1, r.x2 - r.x1);
-    const cx = (r.x1 + r.x2) * 0.5;
-    const cz = (r.z1 + r.z2) * 0.5;
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.14), hazardYellowMat);
-    bar.position.set(cx, FLOOR_2_Y + railHeight, cz);
-    bar.rotation.y = -angle;
-    const midBar = bar.clone();
-    midBar.position.y = FLOOR_2_Y + railHeight * 0.5;
-    const postCount = Math.max(2, Math.floor(len / 8) + 1);
-    for (let pi = 0; pi < postCount; pi++) {
-      const f = pi / (postCount - 1);
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, railHeight, 0.14), rustedSteelMat);
-      post.position.set(
-        r.x1 + (r.x2 - r.x1) * f,
-        FLOOR_2_Y + railHeight * 0.5,
-        r.z1 + (r.z2 - r.z1) * f,
-      );
-      envGroup.add(post);
-    }
-    envGroup.add(bar, midBar);
-  }
-
-  // 7. EIGHT WIDE INDUSTRIAL STEEL RAMPS (1F y=0 <-> 2F y=5.4m)
-  for (const ramp of RAMP_ZONES) {
-    const rx = ramp.x;
-    const rz = ramp.z;
-    const isX = ramp.axis === 'x';
-    const horizLen = isX ? ramp.w : ramp.d;
-    const width = isX ? ramp.d : ramp.w;
-    const rise = ramp.yHigh - ramp.yLow;
-    const slopeLen = Math.hypot(horizLen, rise);
-    const slopeAngle = Math.atan2(rise, horizLen);
-    const dir = ramp.dir; // +1 means y rises toward +axis
-
-    const rampGroup = new THREE.Group();
-    rampGroup.position.set(rx, (ramp.yLow + ramp.yHigh) * 0.5, rz);
-
-    // Build slab aligned along local X, then rotate if Z axis
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.34, width), deckSteelMat);
-    const railL = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.14, 0.16), hazardYellowMat);
-    railL.position.set(0, 0.92, -width * 0.48);
-    const railR = railL.clone();
-    railR.position.z = width * 0.48;
-    const cheekL = new THREE.Mesh(new THREE.BoxGeometry(slopeLen, 0.52, 0.16), rustedSteelMat);
-    cheekL.position.set(0, 0.12, -width * 0.48);
-    const cheekR = cheekL.clone();
-    cheekR.position.z = width * 0.48;
-
-    const tiltGroup = new THREE.Group();
-    tiltGroup.add(slab, railL, railR, cheekL, cheekR);
-    if (isX) {
-      tiltGroup.rotation.z = dir > 0 ? slopeAngle : -slopeAngle;
-    } else {
-      rampGroup.rotation.y = -Math.PI / 2;
-      tiltGroup.rotation.z = dir > 0 ? slopeAngle : -slopeAngle;
-    }
-    rampGroup.add(tiltGroup);
-    envGroup.add(rampGroup);
-
-    // Red beacon marker at bottom mouth of each ramp so players spot 2F access immediately
-    const halfSpan = horizLen * 0.5;
-    const lowX = isX ? rx - dir * halfSpan : rx;
-    const lowZ = isX ? rz : rz - dir * halfSpan;
-    const marker = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, 0.65), emergencyRedMat);
-    marker.position.set(lowX, 2.2, lowZ);
-    envGroup.add(marker);
-  }
-
-  // 8. Tragedy Storytelling Decals: Blood & Oil Stains + Toppled Drums + Debris
-  const stainCount = 54;
-  const stainGeo = new THREE.CircleGeometry(1, 14);
-  for (let i = 0; i < stainCount; i++) {
-    const angle = i * 2.39996;
-    const rad = 6 + ((i * 31.7) % 102);
-    const sx = Math.cos(angle) * rad;
-    const sz = Math.sin(angle) * rad;
-    const isBlood = i % 2 === 0;
-    const decal = new THREE.Mesh(stainGeo, isBlood ? bloodOilMat : oilMat);
-    const scale = 1.6 + (i % 5) * 0.72;
-    decal.rotation.x = -Math.PI / 2;
-    decal.scale.set(scale, scale * (0.7 + (i % 3) * 0.25), 1);
-    decal.position.set(sx, 0.052, sz);
-    envGroup.add(decal);
-  }
-
-  // Flat concrete floor debris chunks (ankle-low <0.12m so players never pass through solid-looking barrels!)
-  const clutterCount = 72;
-  const rubbleInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.58, 0.1, 0.44),
-    wallConcreteMat,
-    clutterCount,
-  );
-  for (let i = 0; i < clutterCount; i++) {
-    const ang = i * 1.97;
-    const dist = 16 + ((i * 27.3) % 94);
-    const cx = Math.cos(ang) * dist;
-    const cz = Math.sin(ang) * dist;
-    const on2F = i % 5 === 0 && Math.abs(cx) > 56 && Math.abs(cz) > 56;
-    const baseY = on2F ? FLOOR_2_Y : 0;
-    dummy.position.set(cx, baseY + 0.05, cz);
-    dummy.rotation.set(0, ang * 1.3, 0);
-    dummy.scale.set(0.65 + (i % 4) * 0.22, 0.75 + (i % 3) * 0.2, 0.65 + (i % 3) * 0.22);
-    dummy.updateMatrix();
-    rubbleInst.setMatrixAt(i, dummy.matrix);
-  }
-  rubbleInst.computeBoundingSphere();
-  envGroup.add(rubbleInst);
-
-  // Subtle eerie dust wisps floating in the indoor air
-  const wispGroup = new THREE.Group();
-  wispGroup.name = 'wisps';
-  const wispMat = new THREE.MeshBasicMaterial({
-    color: 0x99a3a4,
-    transparent: true,
-    opacity: 0.32,
-  });
-  for (let w = 0; w < 24; w++) {
-    const ang = (w / 24) * Math.PI * 2;
-    const dist = 18 + (w % 5) * 18;
-    const wisp = new THREE.Mesh(new THREE.SphereGeometry(0.16, 6, 6), wispMat);
-    wisp.position.set(Math.cos(ang) * dist, 2.2 + (w % 4) * 1.8, Math.sin(ang) * dist);
-    wisp.userData = { baseY: wisp.position.y, phase: w * 0.85 };
-    wispGroup.add(wisp);
-  }
-  envGroup.add(wispGroup);
-
-  // 9. Composite 3D Industrial Obstacles (1F and 2F matched 1:1 to server collision boxes!)
-  for (const obs of obstacles) {
-    // Support columns and 2F guardrails are already rendered cleanly above with exact 1:1 geometry
-    if (obs.kind === 'factory_support' || obs.kind === 'factory_rail') continue;
-    const group = buildObstacleGroup(
-      obs,
-      wallConcreteMat,
-      darkIronMat,
-      rustedSteelMat,
-      rackingCargoMat,
-      woodCrateMat,
-      rustDrumMat,
-      hazardYellowMat,
-      emergencyRedMat,
-    );
-    group.position.set(obs.x, obs.floor === 1 ? FLOOR_2_Y : 0, obs.z);
-    envGroup.add(group);
-  }
-
-  scene.add(envGroup);
-  return envGroup;
+export interface MapEnvironmentHandle {
+  group: THREE.Group | null;
+  update?: (seconds: number, playerPosition: THREE.Vector3) => void;
+  setDisableFlicker?: (disabled: boolean) => void;
+  dispose: () => void;
 }
 
-/** Build composite industrial factory/warehouse obstacle grounded at y=0 (relative to its floor) */
-function buildObstacleGroup(
-  obs: Obstacle,
-  concreteMat: THREE.Material,
-  ironMat: THREE.Material,
-  rustMat: THREE.Material,
-  cargoMat: THREE.Material,
-  woodMat: THREE.Material,
-  drumMat: THREE.Material,
-  hazardMat: THREE.Material,
-  alarmMat: THREE.Material,
-): THREE.Group {
-  const g = new THREE.Group();
-
-  if (obs.kind === 'ruin_wall') {
-    // Cracked concrete factory partition wall with yellow base kickplate & rusted steel coping
-    const kick = new THREE.Mesh(new THREE.BoxGeometry(obs.w, 0.55, obs.d), hazardMat);
-    kick.position.y = 0.275;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.96, obs.h - 0.8, obs.d * 0.94), concreteMat);
-    body.position.y = 0.55 + (obs.h - 0.8) * 0.5;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 1.01, 0.28, obs.d * 1.02), ironMat);
-    cap.position.y = obs.h - 0.14;
-    g.add(kick, body, cap);
-  } else if (obs.kind === 'hedge') {
-    // Heavy Warehouse Steel Pallet Rack loaded with cargo pallets
-    const frameW = obs.w;
-    const frameD = obs.d;
-    const postGeo = new THREE.BoxGeometry(0.24, obs.h, 0.24);
-    const corners = [
-      [-frameW * 0.45, -frameD * 0.45],
-      [frameW * 0.45, -frameD * 0.45],
-      [-frameW * 0.45, frameD * 0.45],
-      [frameW * 0.45, frameD * 0.45],
-    ];
-    for (const [cx, cz] of corners) {
-      const post = new THREE.Mesh(postGeo, hazardMat);
-      post.position.set(cx, obs.h * 0.5, cz);
-      g.add(post);
-    }
-    const lowerCargo = new THREE.Mesh(
-      new THREE.BoxGeometry(frameW * 0.86, obs.h * 0.36, frameD * 0.84),
-      cargoMat,
-    );
-    lowerCargo.position.y = obs.h * 0.24;
-    lowerCargo.castShadow = true;
-    const shelfMid = new THREE.Mesh(new THREE.BoxGeometry(frameW * 0.98, 0.16, frameD * 0.98), rustMat);
-    shelfMid.position.y = obs.h * 0.52;
-    const upperCargo = new THREE.Mesh(
-      new THREE.BoxGeometry(frameW * 0.8, obs.h * 0.3, frameD * 0.78),
-      woodMat,
-    );
-    upperCargo.position.set(frameW * 0.04, obs.h * 0.72, 0);
-    g.add(lowerCargo, shelfMid, upperCargo);
-  } else if (obs.kind === 'crates') {
-    // Stacked industrial shipping crates + rusted hazard drum
-    const mainCrate = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.84, obs.h * 0.58, obs.d * 0.84), woodMat);
-    mainCrate.position.set(0, obs.h * 0.29, 0);
-    mainCrate.castShadow = true;
-    mainCrate.receiveShadow = true;
-    const upperCrate = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.54, obs.h * 0.42, obs.d * 0.54), cargoMat);
-    upperCrate.position.set(obs.w * 0.11, obs.h * 0.58 + obs.h * 0.21, -obs.d * 0.09);
-    upperCrate.rotation.y = 0.26;
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.46, obs.h * 0.56, 10), drumMat);
-    drum.position.set(-obs.w * 0.28, obs.h * 0.28, obs.d * 0.24);
-    g.add(mainCrate, upperCrate, drum);
-  } else if (obs.kind === 'shrine') {
-    // Abandoned High-Voltage Electrical Control Cabinet with cracked red alarm bulb
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(obs.w, 0.36, obs.d), concreteMat);
-    plinth.position.y = 0.18;
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.86, obs.h * 0.84, obs.d * 0.78), ironMat);
-    cab.position.y = 0.36 + obs.h * 0.42;
-    cab.castShadow = true;
-    const hazardBar = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.88, 0.28, obs.d * 0.82), hazardMat);
-    hazardBar.position.y = 1.2;
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), alarmMat);
-    lamp.position.set(0, obs.h * 0.84 + 0.46, 0);
-    g.add(plinth, cab, hazardBar, lamp);
-  } else if (obs.kind === 'statue') {
-    // Heavy Abandoned Factory Turbine / Hydraulic Press Machinery
-    const base = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.96, 0.68, obs.d * 0.96), concreteMat);
-    base.position.y = 0.34;
-    const drumBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(obs.w * 0.38, obs.w * 0.42, obs.h * 0.62, 12),
-      rustMat,
-    );
-    drumBody.position.y = 0.68 + obs.h * 0.31;
-    drumBody.castShadow = true;
-    const headUnit = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.76, obs.h * 0.3, obs.d * 0.76), ironMat);
-    headUnit.position.y = 0.68 + obs.h * 0.66;
-    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, obs.h * 0.9, 8), rustMat);
-    pipe.position.set(obs.w * 0.28, obs.h * 0.55, obs.d * 0.24);
-    const gauge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.14), alarmMat);
-    gauge.position.set(0, obs.h * 0.52, obs.d * 0.4);
-    g.add(base, drumBody, headUnit, pipe, gauge);
-  } else if (obs.kind === 'well') {
-    // Leaking Industrial Chemical / Oil Vat Tank
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.26, 1.25, 14), rustMat);
-    rim.position.y = 0.625;
-    rim.castShadow = true;
-    const sludge = new THREE.Mesh(
-      new THREE.CircleGeometry(0.95, 14),
-      new THREE.MeshBasicMaterial({ color: 0x162e23 }),
-    );
-    sludge.rotation.x = -Math.PI / 2;
-    sludge.position.y = 1.18;
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.24, 1.24, 0.26, 14), hazardMat);
-    band.position.y = 0.85;
-    g.add(rim, sludge, band);
-  } else if (obs.kind === 'gravestone_cluster') {
-    // Collapsed Chemical Drum & Twisted Beam Wreckage Cluster
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.92, 0.2, obs.d * 0.92), concreteMat);
-    slab.position.y = 0.1;
-    const d1 = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.15, 10), drumMat);
-    d1.position.set(-obs.w * 0.22, 0.72, -0.15);
-    d1.rotation.z = 0.12;
-    const d2 = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.1, 10), rustMat);
-    d2.position.set(obs.w * 0.24, 0.46, 0.22);
-    d2.rotation.set(Math.PI / 2, 0.4, 0.2);
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.9, 0.24, 0.24), ironMat);
-    beam.position.set(0, 0.95, 0.15);
-    beam.rotation.z = -0.35;
-    g.add(slab, d1, d2, beam);
-  } else {
-    // Structural Concrete Factory Column with chipped yellow/black hazard band
-    const base = new THREE.Mesh(new THREE.BoxGeometry(obs.w, 0.65, obs.d), ironMat);
-    base.position.y = 0.325;
-    const shaft = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.9, obs.h - 0.95, obs.d * 0.9), concreteMat);
-    shaft.position.y = 0.65 + (obs.h - 0.95) * 0.5;
-    shaft.castShadow = true;
-    shaft.receiveShadow = true;
-    const hazardBand = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 0.94, 0.42, obs.d * 0.94), hazardMat);
-    hazardBand.position.y = 1.6;
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(obs.w * 1.05, 0.32, obs.d * 1.05), ironMat);
-    cap.position.y = obs.h - 0.16;
-    g.add(base, shaft, hazardBand, cap);
-  }
-
-  return g;
+export interface BuildMapEnvironmentOptions {
+  disableLightFlicker?: boolean;
+  onLoaded?: () => void;
 }
 
 /** Unified map environment dispatcher */
@@ -773,11 +120,58 @@ export function buildMapEnvironment(
   mapId: MapId,
   obstacles: Obstacle[],
   textures: ProceduralTexturePack,
-): THREE.Group {
+  options?: BuildMapEnvironmentOptions,
+): MapEnvironmentHandle {
   if (mapId === 'ancient_village') {
-    return buildAncientVillageEnvironment(scene, obstacles, textures);
+    const group = buildAncientVillageEnvironment(scene, obstacles, textures);
+    return {
+      group,
+      dispose: () => {
+        scene.remove(group);
+      },
+    };
   }
-  return buildCourtyardEnvironment(scene, obstacles, textures);
+
+  let disposed = false;
+  let loaded: LoadedFactoryMap | null = null;
+  let disableFlicker = Boolean(options?.disableLightFlicker);
+
+  const handle: MapEnvironmentHandle = {
+    group: null,
+    update: (seconds, playerPosition) => {
+      loaded?.update(seconds, playerPosition);
+    },
+    setDisableFlicker: (disabled) => {
+      disableFlicker = disabled;
+      loaded?.setDisableFlicker(disabled);
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      if (loaded) {
+        loaded.dispose();
+        loaded = null;
+      }
+      handle.group = null;
+    },
+  };
+
+  loadFactoryMap(scene, '/models/factory.glb', disableFlicker, () => disposed)
+    .then((res) => {
+      if (disposed) {
+        res.dispose();
+        return;
+      }
+      loaded = res;
+      handle.group = res.map;
+      res.setDisableFlicker(disableFlicker);
+      options?.onLoaded?.();
+    })
+    .catch((err) => {
+      console.error('[models] Failed to load factory GLB map:', err);
+    });
+
+  return handle;
 }
 
 /**

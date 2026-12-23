@@ -14,12 +14,13 @@ interface SpatialGhostVoice {
 }
 
 export interface AudioPreferences {
-  sfxVolume: number;        // 0..1
-  bgmVolume: number;        // 0..1
-  enableAmbient: boolean;   // 環境背景音（風聲、木頭聲、空間殘響）
-  enableHeartbeat: boolean; // 心跳與壓迫感音效
-  enableFootsteps: boolean; // 腳步聲與互動音效
-  enableAlerts: boolean;    // 鬼魂警報與突襲音效
+  sfxVolume: number;            // 0..1
+  bgmVolume: number;            // 0..1
+  enableAmbient: boolean;       // 環境背景音（風聲、木頭聲、空間殘響）
+  enableHeartbeat: boolean;     // 心跳與壓迫感音效
+  enableFootsteps: boolean;     // 腳步聲與互動音效
+  enableAlerts: boolean;        // 鬼魂警報與突襲音效
+  disableLightFlicker: boolean; // 關閉燈光閃爍
 }
 
 export const DEFAULT_AUDIO_PREFS: AudioPreferences = {
@@ -29,6 +30,7 @@ export const DEFAULT_AUDIO_PREFS: AudioPreferences = {
   enableHeartbeat: true,
   enableFootsteps: true,
   enableAlerts: true,
+  disableLightFlicker: false,
 };
 
 const AUDIO_PREFS_STORAGE_KEY = 'xunji_audio_prefs_v1';
@@ -63,6 +65,10 @@ export function loadAudioPreferences(): AudioPreferences {
         typeof parsed.enableAlerts === 'boolean'
           ? parsed.enableAlerts
           : DEFAULT_AUDIO_PREFS.enableAlerts,
+      disableLightFlicker:
+        typeof parsed.disableLightFlicker === 'boolean'
+          ? parsed.disableLightFlicker
+          : DEFAULT_AUDIO_PREFS.disableLightFlicker,
     };
   } catch {
     return { ...DEFAULT_AUDIO_PREFS };
@@ -218,6 +224,7 @@ export class GameAudio {
       enableHeartbeat: Boolean(next.enableHeartbeat),
       enableFootsteps: Boolean(next.enableFootsteps),
       enableAlerts: Boolean(next.enableAlerts),
+      disableLightFlicker: Boolean(next.disableLightFlicker),
     };
     saveAudioPreferences(this.prefs);
     if (!this.ctx) return;

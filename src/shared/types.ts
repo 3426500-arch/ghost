@@ -115,7 +115,13 @@ export type ObstacleKind =
   | 'mansion_pillar'
   | 'mansion_screen'
   | 'factory_rail'
-  | 'factory_support';
+  | 'factory_support'
+  | 'wall'
+  | 'rail'
+  | 'machine'
+  | 'cage'
+  | 'prop'
+  | 'debris';
 
 export type InteractableKind = 'barricade' | 'brazier' | 'ward_gong';
 
@@ -139,6 +145,12 @@ export interface RampZone {
   dir: 1 | -1; // direction along axis that ascends from yLow -> yHigh
   yLow: number;
   yHigh: number;
+  minX?: number;
+  maxX?: number;
+  minZ?: number;
+  maxZ?: number;
+  yAtMinZ?: number;
+  yAtMaxZ?: number;
 }
 
 export interface Obstacle {

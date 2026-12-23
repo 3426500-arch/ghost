@@ -1488,8 +1488,9 @@ export default function App() {
       ensureNetConnected();
     }
 
+    const initialPrefs = loadAudioPreferences();
     const audio = new GameAudio();
-    audio.setPreferences(loadAudioPreferences());
+    audio.setPreferences(initialPrefs);
     audioRef.current = audio;
 
     const mount = canvasMountRef.current;
@@ -1588,6 +1589,7 @@ export default function App() {
           audioRef.current?.updateSpatialGhosts(lx, lz, lyaw, gs, isLocalGhost);
         },
       });
+      engine.setDisableLightFlicker(initialPrefs.disableLightFlicker);
       engineRef.current = engine;
     }
 
@@ -1832,6 +1834,7 @@ export default function App() {
     setAudioPrefs(next);
     saveAudioPreferences(next);
     audioRef.current?.setPreferences(next);
+    engineRef.current?.setDisableLightFlicker(next.disableLightFlicker);
   }, []);
 
   const enterDeskFromCover = useCallback(
@@ -2235,6 +2238,7 @@ export default function App() {
             syncScreen('playing');
             engineRef.current?.requestPointerLock();
           }}
+          onOpenSettings={() => setAudioModalOpen(true)}
           onOpenDossier={() => setStoryModalMode('dossier')}
           onLeave={handleLeaveRoom}
         />

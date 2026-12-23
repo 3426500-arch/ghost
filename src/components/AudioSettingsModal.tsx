@@ -88,7 +88,7 @@ export function AudioSettingsModal({
                 降燥除煩
               </h2>
               <p className="text-[11px] text-[#d1b991]">
-                調節遊戲音效、背景音效與細部聽覺開關
+                調節遊戲音效、背景音效與燈光視覺開關
               </p>
             </div>
           </div>
@@ -214,6 +214,38 @@ export function AudioSettingsModal({
                 );
               })}
             </div>
+          </div>
+
+          <div className="medieval-divider" aria-hidden="true" />
+
+          {/* Visual / Lighting Comfort Toggle */}
+          <div className="space-y-2.5">
+            <span className="font-display text-xs font-bold tracking-[0.16em] text-[#3e2915]">
+              畫面與燈光開關
+            </span>
+            <label
+              className={`flex items-start gap-3 p-3 rounded-[4px] border cursor-pointer transition-colors ${
+                prefs.disableLightFlicker
+                  ? 'medieval-card-parchment border-[#7b5228] text-[#2b1c10]'
+                  : 'bg-[#d9c192]/45 border-[#9a7648]/40 text-[#6e5438]'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={prefs.disableLightFlicker}
+                onChange={(e) => update({ disableLightFlicker: e.target.checked })}
+                data-testid="toggle-disableLightFlicker"
+                className="mt-0.5 w-4 h-4 accent-[#7a4211] shrink-0 cursor-pointer"
+              />
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs sm:text-sm font-semibold leading-snug">
+                  關閉燈光閃爍
+                </div>
+                <div className="text-[11px] leading-relaxed opacity-85">
+                  將廢棄工廠燈管與手提油燈改為穩定常亮，避免高頻閃爍造成視覺不適。
+                </div>
+              </div>
+            </label>
           </div>
 
           {/* Footer inside parchment */}

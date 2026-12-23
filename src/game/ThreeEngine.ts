@@ -52,6 +52,7 @@ import {
   updatePlayerLabelSprite,
   type GhostMeshRig,
   type InteractableMeshRig,
+  type MapEnvironmentHandle,
   type PlayerMeshRig,
 } from './models';
 import { loadBrideGhostGltf } from './brideGhost';
@@ -137,7 +138,9 @@ export class ThreeGameEngine {
   private isSoftwareGl: boolean;
   private callbacks: EngineCallbacks;
 
+  private envHandle: MapEnvironmentHandle | null = null;
   private envGroup: THREE.Group | null = null;
+  private disableLightFlicker = false;
   private obstacles: Obstacle[] = [];
   private cachedEffectiveObstacles: Obstacle[] = [];
   private cachedEffectiveBase: Obstacle[] | null = null;
@@ -166,12 +169,16 @@ export class ThreeGameEngine {
   private readonly _color = new THREE.Color();
   private readonly _euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly _lookDir = new THREE.Vector3();
+  private readonly _viewerPos = new THREE.Vector3();
 
   // Ambient dust motes
   private dustPoints: THREE.Points;
 
   // Atmospheric darkness, handheld lantern & ghost vision rig
+  private roomEnvTexture: THREE.Texture;
   private fog: THREE.FogExp2;
+  private factoryFog: THREE.Fog;
+  private factoryAmbientLight: THREE.AmbientLight;
   private hemiLight: THREE.HemisphereLight;
   private bellLight: THREE.PointLight;
   private playerLanternLight: THREE.PointLight;
@@ -346,6 +353,7 @@ export class ThreeGameEngine {
     const skyColor = 0x05070c;
     this.scene.background = new THREE.Color(skyColor);
     this.fog = new THREE.FogExp2(skyColor, 0.044);
+    this.factoryFog = new THREE.Fog(0x000000, 6, 55);
     this.scene.fog = this.fog;
 
     const w = Math.max(1, container.clientWidth);
@@ -353,13 +361,19 @@ export class ThreeGameEngine {
     this.camera = new THREE.PerspectiveCamera(74, w / h, 0.12, 420);
     this.renderer.setSize(w, h, false);
 
-    // Studio RoomEnvironment PMREM (dimmed for haunted dark atmosphere)
+    // Studio RoomEnvironment PMREM (used for ancient_village; disabled on factory)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.roomEnvTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.roomEnvTexture;
     this.scene.environmentIntensity = 0.2;
     pmrem.dispose();
 
-    // Dark oppressive midnight lighting rig
+    // Very weak ambient light reserved exclusively for factory (no sky/sun/environment reflection)
+    this.factoryAmbientLight = new THREE.AmbientLight(0xffffff, 0.08);
+    this.factoryAmbientLight.visible = false;
+    this.scene.add(this.factoryAmbientLight);
+
+    // Dark oppressive midnight lighting rig (ancient_village)
     this.hemiLight = new THREE.HemisphereLight(0x283852, 0x0d0b0a, 0.16);
     this.scene.add(this.hemiLight);
 
@@ -378,7 +392,7 @@ export class ThreeGameEngine {
     this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight);
 
-    // Dim flickering central Bell Tower beacon light
+    // Dim flickering central Bell Tower beacon light (ancient_village)
     this.bellLight = new THREE.PointLight(0xd97706, 15, 22, 1.7);
     this.bellLight.position.set(0, 8.2, 0);
     this.scene.add(this.bellLight);
@@ -480,34 +494,41 @@ export class ThreeGameEngine {
   private applyMapAtmosphere(mapId: MapId): void {
     if (mapId === 'ancient_village') {
       const sky = 0x070c14;
-      (this.scene.background as THREE.Color).setHex(sky);
+      this.scene.background = new THREE.Color(sky);
       this.fog.color.setHex(sky);
       this.fog.density = 0.028;
+      this.scene.fog = this.fog;
+      this.scene.environment = this.roomEnvTexture;
       this.scene.environmentIntensity = 0.24;
+      this.factoryAmbientLight.visible = false;
+      this.hemiLight.visible = true;
       this.hemiLight.color.setHex(0x4b688f);
       this.hemiLight.groundColor.setHex(0x16120e);
       this.hemiLight.intensity = 0.54;
+      this.dirLight.visible = true;
       this.dirLight.color.setHex(0x8fa9cc);
       this.dirLight.intensity = 0.68;
       this.dirLight.position.set(-36, 78, -72);
+      this.bellLight.visible = true;
       this.bellLight.color.setHex(0xd97706);
       this.bellLight.position.set(0, 5.2, 12);
       this.bellLight.distance = 26;
+      this.dustPoints.visible = true;
     } else {
-      const sky = 0x04060a;
-      (this.scene.background as THREE.Color).setHex(sky);
-      this.fog.color.setHex(sky);
-      this.fog.density = 0.036;
-      this.scene.environmentIntensity = 0.2;
-      this.hemiLight.color.setHex(0x2d3e58);
-      this.hemiLight.groundColor.setHex(0x120e0b);
-      this.hemiLight.intensity = 0.24;
-      this.dirLight.color.setHex(0x647ea3);
-      this.dirLight.intensity = 0.28;
-      this.dirLight.position.set(36, 58, 28);
-      this.bellLight.color.setHex(0xd97706);
-      this.bellLight.position.set(0, 8.2, 0);
-      this.bellLight.distance = 22;
+      // Factory: remove sky, sunlight, hemisphere light, bell light, and environment reflection; keep only very weak ambient light
+      this.scene.background = new THREE.Color(0x000000);
+      this.scene.environment = null;
+      this.scene.environmentIntensity = 0;
+      this.scene.fog = this.factoryFog;
+      this.hemiLight.intensity = 0;
+      this.hemiLight.visible = false;
+      this.dirLight.intensity = 0;
+      this.dirLight.visible = false;
+      this.bellLight.intensity = 0;
+      this.bellLight.visible = false;
+      this.factoryAmbientLight.visible = true;
+      this.factoryAmbientLight.intensity = 0.08;
+      this.dustPoints.visible = false;
     }
   }
 
@@ -717,21 +738,56 @@ export class ThreeGameEngine {
     obstacles: Obstacle[],
     interactables: InteractableProp[],
   ): void {
-    if (this.currentSeed === seed && this.currentMapId === mapId && this.envGroup) {
+    // Factory uses a static GLB model: reuse loaded model + lights when staying on factory across seeds
+    if (
+      this.envHandle &&
+      this.currentMapId === mapId &&
+      (mapId === 'factory' || this.currentSeed === seed)
+    ) {
+      this.currentSeed = seed;
+      this.obstacles = obstacles;
+      this.cachedEffectiveBase = null;
+      this.applyMapAtmosphere(mapId);
       this.syncInteractableMeshes(interactables);
       return;
     }
+
     this.currentSeed = seed;
     this.currentMapId = mapId;
     this.obstacles = obstacles;
+    this.cachedEffectiveBase = null;
 
-    if (this.envGroup) {
+    // Remove previous map model and lights cleanly before building/loading the new map
+    if (this.envHandle) {
+      this.envHandle.dispose();
+      this.envHandle = null;
+      this.envGroup = null;
+    } else if (this.envGroup) {
       this.scene.remove(this.envGroup);
       this.envGroup = null;
     }
+
     this.applyMapAtmosphere(mapId);
-    this.envGroup = buildMapEnvironment(this.scene, mapId, obstacles, this.textures);
+    this.envHandle = buildMapEnvironment(this.scene, mapId, obstacles, this.textures, {
+      disableLightFlicker: this.disableLightFlicker,
+      onLoaded: () => {
+        if (this.disposed || this.currentMapId !== mapId) return;
+        this.envGroup = this.envHandle?.group ?? null;
+        this.applyMapAtmosphere(mapId);
+        this.renderFrame();
+      },
+    });
+    this.envGroup = this.envHandle.group;
     this.syncInteractableMeshes(interactables);
+  }
+
+  public setDisableLightFlicker(disabled: boolean): void {
+    this.disableLightFlicker = disabled;
+    this.envHandle?.setDisableFlicker?.(disabled);
+    if (disabled) {
+      this.lanternTargetFactor = 1.0;
+      this.lanternDipUntil = 0;
+    }
   }
 
   private syncInteractableMeshes(interactables: InteractableProp[]): void {
@@ -1688,6 +1744,19 @@ export class ThreeGameEngine {
 
   private updateTourCamera(dt: number): void {
     this.tourAngle += dt * 0.14;
+    if (this.currentMapId === 'factory') {
+      // Stay inside the factory below the always-visible roof
+      const radius = 15;
+      const camX = Math.cos(this.tourAngle) * radius;
+      const camZ = Math.sin(this.tourAngle) * radius;
+      const camY = 3.2 + Math.sin(this.tourAngle * 2) * 0.45;
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.lookAt(0, 2.2, 0);
+      this.playerLanternLight.position.set(camX * 0.5, 3.0, camZ * 0.5);
+      this.playerFlashlight.position.set(camX, camY, camZ);
+      this.playerFlashlightTarget.position.set(0, 2.2, 0);
+      return;
+    }
     const radius = 34;
     const camX = Math.cos(this.tourAngle) * radius;
     const camZ = Math.sin(this.tourAngle) * radius;
@@ -2288,19 +2357,33 @@ export class ThreeGameEngine {
       }
     }
 
-    // Animate floating Will-o'-the-Wisps & flickering bell tower light
-    if (this.envGroup) {
-      const wispGroup = this.envGroup.getObjectByName('wisps');
-      if (wispGroup) {
-        for (const child of wispGroup.children) {
-          const ud = child.userData as { baseY?: number; phase?: number };
-          if (ud.baseY !== undefined && ud.phase !== undefined) {
-            child.position.y = ud.baseY + Math.sin(elapsedSec * 1.6 + ud.phase) * 0.45;
+    // Update Factory GLB lamp pool & flicker effects every frame using player/camera position
+    if (this.envHandle?.update) {
+      if (this.mode === 'tour') {
+        this._viewerPos.copy(this.camera.position);
+      } else {
+        this._viewerPos.set(this.localX, this.localY + this.localEyeY, this.localZ);
+      }
+      this.envHandle.update(elapsedSec, this._viewerPos);
+    }
+
+    // Animate floating Will-o'-the-Wisps & flickering bell tower light (ancient_village only)
+    if (this.currentMapId === 'ancient_village') {
+      if (this.envGroup) {
+        const wispGroup = this.envGroup.getObjectByName('wisps');
+        if (wispGroup) {
+          for (const child of wispGroup.children) {
+            const ud = child.userData as { baseY?: number; phase?: number };
+            if (ud.baseY !== undefined && ud.phase !== undefined) {
+              child.position.y = ud.baseY + Math.sin(elapsedSec * 1.6 + ud.phase) * 0.45;
+            }
           }
         }
       }
+      this.bellLight.intensity = this.disableLightFlicker
+        ? 15
+        : 15 + Math.sin(elapsedSec * 7.3) * 2.2 + Math.cos(elapsedSec * 13.1) * 1.1;
     }
-    this.bellLight.intensity = 15 + Math.sin(elapsedSec * 7.3) * 2.2 + Math.cos(elapsedSec * 13.1) * 1.1;
 
     // Handheld lantern lighting, occasional sudden dimming, dynamic visibility range & viewmodel sway
     const danger = this.mode === 'playing' ? this.localNearestDanger : 999;
@@ -2317,36 +2400,40 @@ export class ThreeGameEngine {
       this.playerFlashlight.intensity = ghostFlashBase + flashBoost * 120;
       this.playerLanternLight.intensity = 14;
       this.playerLanternLight.distance = 22;
-      const baseFog = villageOutdoor
-        ? this.localMotion.devFlyMode && this.localY > 4
-          ? 0.011
-          : 0.028
-        : 0.04;
-      const targetFog =
-        this.localGhostType === 'C' && !this.localGhostMotion.berserk ? baseFog * 0.72 : baseFog * 0.9;
-      this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFog, 3, dt);
+      if (villageOutdoor) {
+        const baseFog = this.localMotion.devFlyMode && this.localY > 4 ? 0.011 : 0.028;
+        const targetFog =
+          this.localGhostType === 'C' && !this.localGhostMotion.berserk ? baseFog * 0.72 : baseFog * 0.9;
+        this.fog.density = THREE.MathUtils.damp(this.fog.density, targetFog, 3, dt);
+      }
     } else if (this.mode === 'playing' && this.localAlive) {
       // No forward flashlight beam for human survivors — all light comes from the left-hand lantern
       this.playerFlashlight.intensity = 0;
 
-      // Occasional sudden lantern dips even with no ghost nearby; never drops to pitch black
-      if (elapsedSec >= this.lanternDipUntil && elapsedSec >= this.lanternNextDipAt) {
-        const highDanger = danger < 11 || berserk;
-        const dipMin = highDanger ? 0.34 : 0.4;
-        this.lanternTargetFactor = dipMin + Math.random() * 0.14;
-        this.lanternDipUntil = elapsedSec + (highDanger ? 0.26 + Math.random() * 0.65 : 0.3 + Math.random() * 0.55);
-        this.lanternNextDipAt =
-          this.lanternDipUntil + (highDanger ? 1.8 + Math.random() * 2.5 : 4.2 + Math.random() * 5.0);
-      } else if (elapsedSec >= this.lanternDipUntil) {
+      if (this.disableLightFlicker) {
         this.lanternTargetFactor = 1.0;
-      }
+        this.lanternDipUntil = 0;
+        this.lanternFactor = THREE.MathUtils.damp(this.lanternFactor, 1.0, 8, dt);
+      } else {
+        // Occasional sudden lantern dips even with no ghost nearby; never drops to pitch black
+        if (elapsedSec >= this.lanternDipUntil && elapsedSec >= this.lanternNextDipAt) {
+          const highDanger = danger < 11 || berserk;
+          const dipMin = highDanger ? 0.34 : 0.4;
+          this.lanternTargetFactor = dipMin + Math.random() * 0.14;
+          this.lanternDipUntil = elapsedSec + (highDanger ? 0.26 + Math.random() * 0.65 : 0.3 + Math.random() * 0.55);
+          this.lanternNextDipAt =
+            this.lanternDipUntil + (highDanger ? 1.8 + Math.random() * 2.5 : 4.2 + Math.random() * 5.0);
+        } else if (elapsedSec >= this.lanternDipUntil) {
+          this.lanternTargetFactor = 1.0;
+        }
 
-      const breath = Math.sin(elapsedSec * 5.4) * 0.032 + Math.sin(elapsedSec * 12.1) * 0.018;
-      const dipJitter =
-        elapsedSec < this.lanternDipUntil ? Math.sin(elapsedSec * 39) * Math.sin(elapsedSec * 17.3) * 0.07 : 0;
-      const desiredFactor = THREE.MathUtils.clamp(this.lanternTargetFactor + breath + dipJitter, 0.34, 1.06);
-      const dampRate = desiredFactor < this.lanternFactor ? 16 : 7.5;
-      this.lanternFactor = THREE.MathUtils.damp(this.lanternFactor, desiredFactor, dampRate, dt);
+        const breath = Math.sin(elapsedSec * 5.4) * 0.032 + Math.sin(elapsedSec * 12.1) * 0.018;
+        const dipJitter =
+          elapsedSec < this.lanternDipUntil ? Math.sin(elapsedSec * 39) * Math.sin(elapsedSec * 17.3) * 0.07 : 0;
+        const desiredFactor = THREE.MathUtils.clamp(this.lanternTargetFactor + breath + dipJitter, 0.34, 1.06);
+        const dampRate = desiredFactor < this.lanternFactor ? 16 : 7.5;
+        this.lanternFactor = THREE.MathUtils.damp(this.lanternFactor, desiredFactor, dampRate, dt);
+      }
 
       const norm = THREE.MathUtils.clamp((this.lanternFactor - 0.34) / 0.66, 0, 1);
       // Expanded, brighter player-centered lantern with smooth physical outward attenuation (decay = 1.65)
@@ -2462,6 +2549,12 @@ export class ThreeGameEngine {
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.exitPointerLock();
+    if (this.envHandle) {
+      this.envHandle.dispose();
+      this.envHandle = null;
+      this.envGroup = null;
+    }
+    this.roomEnvTexture.dispose();
     for (const rig of this.ghostRigs.values()) rig.disposeGlb?.();
     this.ghostRigs.clear();
     this.ghostAnimState.clear();
