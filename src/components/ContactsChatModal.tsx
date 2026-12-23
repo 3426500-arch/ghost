@@ -290,7 +290,7 @@ export function ContactsChatModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="聯繫人 好友與聊天室"
+      aria-label="被害名冊 好友與聊天室"
       data-testid="contacts-chat-modal"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#070504]/82"
       onClick={(e) => {
@@ -308,7 +308,7 @@ export function ContactsChatModal({
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg sm:text-xl font-bold tracking-[0.14em] text-[#f6e8ce]">
-                聯繫人
+                被害名冊
               </h2>
               <div className="text-[11px] text-[#d1b991] truncate">{myName}</div>
             </div>
@@ -341,7 +341,7 @@ export function ContactsChatModal({
             <button
               type="button"
               data-testid="close-contacts"
-              aria-label="關閉聯繫人"
+              aria-label="關閉被害名冊"
               onClick={onClose}
               className={MEDIEVAL_CLOSE_BTN_CLASS}
             >

@@ -57,6 +57,12 @@ export async function loadFactoryMap(
 
   const effects = setupFactoryEffects(scene, map, collision.lamps, initialDisableFlicker);
 
+  // Freeze static GLB hierarchy matrices so Three.js skips redundant per-frame matrix recomputation
+  map.updateMatrixWorld(true);
+  map.traverse((obj) => {
+    obj.matrixAutoUpdate = false;
+  });
+
   const dispose = () => {
     effects.dispose();
     scene.remove(map);

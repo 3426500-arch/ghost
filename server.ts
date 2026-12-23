@@ -14,6 +14,7 @@ import {
   photographGhost,
   sanitizeGhostConfig,
   sanitizeMapId,
+  sanitizeMatchDuration,
   stepMatchSimulation,
   stepSingleGhostMotion,
   stepSinglePlayerMotion,
@@ -76,6 +77,7 @@ interface GameRoom {
   code: string;
   hostId: string;
   mapId: MapId;
+  matchDuration: number;
   devModeEnabled: boolean;
   ghostConfig: GhostConfig;
   seed: number;
@@ -217,6 +219,7 @@ function serializeRoomInfo(room: GameRoom): RoomInfo {
     maxPlayers: MAX_PLAYERS_PER_ROOM,
     phase: room.match ? room.match.phase : 'lobby',
     mapId: room.mapId,
+    matchDuration: room.matchDuration,
     devModeEnabled: room.devModeEnabled,
     ghostConfig: room.ghostConfig,
     seed: room.seed,
@@ -237,6 +240,7 @@ function getRoomSummaries(): RoomSummary[] {
       maxPlayers: MAX_PLAYERS_PER_ROOM,
       phase: room.match ? room.match.phase : 'lobby',
       mapId: room.mapId,
+      matchDuration: room.matchDuration,
       ghostConfig: room.ghostConfig,
     });
   }
@@ -731,6 +735,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
       code,
       hostId: client.id,
       mapId: sanitizeMapId(msg.mapId),
+      matchDuration: sanitizeMatchDuration(msg.matchDuration),
       devModeEnabled: Boolean(msg.devModeEnabled),
       ghostConfig: sanitizeGhostConfig(msg.ghostConfig),
       seed: Math.floor(Math.random() * 1_000_000) + 1,
@@ -837,6 +842,9 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     if (msg.mapId !== undefined) {
       room.mapId = sanitizeMapId(msg.mapId);
     }
+    if (msg.matchDuration !== undefined) {
+      room.matchDuration = sanitizeMatchDuration(msg.matchDuration);
+    }
     if (msg.devModeEnabled !== undefined) {
       room.devModeEnabled = Boolean(msg.devModeEnabled);
     }
@@ -898,6 +906,7 @@ function handleClientMessage(client: ConnectedClient, raw: string): void {
     room.match = createMatchState({
       seed: room.seed,
       mapId: room.mapId,
+      matchDuration: room.matchDuration,
       ghostConfig: effectiveConfig,
       players: humanMembers.map((m) => ({
         id: m.id,

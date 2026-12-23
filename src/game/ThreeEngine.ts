@@ -153,13 +153,32 @@ export class ThreeGameEngine {
   private playerRigs = new Map<string, PlayerMeshRig>();
   private interactableRigs = new Map<string, InteractableMeshRig>();
   private remoteMotion = new Map<string, { prevX: number; prevZ: number; stride: number }>();
-  private itemMeshes = new Map<string, { mesh: THREE.Group; type: string }>();
-  private decoyMeshes = new Map<string, THREE.Group>();
-  private trapMeshes = new Map<string, THREE.Group>();
-  private mistMeshes = new Map<string, THREE.Group>();
-  private breachMeshes = new Map<string, THREE.Group>();
-  private remnantMeshes = new Map<string, THREE.Group>();
+  private itemMeshes = new Map<string, { mesh: THREE.Group; type: string; bob: THREE.Object3D | null }>();
+  private decoyMeshes = new Map<string, { mesh: THREE.Group; wave: THREE.Mesh | null }>();
+  private trapMeshes = new Map<string, { mesh: THREE.Group; sigil: THREE.Object3D | null }>();
+  private mistMeshes = new Map<string, { mesh: THREE.Group; dome: THREE.Object3D | null }>();
+  private breachMeshes = new Map<
+    string,
+    {
+      mesh: THREE.Group;
+      core: THREE.Mesh | null;
+      ring: THREE.Mesh | null;
+      pillar: THREE.Mesh | null;
+      shards: THREE.Group | null;
+    }
+  >();
+  private remnantMeshes = new Map<
+    string,
+    { mesh: THREE.Group; orb: THREE.Object3D | null; halo: THREE.Object3D | null }
+  >();
   private escapeRiftMesh: THREE.Group | null = null;
+  private escapeRiftParts: {
+    portalRing: THREE.Object3D | null;
+    innerRing: THREE.Object3D | null;
+    vortex: THREE.Object3D | null;
+  } | null = null;
+  private wispGroup: THREE.Object3D | null = null;
+  private readonly _activeIds = new Set<string>();
 
   // Pooled InstancedMesh particles (zero GC in loop)
   private particleMesh: THREE.InstancedMesh;
@@ -271,6 +290,7 @@ export class ThreeGameEngine {
     type: 'A' as GhostType,
     x: 0,
     y: 0,
+    vy: 0,
     z: 0,
     yaw: 0,
     pitch: 0,
@@ -311,6 +331,7 @@ export class ThreeGameEngine {
   private frameId = 0;
   private lastTime = 0;
   private disposed = false;
+  private renderingPaused = false;
   private resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
@@ -340,7 +361,7 @@ export class ThreeGameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.88;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
@@ -506,6 +527,8 @@ export class ThreeGameEngine {
       this.hemiLight.groundColor.setHex(0x16120e);
       this.hemiLight.intensity = 0.54;
       this.dirLight.visible = true;
+      this.dirLight.castShadow = !this.isSoftwareGl;
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl;
       this.dirLight.color.setHex(0x8fa9cc);
       this.dirLight.intensity = 0.68;
       this.dirLight.position.set(-36, 78, -72);
@@ -524,6 +547,8 @@ export class ThreeGameEngine {
       this.hemiLight.visible = false;
       this.dirLight.intensity = 0;
       this.dirLight.visible = false;
+      this.dirLight.castShadow = false;
+      this.renderer.shadowMap.enabled = false;
       this.bellLight.intensity = 0;
       this.bellLight.visible = false;
       this.factoryAmbientLight.visible = true;
@@ -773,12 +798,30 @@ export class ThreeGameEngine {
       onLoaded: () => {
         if (this.disposed || this.currentMapId !== mapId) return;
         this.envGroup = this.envHandle?.group ?? null;
+        this.wispGroup = this.envGroup?.getObjectByName('wisps') ?? null;
         this.applyMapAtmosphere(mapId);
-        this.renderFrame();
+        if (!this.renderingPaused) {
+          this.renderFrame();
+        }
       },
     });
     this.envGroup = this.envHandle.group;
+    this.wispGroup = this.envGroup?.getObjectByName('wisps') ?? null;
     this.syncInteractableMeshes(interactables);
+  }
+
+  public setRenderingPaused(paused: boolean): void {
+    if (this.renderingPaused === paused) return;
+    this.renderingPaused = paused;
+    if (paused) {
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.frameId = 0;
+    } else if (!this.disposed) {
+      this.lastTime = performance.now();
+      this.renderFrame();
+      this.scheduleNextTick();
+    }
   }
 
   public setDisableLightFlicker(disabled: boolean): void {
@@ -858,6 +901,7 @@ export class ThreeGameEngine {
         type: myGhost.type,
         x: myGhost.x,
         y: myGhost.y ?? 0,
+        vy: myGhost.vy ?? 0,
         z: myGhost.z,
         yaw: myGhost.yaw,
         pitch: 0,
@@ -1025,6 +1069,7 @@ export class ThreeGameEngine {
         this.pendingInputs = [];
         this.localGhostMotion.x = myGhost.x;
         this.localGhostMotion.y = myGhost.y ?? 0;
+        this.localGhostMotion.vy = myGhost.vy ?? 0;
         this.localGhostMotion.z = myGhost.z;
         this.prevSimX = myGhost.x;
         this.prevSimY = myGhost.y ?? 0;
@@ -1042,8 +1087,13 @@ export class ThreeGameEngine {
         const acked = this.pendingInputs.find((e) => e.seq === ackSeq);
         this.pendingInputs = this.pendingInputs.filter((e) => e.seq > ackSeq);
         const compareX = acked ? acked.x : this.currSimX;
+        const compareY = acked ? acked.y : this.currSimY;
         const compareZ = acked ? acked.z : this.currSimZ;
-        const err = Math.hypot(myGhost.x - compareX, myGhost.z - compareZ);
+        const err = Math.hypot(
+          myGhost.x - compareX,
+          (myGhost.y ?? 0) - compareY,
+          myGhost.z - compareZ,
+        );
         if (err > 0.18) {
           const oldRenderX = this.currSimX + this.visualOffsetX;
           const oldRenderZ = this.currSimZ + this.visualOffsetZ;
@@ -1051,6 +1101,7 @@ export class ThreeGameEngine {
             ...this.localGhostMotion,
             x: myGhost.x,
             y: myGhost.y ?? 0,
+            vy: myGhost.vy ?? 0,
             z: myGhost.z,
           };
           const effObs = this.getEffectiveObstacles();
@@ -1068,6 +1119,7 @@ export class ThreeGameEngine {
           }
           this.localGhostMotion.x = replayState.x;
           this.localGhostMotion.y = replayState.y;
+          this.localGhostMotion.vy = replayState.vy ?? 0;
           this.localGhostMotion.z = replayState.z;
           this.prevSimX = replayState.x;
           this.prevSimY = replayState.y;
@@ -1184,14 +1236,14 @@ export class ThreeGameEngine {
     }
 
     // Sync Remote Player meshes
-    const activePlayerIds = new Set<string>();
+    this._activeIds.clear();
     for (const p of players) {
       if (p.id === this.localPlayerId || !p.alive) continue;
-      activePlayerIds.add(p.id);
+      this._activeIds.add(p.id);
       let rig = this.playerRigs.get(p.id);
       if (!rig) {
         rig = createRemotePlayerMesh(p.name, p.colorIndex, this.textures.contactShadow);
-        rig.group.position.set(p.x, 0, p.z);
+        rig.group.position.set(p.x, p.y ?? 0, p.z);
         this.scene.add(rig.group);
         this.playerRigs.set(p.id, rig);
       }
@@ -1199,17 +1251,17 @@ export class ThreeGameEngine {
       rig.group.visible = p.stealthTimer <= 0;
     }
     for (const [id, rig] of this.playerRigs.entries()) {
-      if (!activePlayerIds.has(id)) {
+      if (!this._activeIds.has(id)) {
         this.scene.remove(rig.group);
         this.playerRigs.delete(id);
       }
     }
 
     // Sync Ghost meshes (hide own body if playing as ghost in first-person)
-    const activeGhostIds = new Set<string>();
+    this._activeIds.clear();
     for (const g of ghosts) {
       if (this.localIsGhost && g.controllerId === this.localPlayerId) continue;
-      activeGhostIds.add(g.id);
+      this._activeIds.add(g.id);
       let rig = this.ghostRigs.get(g.id);
       if (!rig) {
         rig = createGhostMesh(g.type, this.textures.contactShadow);
@@ -1219,7 +1271,7 @@ export class ThreeGameEngine {
       }
     }
     for (const [id, rig] of this.ghostRigs.entries()) {
-      if (!activeGhostIds.has(id)) {
+      if (!this._activeIds.has(id)) {
         rig.disposeGlb?.();
         this.scene.remove(rig.group);
         this.ghostRigs.delete(id);
@@ -1228,119 +1280,143 @@ export class ThreeGameEngine {
     }
 
     // Sync Map Items
-    const activeItemIds = new Set<string>();
+    this._activeIds.clear();
     for (const it of items) {
       if (!it.active) continue;
-      activeItemIds.add(it.id);
+      this._activeIds.add(it.id);
       const existing = this.itemMeshes.get(it.id);
       if (!existing || existing.type !== it.type) {
         if (existing) this.scene.remove(existing.mesh);
         const mesh = createItemMesh(it.type, this.textures.contactShadow);
         mesh.position.set(it.x, it.y ?? 0, it.z);
         this.scene.add(mesh);
-        this.itemMeshes.set(it.id, { mesh, type: it.type });
+        this.itemMeshes.set(it.id, {
+          mesh,
+          type: it.type,
+          bob: mesh.getObjectByName('bob') ?? null,
+        });
       } else {
         existing.mesh.position.set(it.x, it.y ?? 0, it.z);
       }
     }
     for (const [id, entry] of this.itemMeshes.entries()) {
-      if (!activeItemIds.has(id)) {
+      if (!this._activeIds.has(id)) {
         this.scene.remove(entry.mesh);
         this.itemMeshes.delete(id);
       }
     }
 
     // Sync Active Decoy Bells
-    const activeDecoyIds = new Set<string>();
+    this._activeIds.clear();
     for (const dec of decoys) {
-      activeDecoyIds.add(dec.id);
+      this._activeIds.add(dec.id);
       if (!this.decoyMeshes.has(dec.id)) {
         const mesh = createActiveDecoyMesh();
         mesh.position.set(dec.x, 0, dec.z);
         this.scene.add(mesh);
-        this.decoyMeshes.set(dec.id, mesh);
+        this.decoyMeshes.set(dec.id, {
+          mesh,
+          wave: (mesh.getObjectByName('wave') as THREE.Mesh | undefined) ?? null,
+        });
       }
     }
-    for (const [id, mesh] of this.decoyMeshes.entries()) {
-      if (!activeDecoyIds.has(id)) {
-        this.scene.remove(mesh);
+    for (const [id, entry] of this.decoyMeshes.entries()) {
+      if (!this._activeIds.has(id)) {
+        this.scene.remove(entry.mesh);
         this.decoyMeshes.delete(id);
       }
     }
 
     // Sync Active Snare Traps
-    const activeTrapIds = new Set<string>();
+    this._activeIds.clear();
     for (const trap of traps) {
-      activeTrapIds.add(trap.id);
+      this._activeIds.add(trap.id);
       if (!this.trapMeshes.has(trap.id)) {
         const mesh = createActiveTrapMesh();
         mesh.position.set(trap.x, 0, trap.z);
         this.scene.add(mesh);
-        this.trapMeshes.set(trap.id, mesh);
+        this.trapMeshes.set(trap.id, {
+          mesh,
+          sigil: mesh.getObjectByName('sigil') ?? null,
+        });
       }
     }
-    for (const [id, mesh] of this.trapMeshes.entries()) {
-      if (!activeTrapIds.has(id)) {
-        this.scene.remove(mesh);
+    for (const [id, entry] of this.trapMeshes.entries()) {
+      if (!this._activeIds.has(id)) {
+        this.scene.remove(entry.mesh);
         this.trapMeshes.delete(id);
       }
     }
 
     // Sync Active Miasma Mist Clouds
-    const activeMistIds = new Set<string>();
+    this._activeIds.clear();
     for (const mc of mistClouds) {
-      activeMistIds.add(mc.id);
+      this._activeIds.add(mc.id);
       if (!this.mistMeshes.has(mc.id)) {
         const mesh = createMistCloudMesh(mc.radius);
         mesh.position.set(mc.x, 0, mc.z);
         this.scene.add(mesh);
-        this.mistMeshes.set(mc.id, mesh);
+        this.mistMeshes.set(mc.id, {
+          mesh,
+          dome: mesh.getObjectByName('dome') ?? null,
+        });
       }
     }
-    for (const [id, mesh] of this.mistMeshes.entries()) {
-      if (!activeMistIds.has(id)) {
-        this.scene.remove(mesh);
+    for (const [id, entry] of this.mistMeshes.entries()) {
+      if (!this._activeIds.has(id)) {
+        this.scene.remove(entry.mesh);
         this.mistMeshes.delete(id);
       }
     }
 
     // Sync Malice Breaches (惡念缺口) — player-controlled ghosts NEVER see Malice Breaches!
-    const activeBreachIds = new Set<string>();
+    this._activeIds.clear();
     if (!this.localIsGhost) {
       for (const b of this.serverBreaches) {
         if (b.sealed) continue;
-        activeBreachIds.add(b.id);
-        let mesh = this.breachMeshes.get(b.id);
-        if (!mesh) {
-          mesh = createMaliceBreachMesh();
+        this._activeIds.add(b.id);
+        let entry = this.breachMeshes.get(b.id);
+        if (!entry) {
+          const mesh = createMaliceBreachMesh();
           mesh.position.set(b.x, b.y, b.z);
           this.scene.add(mesh);
-          this.breachMeshes.set(b.id, mesh);
+          entry = {
+            mesh,
+            core: (mesh.getObjectByName('core') as THREE.Mesh | undefined) ?? null,
+            ring: (mesh.getObjectByName('ring') as THREE.Mesh | undefined) ?? null,
+            pillar: (mesh.getObjectByName('pillar') as THREE.Mesh | undefined) ?? null,
+            shards: (mesh.getObjectByName('shards') as THREE.Group | undefined) ?? null,
+          };
+          this.breachMeshes.set(b.id, entry);
         }
-        mesh.userData.sealed = false;
+        entry.mesh.userData.sealed = false;
       }
     }
-    for (const [id, mesh] of this.breachMeshes.entries()) {
-      if (!activeBreachIds.has(id)) {
-        this.scene.remove(mesh);
+    for (const [id, entry] of this.breachMeshes.entries()) {
+      if (!this._activeIds.has(id)) {
+        this.scene.remove(entry.mesh);
         this.breachMeshes.delete(id);
       }
     }
 
     // Sync Dropped Remnants (死亡掉落殘念)
-    const activeRemnantIds = new Set<string>();
+    this._activeIds.clear();
     for (const rem of this.serverDroppedRemnants) {
-      activeRemnantIds.add(rem.id);
+      this._activeIds.add(rem.id);
       if (!this.remnantMeshes.has(rem.id)) {
         const mesh = createDroppedRemnantMesh();
         mesh.position.set(rem.x, rem.y, rem.z);
         this.scene.add(mesh);
-        this.remnantMeshes.set(rem.id, mesh);
+        this.remnantMeshes.set(rem.id, {
+          mesh,
+          orb: mesh.getObjectByName('orb') ?? null,
+          halo: mesh.getObjectByName('halo') ?? null,
+        });
       }
     }
-    for (const [id, mesh] of this.remnantMeshes.entries()) {
-      if (!activeRemnantIds.has(id)) {
-        this.scene.remove(mesh);
+    for (const [id, entry] of this.remnantMeshes.entries()) {
+      if (!this._activeIds.has(id)) {
+        this.scene.remove(entry.mesh);
         this.remnantMeshes.delete(id);
       }
     }
@@ -1349,6 +1425,11 @@ export class ThreeGameEngine {
     if (this.serverEscapeRift?.active) {
       if (!this.escapeRiftMesh) {
         this.escapeRiftMesh = createEscapeRiftMesh();
+        this.escapeRiftParts = {
+          portalRing: this.escapeRiftMesh.getObjectByName('portalRing') ?? null,
+          innerRing: this.escapeRiftMesh.getObjectByName('innerRing') ?? null,
+          vortex: this.escapeRiftMesh.getObjectByName('vortex') ?? null,
+        };
         this.scene.add(this.escapeRiftMesh);
       }
       this.escapeRiftMesh.position.set(
@@ -1456,19 +1537,20 @@ export class ThreeGameEngine {
     this.remoteMotion.clear();
     for (const entry of this.itemMeshes.values()) this.scene.remove(entry.mesh);
     this.itemMeshes.clear();
-    for (const mesh of this.decoyMeshes.values()) this.scene.remove(mesh);
+    for (const entry of this.decoyMeshes.values()) this.scene.remove(entry.mesh);
     this.decoyMeshes.clear();
-    for (const mesh of this.trapMeshes.values()) this.scene.remove(mesh);
+    for (const entry of this.trapMeshes.values()) this.scene.remove(entry.mesh);
     this.trapMeshes.clear();
-    for (const mesh of this.mistMeshes.values()) this.scene.remove(mesh);
+    for (const entry of this.mistMeshes.values()) this.scene.remove(entry.mesh);
     this.mistMeshes.clear();
-    for (const mesh of this.breachMeshes.values()) this.scene.remove(mesh);
+    for (const entry of this.breachMeshes.values()) this.scene.remove(entry.mesh);
     this.breachMeshes.clear();
-    for (const mesh of this.remnantMeshes.values()) this.scene.remove(mesh);
+    for (const entry of this.remnantMeshes.values()) this.scene.remove(entry.mesh);
     this.remnantMeshes.clear();
     if (this.escapeRiftMesh) {
       this.scene.remove(this.escapeRiftMesh);
       this.escapeRiftMesh = null;
+      this.escapeRiftParts = null;
     }
     this.serverBreaches = [];
     this.serverDroppedRemnants = [];
@@ -1717,7 +1799,7 @@ export class ThreeGameEngine {
   }
 
   private scheduleNextTick(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.renderingPaused) return;
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
     } else {
@@ -1726,7 +1808,12 @@ export class ThreeGameEngine {
   }
 
   private tick = (): void => {
-    if (this.disposed) return;
+    if (this.disposed || this.renderingPaused) return;
+    if (document.hidden) {
+      this.lastTime = performance.now();
+      this.scheduleNextTick();
+      return;
+    }
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
@@ -1826,6 +1913,7 @@ export class ThreeGameEngine {
         this.prevSimX = this.currSimX;
         this.prevSimY = this.currSimY;
         this.prevSimZ = this.currSimZ;
+        const prevGhostVy = this.localGhostMotion.vy ?? 0;
         stepSingleGhostMotion(
           this.localGhostMotion,
           input,
@@ -1833,6 +1921,9 @@ export class ThreeGameEngine {
           effObs,
           this.currentMapId,
         );
+        if (prevGhostVy < -7.5 && (this.localGhostMotion.vy ?? 0) === 0) {
+          this.addCameraTrauma(0.24);
+        }
         this.currSimX = this.localGhostMotion.x;
         this.currSimY = this.localGhostMotion.y;
         this.currSimZ = this.localGhostMotion.z;
@@ -2098,6 +2189,23 @@ export class ThreeGameEngine {
       } else {
         statusMat.opacity = 0;
       }
+
+      // Keep survivor nameplates clearly readable at distance (especially for multiplayer player-ghosts)
+      const labelDist = Math.hypot(
+        nx - this.camera.position.x,
+        rig.group.position.y + 2.4 - this.camera.position.y,
+        nz - this.camera.position.z,
+      );
+      if (this.localIsGhost) {
+        const s = THREE.MathUtils.clamp(labelDist / 10, 1.0, 4.6);
+        rig.labelSprite.scale.set(2.3 * s, 0.58 * s, 1);
+        rig.labelSprite.position.y = 2.45 + (s - 1) * 0.26;
+        rig.labelSprite.visible = true;
+      } else {
+        const s = THREE.MathUtils.clamp(labelDist / 16, 1.0, 2.4);
+        rig.labelSprite.scale.set(2.1 * s, 0.52 * s, 1);
+        rig.labelSprite.position.y = 2.42 + (s - 1) * 0.16;
+      }
     }
 
     // Interpolate & animate Ghosts (A, B, C)
@@ -2254,7 +2362,7 @@ export class ThreeGameEngine {
 
     // Animate floating items
     for (const entry of this.itemMeshes.values()) {
-      const bob = entry.mesh.getObjectByName('bob');
+      const bob = entry.bob;
       if (bob) {
         bob.rotation.y += dt * 1.8;
         bob.position.y = 0.95 + Math.sin(elapsedSec * 3.0 + entry.mesh.position.x) * 0.16;
@@ -2262,8 +2370,8 @@ export class ThreeGameEngine {
     }
 
     // Animate active Decoy Bells sound waves
-    for (const dec of this.decoyMeshes.values()) {
-      const wave = dec.getObjectByName('wave') as THREE.Mesh | undefined;
+    for (const entry of this.decoyMeshes.values()) {
+      const wave = entry.wave;
       if (wave) {
         const s = 1 + ((elapsedSec * 2.5) % 1) * 3.2;
         wave.scale.setScalar(s);
@@ -2272,12 +2380,11 @@ export class ThreeGameEngine {
     }
 
     // Animate armed Snare Traps & Mist Clouds
-    for (const trap of this.trapMeshes.values()) {
-      const sigil = trap.getObjectByName('sigil');
-      if (sigil) sigil.rotation.z += dt * 1.4;
+    for (const entry of this.trapMeshes.values()) {
+      if (entry.sigil) entry.sigil.rotation.z += dt * 1.4;
     }
-    for (const mist of this.mistMeshes.values()) {
-      const dome = mist.getObjectByName('dome');
+    for (const entry of this.mistMeshes.values()) {
+      const dome = entry.dome;
       if (dome) {
         dome.rotation.y += dt * 0.65;
         const pulse = 0.94 + Math.sin(elapsedSec * 2.8) * 0.06;
@@ -2286,12 +2393,9 @@ export class ThreeGameEngine {
     }
 
     // Animate Malice Breaches (惡念缺口)
-    for (const mesh of this.breachMeshes.values()) {
+    for (const entry of this.breachMeshes.values()) {
+      const { mesh, core, ring, pillar, shards } = entry;
       const sealed = Boolean(mesh.userData.sealed);
-      const core = mesh.getObjectByName('core') as THREE.Mesh | undefined;
-      const ring = mesh.getObjectByName('ring') as THREE.Mesh | undefined;
-      const pillar = mesh.getObjectByName('pillar') as THREE.Mesh | undefined;
-      const shards = mesh.getObjectByName('shards') as THREE.Group | undefined;
       if (core) {
         core.rotation.y += dt * (sealed ? 0.5 : 2.3);
         core.position.y = (sealed ? 1.25 : 1.9) + Math.sin(elapsedSec * 3.1 + mesh.position.x) * 0.16;
@@ -2326,25 +2430,23 @@ export class ThreeGameEngine {
     }
 
     // Animate Dropped Remnants (掉落殘念)
-    for (const mesh of this.remnantMeshes.values()) {
-      const orb = mesh.getObjectByName('orb');
-      const halo = mesh.getObjectByName('halo');
+    for (const entry of this.remnantMeshes.values()) {
+      const { mesh, orb, halo } = entry;
+      const yBob = 1.05 + Math.sin(elapsedSec * 3.6 + mesh.position.x) * 0.18;
       if (orb) {
         orb.rotation.y += dt * 2.6;
-        orb.position.y = 1.05 + Math.sin(elapsedSec * 3.6 + mesh.position.x) * 0.18;
+        orb.position.y = yBob;
       }
       if (halo) {
         halo.rotation.x += dt * 1.8;
         halo.rotation.y -= dt * 2.1;
-        halo.position.y = 1.05 + Math.sin(elapsedSec * 3.6 + mesh.position.x) * 0.18;
+        halo.position.y = yBob;
       }
     }
 
     // Animate Act 4 Escape Rift (回歸現實之裂隙)
-    if (this.escapeRiftMesh && this.escapeRiftMesh.visible) {
-      const portalRing = this.escapeRiftMesh.getObjectByName('portalRing');
-      const innerRing = this.escapeRiftMesh.getObjectByName('innerRing');
-      const vortex = this.escapeRiftMesh.getObjectByName('vortex');
+    if (this.escapeRiftMesh && this.escapeRiftMesh.visible && this.escapeRiftParts) {
+      const { portalRing, innerRing, vortex } = this.escapeRiftParts;
       if (portalRing) portalRing.rotation.y += dt * 1.1;
       if (innerRing) {
         innerRing.rotation.y -= dt * 2.1;
@@ -2369,14 +2471,13 @@ export class ThreeGameEngine {
 
     // Animate floating Will-o'-the-Wisps & flickering bell tower light (ancient_village only)
     if (this.currentMapId === 'ancient_village') {
-      if (this.envGroup) {
-        const wispGroup = this.envGroup.getObjectByName('wisps');
-        if (wispGroup) {
-          for (const child of wispGroup.children) {
-            const ud = child.userData as { baseY?: number; phase?: number };
-            if (ud.baseY !== undefined && ud.phase !== undefined) {
-              child.position.y = ud.baseY + Math.sin(elapsedSec * 1.6 + ud.phase) * 0.45;
-            }
+      if (this.wispGroup) {
+        const children = this.wispGroup.children;
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
+          const ud = child.userData as { baseY?: number; phase?: number };
+          if (ud.baseY !== undefined && ud.phase !== undefined) {
+            child.position.y = ud.baseY + Math.sin(elapsedSec * 1.6 + ud.phase) * 0.45;
           }
         }
       }

@@ -287,6 +287,7 @@ export interface GhostState {
   type: GhostType;
   x: number;
   y?: number; // ground height elevation in meters
+  vy?: number; // vertical velocity in m/s for realistic gravity falling
   z: number;
   yaw: number;
   state: GhostBehaviorState;
@@ -450,6 +451,7 @@ export interface RoomSummary {
   maxPlayers: number;
   phase: MatchPhase;
   mapId: MapId;
+  matchDuration?: number;
   ghostConfig: GhostConfig;
 }
 
@@ -468,6 +470,7 @@ export interface RoomInfo {
   maxPlayers: number;
   phase: MatchPhase;
   mapId: MapId;
+  matchDuration: number;
   devModeEnabled: boolean;
   ghostConfig: GhostConfig;
   seed: number;
@@ -544,6 +547,7 @@ export type ClientMessage =
       ghostConfig?: GhostConfig;
       mapId?: MapId;
       devModeEnabled?: boolean;
+      matchDuration?: number;
     }
   | { type: 'join_room'; code: string; name: string }
   | { type: 'leave_room' }
@@ -552,6 +556,7 @@ export type ClientMessage =
       ghostConfig: GhostConfig;
       mapId?: MapId;
       devModeEnabled?: boolean;
+      matchDuration?: number;
     }
   | { type: 'set_role'; role: PlayerRole }
   | { type: 'start_match' }

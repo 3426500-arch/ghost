@@ -41,7 +41,7 @@ export const DESK_ITEM_META: Record<DeskMenuItemId, DeskItemMeta> = {
   },
   phone: {
     id: 'phone',
-    title: '聯繫人',
+    title: '被害名冊',
     desc: '查看自己的 UID、搜尋好友並開啟文字聊天室',
   },
   cup: {
@@ -106,6 +106,7 @@ export function StudyDeskMenu({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const vigRef = useRef<HTMLDivElement | null>(null);
   const cursorRef = useRef<HTMLDivElement | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
   const flameRef = useRef<SVGPathElement | null>(null);
   const haloRef = useRef<HTMLDivElement | null>(null);
 
@@ -119,12 +120,15 @@ export function StudyDeskMenu({
   onFlashRef.current = onPointerFlash;
 
   const [hoveredId, setHoveredId] = useState<DeskMenuItemId | null>(null);
-  const [cursorPos, setCursorPos] = useState({ x: -200, y: -200, visible: false });
+  const [cursorVisible, setCursorVisible] = useState(false);
   const [cursorOverText, setCursorOverText] = useState(false);
   const [lampFlicker, setLampFlicker] = useState(false);
   const [lampLevelLabel, setLampLevelLabel] = useState<'微暗' | '適中' | '明亮'>('適中');
   const [webglLost, setWebglLost] = useState(false);
 
+  const cursorPosRef = useRef({ x: -200, y: -200 });
+  const cursorVisibleRef = useRef(false);
+  const cursorOverTextRef = useRef(false);
   const flickerTimerRef = useRef<number | null>(null);
   const lampLevelRef = useRef<number>(1.0);
   const openGroupRef = useRef<THREE.Group | null>(null);
@@ -139,6 +143,23 @@ export function StudyDeskMenu({
     }
   }, [activeModalId]);
 
+  const positionTooltipEl = (x: number, y: number) => {
+    const el = tooltipRef.current;
+    if (!el) return;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const left = Math.min(Math.max(16, x + 26), vw - 270);
+    const top = Math.min(Math.max(16, y - 14), vh - 96);
+    el.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+  };
+
+  // Sync tooltip position immediately when hovered item changes
+  useEffect(() => {
+    if (hoveredId && !activeModalId) {
+      positionTooltipEl(cursorPosRef.current.x, cursorPosRef.current.y);
+    }
+  }, [hoveredId, activeModalId]);
+
   // Global custom lantern cursor tracking & click-to-dim flicker (left & right mouse buttons)
   useEffect(() => {
     const move = (e: PointerEvent) => {
@@ -146,15 +167,27 @@ export function StudyDeskMenu({
       const isTextControl = Boolean(
         target?.closest('input, textarea, select, [contenteditable="true"]'),
       );
-      setCursorOverText(isTextControl);
-      setCursorPos({ x: e.clientX, y: e.clientY, visible: true });
+      if (isTextControl !== cursorOverTextRef.current) {
+        cursorOverTextRef.current = isTextControl;
+        setCursorOverText(isTextControl);
+      }
+      if (!cursorVisibleRef.current) {
+        cursorVisibleRef.current = true;
+        setCursorVisible(true);
+      }
+      cursorPosRef.current.x = e.clientX;
+      cursorPosRef.current.y = e.clientY;
       if (cursorRef.current) {
         cursorRef.current.style.transform = `translate3d(${e.clientX - 18}px, ${e.clientY - 22}px, 0)`;
       }
+      positionTooltipEl(e.clientX, e.clientY);
     };
 
     const leave = () => {
-      setCursorPos((p) => ({ ...p, visible: false }));
+      if (cursorVisibleRef.current) {
+        cursorVisibleRef.current = false;
+        setCursorVisible(false);
+      }
     };
 
     const triggerFlicker = () => {
@@ -206,7 +239,7 @@ export function StudyDeskMenu({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.display = 'block';
@@ -1123,9 +1156,9 @@ export function StudyDeskMenu({
     key.position.set(3.3, 3.4, -0.3);
     key.castShadow = !isSoftwareGl;
     if (!isSoftwareGl) {
-      key.shadow.mapSize.set(2048, 2048);
+      key.shadow.mapSize.set(1024, 1024);
       key.shadow.bias = -0.001;
-      key.shadow.radius = 4;
+      key.shadow.radius = 3;
     }
     scene.add(key);
     const fire = new THREE.PointLight(0xff8a2a, 5.2, 0, 1.4);
@@ -1310,6 +1343,10 @@ export function StudyDeskMenu({
 
     const tick = () => {
       if (disposed) return;
+      if (document.hidden) {
+        frameId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
 
@@ -1402,9 +1439,14 @@ export function StudyDeskMenu({
   const hoveredMeta = hoveredId && !activeModalId ? DESK_ITEM_META[hoveredId] : null;
   const totalSocialBadge = unreadBadgeCount + pendingRequestCount;
 
-  // Smart tooltip positioning so it never clips viewport edges
-  const tooltipLeft = Math.min(Math.max(16, cursorPos.x + 26), (typeof window !== 'undefined' ? window.innerWidth : 1280) - 270);
-  const tooltipTop = Math.min(Math.max(16, cursorPos.y - 14), (typeof window !== 'undefined' ? window.innerHeight : 720) - 96);
+  const initialTooltipLeft = Math.min(
+    Math.max(16, cursorPosRef.current.x + 26),
+    (typeof window !== 'undefined' ? window.innerWidth : 1280) - 270,
+  );
+  const initialTooltipTop = Math.min(
+    Math.max(16, cursorPosRef.current.y - 14),
+    (typeof window !== 'undefined' ? window.innerHeight : 720) - 96,
+  );
 
   return (
     <div
@@ -1448,7 +1490,7 @@ export function StudyDeskMenu({
           <>
             <span aria-hidden="true" className="text-[#8a7054]">·</span>
             <span className="text-[#fbbf24] font-medium">
-              聯繫人新通知 {totalSocialBadge}
+              被害名冊新通知 {totalSocialBadge}
             </span>
           </>
         )}
@@ -1458,43 +1500,15 @@ export function StudyDeskMenu({
         <span>提燈亮度：{lampLevelLabel}</span>
       </div>
 
-      {/* Subtle bottom accessible quick index bar for touch / keyboard discoverability */}
-      {!activeModalId && (
-        <div className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-1.5 sm:gap-3 px-4 py-1.5 max-w-[95vw] rounded-[4px] bg-[#0b0705]/78 border border-[#9a7248]/22 text-[11px] text-[#cbb89d]">
-          {(['ears', 'paper', 'folder', 'case', 'phone', 'pen', 'cup'] as DeskMenuItemId[]).map((id) => {
-            const meta = DESK_ITEM_META[id];
-            const isActive = hoveredId === id;
-            const showDot = id === 'phone' && totalSocialBadge > 0;
-            return (
-              <button
-                key={id}
-                type="button"
-                data-testid={`desk-quick-${id}`}
-                onMouseEnter={() => setHoveredId(id)}
-                onMouseLeave={() => setHoveredId((prev) => (prev === id ? null : prev))}
-                onClick={() => onSelectItem(id)}
-                className={`px-2 py-1 rounded-[3px] whitespace-nowrap transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-[#fef3c7] bg-[#3f2610]/90'
-                    : 'text-[#cbb89d] hover:text-[#f5ebd9] hover:bg-[#23150a]/80'
-                }`}
-              >
-                {meta.title}
-                {showDot ? ` (${totalSocialBadge})` : ''}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       {/* Two-line floating hover tooltip */}
-      {hoveredMeta && cursorPos.visible && (
+      {hoveredMeta && cursorVisible && (
         <div
+          ref={tooltipRef}
           data-testid="desk-hover-tooltip"
-          className="pointer-events-none fixed z-40 px-3.5 py-2.5 rounded-[4px] bg-[#140d09]/95 border border-[#b8894c]/55 shadow-[0_12px_32px_rgba(0,0,0,0.8)] max-w-[250px]"
+          className="pointer-events-none fixed top-0 left-0 z-40 px-3.5 py-2.5 rounded-[4px] bg-[#140d09]/95 border border-[#b8894c]/55 shadow-[0_12px_32px_rgba(0,0,0,0.8)] max-w-[250px]"
           style={{
-            left: `${tooltipLeft}px`,
-            top: `${tooltipTop}px`,
+            transform: `translate3d(${initialTooltipLeft}px, ${initialTooltipTop}px, 0)`,
+            willChange: 'transform',
           }}
         >
           <div className="font-display text-base font-bold tracking-[0.14em] text-[#fef3c7] leading-snug">
@@ -1513,7 +1527,7 @@ export function StudyDeskMenu({
         data-testid="lantern-cursor"
         data-flicker={lampFlicker ? 'true' : 'false'}
         className={`pointer-events-none fixed top-0 left-0 z-[120] transition-opacity duration-100 ${
-          cursorPos.visible && !cursorOverText ? 'opacity-100' : 'opacity-0'
+          cursorVisible && !cursorOverText ? 'opacity-100' : 'opacity-0'
         }`}
         style={{
           willChange: 'transform',

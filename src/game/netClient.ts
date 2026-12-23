@@ -270,9 +270,10 @@ export class NetClient {
     ghostConfig?: GhostConfig,
     mapId?: MapId,
     devModeEnabled?: boolean,
+    matchDuration?: number,
   ): void {
     this.playerName = name;
-    this.send({ type: 'create_room', name, ghostConfig, mapId, devModeEnabled });
+    this.send({ type: 'create_room', name, ghostConfig, mapId, devModeEnabled, matchDuration });
   }
 
   public joinRoom(code: string, name: string): void {
@@ -288,8 +289,13 @@ export class NetClient {
     this.send({ type: 'list_rooms' });
   }
 
-  public updateConfig(ghostConfig: GhostConfig, mapId?: MapId, devModeEnabled?: boolean): void {
-    this.send({ type: 'update_config', ghostConfig, mapId, devModeEnabled });
+  public updateConfig(
+    ghostConfig: GhostConfig,
+    mapId?: MapId,
+    devModeEnabled?: boolean,
+    matchDuration?: number,
+  ): void {
+    this.send({ type: 'update_config', ghostConfig, mapId, devModeEnabled, matchDuration });
   }
 
   public updateName(name: string): void {

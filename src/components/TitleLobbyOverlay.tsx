@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  Clock,
   Compass,
   Copy,
   DoorOpen,
@@ -19,7 +20,13 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { UserAccountProfile } from '../services/accountService';
-import { MAX_AI_GHOST_PER_TYPE, MIN_TOTAL_GHOSTS } from '../shared/gameSimulation';
+import {
+  MATCH_DURATION_STEP_SECONDS,
+  MAX_AI_GHOST_PER_TYPE,
+  MAX_MATCH_DURATION_SECONDS,
+  MIN_MATCH_DURATION_SECONDS,
+  MIN_TOTAL_GHOSTS,
+} from '../shared/gameSimulation';
 import {
   MAP_CATALOG,
   type FriendStatusInfo,
@@ -89,14 +96,31 @@ interface TitleLobbyOverlayProps {
   onClearError: () => void;
   selectedMapId: MapId;
   onSelectMap: (mapId: MapId) => void;
+  matchDuration: number;
+  onChangeMatchDuration: (seconds: number) => void;
   devModeEnabled: boolean;
   onToggleDevMode: (enabled: boolean) => void;
-  onQuickSoloStart: (ghostConfig: GhostConfig, mapId: MapId, devModeEnabled: boolean) => void;
-  onCreateRoom: (ghostConfig: GhostConfig, mapId: MapId, devModeEnabled: boolean) => void;
+  onQuickSoloStart: (
+    ghostConfig: GhostConfig,
+    mapId: MapId,
+    devModeEnabled: boolean,
+    matchDuration: number,
+  ) => void;
+  onCreateRoom: (
+    ghostConfig: GhostConfig,
+    mapId: MapId,
+    devModeEnabled: boolean,
+    matchDuration: number,
+  ) => void;
   onJoinRoom: (code: string) => void;
   onRefreshRooms: () => void;
   onReconnectNow: () => void;
-  onUpdateConfig: (cfg: GhostConfig, mapId?: MapId, devModeEnabled?: boolean) => void;
+  onUpdateConfig: (
+    cfg: GhostConfig,
+    mapId?: MapId,
+    devModeEnabled?: boolean,
+    matchDuration?: number,
+  ) => void;
   onSetRole: (role: PlayerRole) => void;
   onStartMatch: () => void;
   onLeaveRoom: () => void;
@@ -263,6 +287,96 @@ function DevModeToggleRow({
   );
 }
 
+const DURATION_PRESET_MINUTES = [3, 5, 8, 10, 15];
+
+function MatchDurationSelector({
+  durationSec,
+  onChange,
+  disabled = false,
+  compact = false,
+}: {
+  durationSec: number;
+  onChange: (nextSec: number) => void;
+  disabled?: boolean;
+  compact?: boolean;
+}) {
+  const minutes = Math.max(1, Math.round(durationSec / 60));
+  const minMinutes = Math.round(MIN_MATCH_DURATION_SECONDS / 60);
+  const maxMinutes = Math.round(MAX_MATCH_DURATION_SECONDS / 60);
+
+  const stepDuration = (deltaSec: number) => {
+    const next = Math.max(
+      MIN_MATCH_DURATION_SECONDS,
+      Math.min(MAX_MATCH_DURATION_SECONDS, durationSec + deltaSec),
+    );
+    onChange(next);
+  };
+
+  return (
+    <div
+      className={`medieval-card-parchment rounded-[4px] ${compact ? 'p-3' : 'p-3.5'} space-y-2.5`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5a4027]">
+        <span className="font-display font-bold tracking-[0.12em] flex items-center gap-1.5 text-[#3e2915]">
+          <Clock className="w-3.5 h-3.5 text-[#7c4d21]" />
+          對局時長{disabled ? '（由房主調整）' : `（${minMinutes}–${maxMinutes} 分鐘）`}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="減少遊戲時長"
+            data-testid="duration-minus"
+            disabled={disabled || durationSec <= MIN_MATCH_DURATION_SECONDS}
+            onClick={() => stepDuration(-MATCH_DURATION_STEP_SECONDS)}
+            className="medieval-icon-btn w-7 h-7 flex items-center justify-center rounded-[4px] disabled:opacity-35 cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <span
+            data-testid="duration-value"
+            className="font-mono-num text-sm font-bold text-[#2b1c10] min-w-[4.5rem] text-center"
+          >
+            {minutes} 分鐘
+          </span>
+          <button
+            type="button"
+            aria-label="增加遊戲時長"
+            data-testid="duration-plus"
+            disabled={disabled || durationSec >= MAX_MATCH_DURATION_SECONDS}
+            onClick={() => stepDuration(MATCH_DURATION_STEP_SECONDS)}
+            className="medieval-icon-btn w-7 h-7 flex items-center justify-center rounded-[4px] disabled:opacity-35 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {DURATION_PRESET_MINUTES.map((m) => {
+          const sec = m * 60;
+          const active = durationSec === sec;
+          return (
+            <button
+              key={m}
+              type="button"
+              disabled={disabled}
+              data-testid={`duration-preset-${m}`}
+              onClick={() => onChange(sec)}
+              className={`px-2.5 py-1 text-[11px] font-mono-num font-bold rounded-[3px] border transition-colors ${
+                active
+                  ? 'medieval-wax-badge'
+                  : 'bg-[#e9d5ab]/80 border-[#8f6a3c]/55 text-[#3e2915] hover:bg-[#dec38d]'
+              } ${disabled ? 'cursor-default opacity-75' : 'cursor-pointer'}`}
+            >
+              {m} 分鐘
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function TitleLobbyOverlay({
   mode,
   lanternPhase,
@@ -287,6 +401,8 @@ export function TitleLobbyOverlay({
   onClearError,
   selectedMapId,
   onSelectMap,
+  matchDuration,
+  onChangeMatchDuration,
   devModeEnabled,
   onToggleDevMode,
   onQuickSoloStart,
@@ -313,6 +429,7 @@ export function TitleLobbyOverlay({
 
   const activeConfig = mode === 'lobby' && room ? room.ghostConfig : localGhostConfig;
   const activeMapId: MapId = mode === 'lobby' && room ? room.mapId : selectedMapId;
+  const activeMatchDuration = mode === 'lobby' && room ? room.matchDuration : matchDuration;
   const activeDevMode = mode === 'lobby' && room ? room.devModeEnabled : devModeEnabled;
   const isHost = mode === 'lobby' && room ? room.hostId === playerId : true;
   const totalAiGhosts = activeConfig.countA + activeConfig.countB + activeConfig.countC;
@@ -326,21 +443,28 @@ export function TitleLobbyOverlay({
   const handleSelectMap = (nextMap: MapId) => {
     onSelectMap(nextMap);
     if (mode === 'lobby' && room && isHost) {
-      onUpdateConfig(room.ghostConfig, nextMap, room.devModeEnabled);
+      onUpdateConfig(room.ghostConfig, nextMap, room.devModeEnabled, room.matchDuration);
+    }
+  };
+
+  const handleChangeDuration = (nextDuration: number) => {
+    onChangeMatchDuration(nextDuration);
+    if (mode === 'lobby' && room && isHost) {
+      onUpdateConfig(room.ghostConfig, room.mapId, room.devModeEnabled, nextDuration);
     }
   };
 
   const handleToggleDev = (nextDev: boolean) => {
     onToggleDevMode(nextDev);
     if (mode === 'lobby' && room && isHost) {
-      onUpdateConfig(room.ghostConfig, room.mapId, nextDev);
+      onUpdateConfig(room.ghostConfig, room.mapId, nextDev, room.matchDuration);
     }
   };
 
   const applyGhostPreset = (preset: GhostConfig) => {
     if (mode === 'lobby' && room) {
       if (!isHost) return;
-      onUpdateConfig(preset, room.mapId, room.devModeEnabled);
+      onUpdateConfig(preset, room.mapId, room.devModeEnabled, room.matchDuration);
     } else {
       setLocalGhostConfig(preset);
     }
@@ -355,7 +479,7 @@ export function TitleLobbyOverlay({
     const nextTotal = next.countA + next.countB + next.countC + playerGhosts;
     if (nextTotal < MIN_TOTAL_GHOSTS) return;
     if (mode === 'lobby' && room) {
-      onUpdateConfig(next, room.mapId, room.devModeEnabled);
+      onUpdateConfig(next, room.mapId, room.devModeEnabled, room.matchDuration);
     } else {
       setLocalGhostConfig(next);
     }
@@ -767,6 +891,11 @@ export function TitleLobbyOverlay({
                 tone="amber"
               />
 
+              <MatchDurationSelector
+                durationSec={matchDuration}
+                onChange={handleChangeDuration}
+              />
+
               <DevModeToggleRow enabled={devModeEnabled} onToggle={handleToggleDev} />
 
               <div className="space-y-3">
@@ -863,7 +992,14 @@ export function TitleLobbyOverlay({
                 <button
                   type="button"
                   data-start="true"
-                  onClick={() => onQuickSoloStart(localGhostConfig, selectedMapId, devModeEnabled)}
+                  onClick={() =>
+                    onQuickSoloStart(
+                      localGhostConfig,
+                      selectedMapId,
+                      devModeEnabled,
+                      matchDuration,
+                    )
+                  }
                   className="medieval-leather-btn flex-1 flex items-center justify-center gap-2.5 px-5 py-3.5 font-display text-base font-bold tracking-[0.2em] rounded-[5px] whitespace-nowrap cursor-pointer"
                 >
                   <BrassCornerClasps size="sm" />
@@ -984,11 +1120,19 @@ export function TitleLobbyOverlay({
                   compact
                 />
 
+                <MatchDurationSelector
+                  durationSec={matchDuration}
+                  onChange={handleChangeDuration}
+                  compact
+                />
+
                 <DevModeToggleRow enabled={devModeEnabled} onToggle={handleToggleDev} />
 
                 <button
                   type="button"
-                  onClick={() => onCreateRoom(localGhostConfig, selectedMapId, devModeEnabled)}
+                  onClick={() =>
+                    onCreateRoom(localGhostConfig, selectedMapId, devModeEnabled, matchDuration)
+                  }
                   className="medieval-leather-btn w-full flex items-center justify-center gap-2 px-4 py-3 font-display text-sm font-bold tracking-[0.16em] rounded-[5px] whitespace-nowrap cursor-pointer"
                 >
                   <BrassCornerClasps size="sm" />
@@ -1060,6 +1204,11 @@ export function TitleLobbyOverlay({
                             <span className="ml-2 px-1.5 py-0.5 text-[10px] rounded-[2px] bg-[#d4b680]/65 border border-[#8f6a3c]/45 text-[#3e2915]">
                               {MAP_CATALOG[r.mapId]?.name ?? '廢棄工廠'}
                             </span>
+                            {r.matchDuration ? (
+                              <span className="ml-1.5 px-1.5 py-0.5 text-[10px] font-mono-num rounded-[2px] bg-[#e5cfa3]/70 border border-[#8f6a3c]/40 text-[#5a3b1b]">
+                                {Math.round(r.matchDuration / 60)}分
+                              </span>
+                            ) : null}
                             <span className="text-[#694d30] ml-2 font-mono-num">
                               {r.playerCount}/{r.maxPlayers} 人
                             </span>
@@ -1261,13 +1410,19 @@ export function TitleLobbyOverlay({
                 />
               </div>
 
-              {/* Map Selection & Developer Mode */}
+              {/* Map Selection, Match Duration & Developer Mode */}
               <div className="space-y-3">
                 <MapSelectorGrid
                   selectedMapId={activeMapId}
                   onSelect={handleSelectMap}
                   disabled={!isHost}
                   tone="crimson"
+                  compact
+                />
+                <MatchDurationSelector
+                  durationSec={activeMatchDuration}
+                  onChange={handleChangeDuration}
+                  disabled={!isHost}
                   compact
                 />
                 <DevModeToggleRow
@@ -1397,7 +1552,11 @@ export function TitleLobbyOverlay({
                   >
                     <BrassCornerClasps size="sm" />
                     <Play className="w-4 h-4 fill-current" />
-                    <span>{lobbyHumans === 0 ? '至少需 1 名調查員' : '開始 5 分鐘尋跡對局'}</span>
+                    <span>
+                      {lobbyHumans === 0
+                        ? '至少需 1 名調查員'
+                        : `開始 ${Math.max(1, Math.round(activeMatchDuration / 60))} 分鐘尋跡對局`}
+                    </span>
                   </button>
                 ) : (
                   <div className="text-sm font-display font-semibold text-[#5a4027]">

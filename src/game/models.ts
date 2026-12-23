@@ -124,6 +124,12 @@ export function buildMapEnvironment(
 ): MapEnvironmentHandle {
   if (mapId === 'ancient_village') {
     const group = buildAncientVillageEnvironment(scene, obstacles, textures);
+    group.updateMatrixWorld(true);
+    const wispGroup = group.getObjectByName('wisps');
+    group.traverse((obj) => {
+      if (obj === wispGroup || (wispGroup && obj.parent === wispGroup)) return;
+      obj.matrixAutoUpdate = false;
+    });
     return {
       group,
       dispose: () => {
@@ -2246,17 +2252,26 @@ export function createRemotePlayerMesh(
 
   bodyRoot.add(legL, legR, torso, belt, buckle, collar, head, hood, scarf, pack, bedroll, armL, armR);
 
-  // Floating Name Sprite
+  // Floating Name Sprite (fog-free & tone-mapping-independent so player-ghosts & teammates always see survivor nameplates clearly)
   const labelCanvas = document.createElement('canvas');
-  labelCanvas.width = 256;
-  labelCanvas.height = 64;
+  labelCanvas.width = 384;
+  labelCanvas.height = 96;
   const labelTex = new THREE.CanvasTexture(labelCanvas);
   labelTex.colorSpace = THREE.SRGBColorSpace;
   const labelSprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false }),
+    new THREE.SpriteMaterial({
+      map: labelTex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    }),
   );
   labelSprite.position.y = 2.42;
   labelSprite.scale.set(2.1, 0.52, 1);
+  labelSprite.renderOrder = 999;
+  labelSprite.frustumCulled = false;
 
   const rig: PlayerMeshRig = {
     group,
@@ -2288,19 +2303,27 @@ export function updatePlayerLabelSprite(
   rig.lastLabelText = key;
 
   const ctx = rig.labelCanvas.getContext('2d')!;
-  ctx.clearRect(0, 0, 256, 64);
-  ctx.fillStyle = 'rgba(11, 15, 22, 0.82)';
-  ctx.fillRect(16, 10, 224, 44);
-  ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(16, 10, 224, 44);
+  const w = rig.labelCanvas.width;
+  const h = rig.labelCanvas.height;
+  ctx.clearRect(0, 0, w, h);
 
-  ctx.fillStyle = '#f8f4ec';
-  ctx.font = '600 22px "Noto Sans TC", sans-serif';
+  // High-contrast backing & accent border
+  ctx.fillStyle = 'rgba(10, 12, 18, 0.88)';
+  ctx.fillRect(18, 12, w - 36, h - 24);
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(18, 12, w - 36, h - 24);
+
+  const hearts = '♥'.repeat(Math.max(0, lives));
+  const labelText = hearts ? `${name} ${hearts}` : name;
+  ctx.font = '700 32px "Noto Sans TC", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const hearts = '♥'.repeat(Math.max(0, lives));
-  ctx.fillText(`${name} ${hearts}`, 128, 33);
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.strokeText(labelText, w * 0.5, h * 0.52, w - 64);
+  ctx.fillStyle = '#fff9ef';
+  ctx.fillText(labelText, w * 0.5, h * 0.52, w - 64);
   (rig.labelSprite.material.map as THREE.CanvasTexture).needsUpdate = true;
 }
 

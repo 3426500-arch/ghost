@@ -44,8 +44,19 @@ import {
 
 export const FIXED_SIM_DT = 1 / 30; // 30Hz authoritative tick & client prediction step
 
-export const MATCH_DURATION_SECONDS = 300; // 5 minutes
+export const MATCH_DURATION_SECONDS = 300; // Default 5 minutes
+export const MIN_MATCH_DURATION_SECONDS = 60; // 1 minute minimum
+export const MAX_MATCH_DURATION_SECONDS = 1800; // 30 minutes maximum
+export const MATCH_DURATION_STEP_SECONDS = 60; // 1 minute step
 export const MIN_TOTAL_GHOSTS = 3; // At least 3 ghosts & 3 Malice Breaches per match
+
+export function sanitizeMatchDuration(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return MATCH_DURATION_SECONDS;
+  }
+  const rounded = Math.round(raw);
+  return Math.max(MIN_MATCH_DURATION_SECONDS, Math.min(MAX_MATCH_DURATION_SECONDS, rounded));
+}
 export const PLAYER_MAX_LIVES = 2;
 export const GHOST_CATCH_COOLDOWN = 5.0; // 5s pause after catching a player
 export const GHOST_CATCH_DISTANCE = 1.45;
@@ -192,6 +203,7 @@ export function sanitizeGhostConfig(
 export function createMatchState(params: {
   seed: number;
   mapId?: MapId;
+  matchDuration?: number;
   ghostConfig: GhostConfig;
   players: Array<{ id: string; name: string; colorIndex: number }>;
   ghostPlayers?: Array<{ id: string; name: string; type: GhostType }>;
@@ -200,6 +212,7 @@ export function createMatchState(params: {
 }): GameMatchState {
   const rng = createRng(params.seed);
   const mapId = sanitizeMapId(params.mapId);
+  const matchDuration = sanitizeMatchDuration(params.matchDuration);
   const ghostPlayers = params.ghostPlayers ?? [];
   const ghostConfig = sanitizeGhostConfig(params.ghostConfig, ghostPlayers.length);
   const obstacles = generateMapObstacles(params.seed, mapId);
@@ -274,6 +287,7 @@ export function createMatchState(params: {
       type: gp.type,
       x: clearPos.x,
       y: 0,
+      vy: 0,
       z: clearPos.z,
       yaw: Math.atan2(clearPos.x, clearPos.z), // facing inward toward plaza
       state:
@@ -327,6 +341,7 @@ export function createMatchState(params: {
       type,
       x: clearPos.x,
       y: 0,
+      vy: 0,
       z: clearPos.z,
       yaw: Math.atan2(-clearPos.x, -clearPos.z),
       state: type === 'A' ? 'listening' : type === 'B' ? 'wandering' : 'phase_wander',
@@ -436,8 +451,8 @@ export function createMatchState(params: {
     mapId,
     arenaHalf: getArenaHalf(mapId),
     phase: 'playing',
-    matchDuration: MATCH_DURATION_SECONDS,
-    timeRemaining: MATCH_DURATION_SECONDS,
+    matchDuration,
+    timeRemaining: matchDuration,
     elapsed: 0,
     ghostConfig,
     devModeEnabled: Boolean(params.devModeEnabled),
@@ -1437,7 +1452,7 @@ export function stepSinglePlayerMotion(
 export function stepSingleGhostMotion(
   ghost: Pick<
     GhostState,
-    'type' | 'x' | 'y' | 'z' | 'yaw' | 'pitch' | 'berserk' | 'catchCooldown' | 'stunTimer' | 'slowTimer' | 'state'
+    'type' | 'x' | 'y' | 'vy' | 'z' | 'yaw' | 'pitch' | 'berserk' | 'catchCooldown' | 'stunTimer' | 'slowTimer' | 'state'
   > & { distanceTraveled?: number },
   inp: PlayerInput | undefined,
   dt: number,
@@ -1449,63 +1464,83 @@ export function stepSingleGhostMotion(
     ghost.yaw = inp.yaw;
     ghost.pitch = Math.max(-Math.PI * 0.46, Math.min(Math.PI * 0.46, inp.pitch));
   }
-  if (ghost.catchCooldown > 0) {
-    ghost.state = 'cooldown';
-    return;
-  }
-  if (ghost.stunTimer > 0) {
-    ghost.state = 'stunned';
-    return;
-  }
-
-  const moveFwd = inp ? Math.max(-1, Math.min(1, inp.moveForward)) : 0;
-  const moveRight = inp ? Math.max(-1, Math.min(1, inp.moveRight)) : 0;
-  const inputMag = Math.hypot(moveFwd, moveRight);
-  const canPhase = ghost.type === 'C' && !ghost.berserk;
-
-  let baseSpeed = GHOST_PLAYER_P_SPEED;
-  if (ghost.type === 'A') baseSpeed = GHOST_PLAYER_A_SPEED;
-  else if (ghost.type === 'B') baseSpeed = GHOST_PLAYER_B_SPEED;
-  else if (ghost.type === 'C') baseSpeed = ghost.berserk ? GHOST_PLAYER_C_BERSERK_SPEED : GHOST_PLAYER_C_DRIFT_SPEED;
-  else if (ghost.type === 'P') baseSpeed = GHOST_PLAYER_P_SPEED;
-
-  baseSpeed *= 1 + (maliceAmp - 1) * 0.6;
-  if (ghost.slowTimer > 0) baseSpeed *= GHOST_SLOW_MULT;
-
-  if (ghost.type === 'C') {
-    ghost.state = ghost.berserk ? 'berserk' : 'phase_wander';
-  } else if (ghost.type === 'P') {
-    ghost.state = inputMag > 0.05 ? 'chasing' : 'wandering';
-  } else {
-    ghost.state = inputMag > 0.05 ? 'chasing' : ghost.type === 'A' ? 'listening' : 'wandering';
-  }
 
   const prevX = ghost.x;
   const prevZ = ghost.z;
   const prevY = ghost.y ?? 0;
-  if (inputMag > 0.05) {
-    const nf = moveFwd / inputMag;
-    const nr = moveRight / inputMag;
-    const sinY = Math.sin(ghost.yaw);
-    const cosY = Math.cos(ghost.yaw);
-    const vx = (-sinY * nf + cosY * nr) * baseSpeed;
-    const vz = (-cosY * nf - sinY * nr) * baseSpeed;
-    const next = resolveCircleObstacles(
-      ghost.x + vx * dt,
-      ghost.z + vz * dt,
-      GHOST_RADIUS,
-      effectiveObstacles,
-      canPhase,
-      prevY,
-      mapId,
-    );
-    ghost.x = next.x;
-    ghost.z = next.z;
-    ghost.y = getElevationAt(ghost.x, ghost.z, prevY, mapId);
-    const moved = Math.hypot(ghost.x - prevX, ghost.z - prevZ);
-    if (typeof ghost.distanceTraveled === 'number' && moved > 0.0001) {
-      ghost.distanceTraveled += moved;
+
+  if (ghost.catchCooldown > 0) {
+    ghost.state = 'cooldown';
+  } else if (ghost.stunTimer > 0) {
+    ghost.state = 'stunned';
+  } else {
+    const moveFwd = inp ? Math.max(-1, Math.min(1, inp.moveForward)) : 0;
+    const moveRight = inp ? Math.max(-1, Math.min(1, inp.moveRight)) : 0;
+    const inputMag = Math.hypot(moveFwd, moveRight);
+    const canPhase = ghost.type === 'C' && !ghost.berserk;
+
+    let baseSpeed = GHOST_PLAYER_P_SPEED;
+    if (ghost.type === 'A') baseSpeed = GHOST_PLAYER_A_SPEED;
+    else if (ghost.type === 'B') baseSpeed = GHOST_PLAYER_B_SPEED;
+    else if (ghost.type === 'C') baseSpeed = ghost.berserk ? GHOST_PLAYER_C_BERSERK_SPEED : GHOST_PLAYER_C_DRIFT_SPEED;
+    else if (ghost.type === 'P') baseSpeed = GHOST_PLAYER_P_SPEED;
+
+    baseSpeed *= 1 + (maliceAmp - 1) * 0.6;
+    if (ghost.slowTimer > 0) baseSpeed *= GHOST_SLOW_MULT;
+
+    if (ghost.type === 'C') {
+      ghost.state = ghost.berserk ? 'berserk' : 'phase_wander';
+    } else if (ghost.type === 'P') {
+      ghost.state = inputMag > 0.05 ? 'chasing' : 'wandering';
+    } else {
+      ghost.state = inputMag > 0.05 ? 'chasing' : ghost.type === 'A' ? 'listening' : 'wandering';
     }
+
+    if (inputMag > 0.05) {
+      const nf = moveFwd / inputMag;
+      const nr = moveRight / inputMag;
+      const sinY = Math.sin(ghost.yaw);
+      const cosY = Math.cos(ghost.yaw);
+      const vx = (-sinY * nf + cosY * nr) * baseSpeed;
+      const vz = (-cosY * nf - sinY * nr) * baseSpeed;
+      const next = resolveCircleObstacles(
+        ghost.x + vx * dt,
+        ghost.z + vz * dt,
+        GHOST_RADIUS,
+        effectiveObstacles,
+        canPhase,
+        prevY,
+        mapId,
+      );
+      ghost.x = next.x;
+      ghost.z = next.z;
+      const moved = Math.hypot(ghost.x - prevX, ghost.z - prevZ);
+      if (typeof ghost.distanceTraveled === 'number' && moved > 0.0001) {
+        ghost.distanceTraveled += moved;
+      }
+    }
+  }
+
+  // Smooth staircase tracking + realistic gravity falling identical to human players (NEVER instant drop from 2F/3F!)
+  const groundY = getElevationAt(ghost.x, ghost.z, prevY, mapId);
+  const onRamp = isPointOnAnyRamp(ghost.x, ghost.z, prevY, mapId);
+  let vy = ghost.vy ?? 0;
+
+  const snapDownRamp = onRamp && vy <= 0 && prevY > groundY && prevY - groundY <= 0.65;
+  if (vy > 0 || (!snapDownRamp && prevY > groundY + 0.18)) {
+    const gravity = vy > 0 ? PLAYER_GRAVITY : PLAYER_GRAVITY * PLAYER_FALL_GRAVITY_MULT;
+    vy = Math.max(PLAYER_TERMINAL_FALL, vy - gravity * dt);
+    let nextY = prevY + vy * dt;
+    const landGroundY = getElevationAt(ghost.x, ghost.z, nextY, mapId);
+    if (nextY <= landGroundY) {
+      nextY = landGroundY;
+      vy = 0;
+    }
+    ghost.y = nextY;
+    ghost.vy = vy;
+  } else {
+    ghost.y = groundY;
+    ghost.vy = 0;
   }
 }
 

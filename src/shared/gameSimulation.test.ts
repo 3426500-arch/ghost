@@ -9,6 +9,8 @@ import {
   GHOST_CATCH_COOLDOWN,
   ITEM_RESPAWN_TIME,
   MATCH_DURATION_SECONDS,
+  MAX_MATCH_DURATION_SECONDS,
+  MIN_MATCH_DURATION_SECONDS,
   MIN_TOTAL_GHOSTS,
   STAMINA_EXHAUST_RECOVERY_DELAY,
   activateGhostAbility,
@@ -19,11 +21,14 @@ import {
   createMatchState,
   dropPlayerItem,
   photographGhost,
+  sanitizeMatchDuration,
   stepMatchSimulation,
+  stepSingleGhostMotion,
   stepSinglePlayerMotion,
 } from './gameSimulation';
 import {
   CEILING_Y,
+  FACTORY_ESCAPE_RIFT,
   FLOOR_2_Y,
   PLAYER_SPAWN_ZONES,
   RAMP_ZONES,
@@ -1362,5 +1367,72 @@ test('Malice Breaches always spawn at player-reachable floor locations and never
     }
   }
 });
+
+test('Factory escape rift is at 1F (-78, 0, -1) and matchDuration is configurable and clamped', () => {
+  assert.deepEqual(FACTORY_ESCAPE_RIFT, { x: -78, y: 0, z: -1 });
+
+  const custom = createMatchState({
+    seed: 9001,
+    mapId: 'factory',
+    matchDuration: 600,
+    ghostConfig: { countA: 1, countB: 1, countC: 1 },
+    players: [{ id: 'p1', name: 'Tester', colorIndex: 0 }],
+  });
+  assert.equal(custom.matchDuration, 600);
+  assert.equal(custom.timeRemaining, 600);
+  assert.equal(custom.escapeRift.x, -78);
+  assert.equal(custom.escapeRift.y, 0);
+  assert.equal(custom.escapeRift.z, -1);
+  assert.equal(isPositionClear(-78, -1, 0.55, custom.obstacles, 0, 'factory'), true);
+  assert.equal(isBreachLocationReachable(-78, 0, -1, 0, custom.obstacles, 'factory'), true);
+
+  // Clamping & defaults
+  assert.equal(sanitizeMatchDuration(undefined), MATCH_DURATION_SECONDS);
+  assert.equal(sanitizeMatchDuration(10), MIN_MATCH_DURATION_SECONDS);
+  assert.equal(sanitizeMatchDuration(99999), MAX_MATCH_DURATION_SECONDS);
+});
+
+test('Player-controlled ghost falling off Factory 2F takes the same gravity fall time as a human player', () => {
+  const state = createMatchState({
+    seed: 9102,
+    mapId: 'factory',
+    ghostConfig: { countA: 1, countB: 1, countC: 0 },
+    players: [{ id: 'h1', name: 'Survivor', colorIndex: 0 }],
+    ghostPlayers: [{ id: 'gp1', name: 'PlayerGhost', type: 'P' }],
+  });
+  const human = state.players[0];
+  const ghost = state.ghosts.find((g) => g.controllerId === 'gp1')!;
+  assert.ok(ghost, 'Expected player-controlled ghost');
+
+  const noRailObstacles = state.obstacles.filter((o) => o.kind !== 'rail');
+  // Position both off the 2F deck edge at identical elevation FLOOR_2_Y (5.4m) above 1F
+  human.x = 0;
+  human.y = FLOOR_2_Y;
+  human.vy = 0;
+  human.z = -9.0; // Just south of cat_h0 (maxZ = -10.1), directly above 1F
+
+  ghost.x = 0;
+  ghost.y = FLOOR_2_Y;
+  ghost.vy = 0;
+  ghost.z = -9.0;
+
+  let humanAirTicks = 0;
+  let ghostAirTicks = 0;
+  for (let i = 0; i < 60; i++) {
+    stepSinglePlayerMotion(human, idleInput(), FIXED_SIM_DT, noRailObstacles, 'factory');
+    stepSingleGhostMotion(ghost, idleInput(), FIXED_SIM_DT, noRailObstacles, 'factory');
+    if ((human.y ?? 0) > 0.01) humanAirTicks++;
+    if ((ghost.y ?? 0) > 0.01) ghostAirTicks++;
+    assert.ok(
+      Math.abs((ghost.y ?? 0) - (human.y ?? 0)) < 1e-6,
+      `Tick ${i}: ghost y (${ghost.y}) must match human y (${human.y}) during free fall`,
+    );
+  }
+  assert.ok(ghostAirTicks >= 12, `Player ghost must fall over realistic time (got ${ghostAirTicks} ticks)`);
+  assert.equal(ghostAirTicks, humanAirTicks, 'Player ghost fall duration must match human player exactly');
+  assert.equal(ghost.y, 0);
+  assert.equal(ghost.vy, 0);
+});
+
 
 

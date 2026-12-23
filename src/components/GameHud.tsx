@@ -208,7 +208,7 @@ export function GameHud({
     const SWEEP_PERIOD_MS = 3000;
     const BLIP_LIFE_MS = 1000;
     const CSS_SIZE = 152;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     canvas.width = Math.round(CSS_SIZE * dpr);
     canvas.height = Math.round(CSS_SIZE * dpr);
 
@@ -228,7 +228,7 @@ export function GameHud({
 
     const drawRadar = (now: number) => {
       rafId = requestAnimationFrame(drawRadar);
-      if (now - lastDrawAt < 40) return;
+      if (document.hidden || now - lastDrawAt < 66) return;
       lastDrawAt = now;
       const s = stateRef.current;
       const px = s.localPose.x;
@@ -877,7 +877,9 @@ export function GameHud({
                 )}
               </div>
               <div className="mt-0.5 text-[10px] sm:text-[11px] text-[#d5c8b6] leading-snug">
-                {actMeta.hudDirective}
+                {storyAct === 4 && mapId === 'factory'
+                  ? '1F 西側出口「現實裂隙」已開啟！立刻衝入裂隙脫離異度！'
+                  : actMeta.hudDirective}
               </div>
             </div>
           ) : null}

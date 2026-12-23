@@ -19,6 +19,7 @@ import {
 } from './game/ThreeEngine';
 import {
   FIXED_SIM_DT,
+  MATCH_DURATION_SECONDS,
   activateInteractableProp,
   activatePlayerItem,
   applyDevCommand,
@@ -287,6 +288,7 @@ export default function App() {
     cfg: GhostConfig;
     mapId: MapId;
     enableDev: boolean;
+    durationSec: number;
   } | null>(null);
   const [localPose, setLocalPose] = useState({ x: 0, y: 0, z: 14, yaw: 0 });
   const [nearestDangerDist, setNearestDangerDist] = useState(999);
@@ -301,6 +303,7 @@ export default function App() {
   const [frozenResult, setFrozenResult] = useState<FrozenResultSnapshot | null>(null);
   const [selectedMapId, setSelectedMapId] = useState<MapId>('factory');
   const [activeMapId, setActiveMapId] = useState<MapId>('factory');
+  const [selectedMatchDuration, setSelectedMatchDuration] = useState<number>(MATCH_DURATION_SECONDS);
   const [devModeEnabled, setDevModeEnabled] = useState(false);
   const [devPanelOpen, setDevPanelOpen] = useState(false);
   const [devFreezeGhosts, setDevFreezeGhosts] = useState(false);
@@ -308,6 +311,7 @@ export default function App() {
   const autoRoomParamRef = useRef<string | null>(null);
   const matchGhostConfigRef = useRef<GhostConfig>({ countA: 2, countB: 2, countC: 1 });
   const matchMapIdRef = useRef<MapId>('factory');
+  const matchDurationRef = useRef<number>(MATCH_DURATION_SECONDS);
   const matchDevModeRef = useRef<boolean>(false);
   const canUseDevToolsRef = useRef<boolean>(false);
 
@@ -622,8 +626,9 @@ export default function App() {
           audioRef.current?.playEscapeRiftOpened();
           engineRef.current?.addCameraTrauma(0.5);
           engineRef.current?.spawnBurst(ev.x ?? 0, 1.6, ev.z ?? 0, 0xfde047, 36);
+          const riftLoc = matchMapIdRef.current === 'factory' ? '1F 西側出口' : '中央廣場';
           showBanner(
-            '【第四幕：脫離異度】所有惡念缺口已歸位！中央廣場開啟「回歸現實裂隙」，立刻衝入逃脫！',
+            `【第四幕：脫離異度】所有惡念缺口已歸位！${riftLoc}開啟「回歸現實裂隙」，立刻衝入逃脫！`,
             'berserk',
             6000,
           );
@@ -704,6 +709,7 @@ export default function App() {
     (st: GameMatchState, myId: string, bannerText: string) => {
       matchGhostConfigRef.current = st.ghostConfig;
       matchMapIdRef.current = st.mapId;
+      matchDurationRef.current = st.matchDuration;
       matchDevModeRef.current = Boolean(st.devModeEnabled);
       matchRecordedRef.current = false;
       lastMatchPayloadRef.current = null;
@@ -750,6 +756,7 @@ export default function App() {
       cfg: GhostConfig,
       mapId: MapId = matchMapIdRef.current,
       enableDev: boolean = matchDevModeRef.current,
+      durationSec: number = matchDurationRef.current,
     ) => {
       stopSoloLoop();
       // Disconnect any active multiplayer session cleanly so solo is strictly offline
@@ -766,6 +773,7 @@ export default function App() {
       const match = createMatchState({
         seed: Math.floor(Math.random() * 1_000_000) + 1,
         mapId,
+        matchDuration: durationSec,
         devModeEnabled: enableDev,
         ghostConfig: cfg,
         players: [{ id: SOLO_PLAYER_ID, name: cleanName, colorIndex: 0 }],
@@ -1763,26 +1771,38 @@ export default function App() {
     ensureNetConnected().inviteFriend(targetUid, roomRef.current.code);
   };
 
-  const handleQuickSoloStart = (cfg: GhostConfig, mapId: MapId, enableDev: boolean) => {
+  const handleQuickSoloStart = (
+    cfg: GhostConfig,
+    mapId: MapId,
+    enableDev: boolean,
+    durationSec: number,
+  ) => {
     audioRef.current?.unlock();
     setSelectedMapId(mapId);
+    setSelectedMatchDuration(durationSec);
     setDevModeEnabled(enableDev);
     if (!seenPrologueRef.current) {
-      pendingSoloStartRef.current = { cfg, mapId, enableDev };
+      pendingSoloStartRef.current = { cfg, mapId, enableDev, durationSec };
       setStoryModalMode('prologue');
       return;
     }
-    startSoloMatch(cfg, mapId, enableDev);
+    startSoloMatch(cfg, mapId, enableDev, durationSec);
   };
 
-  const handleCreateRoom = (cfg: GhostConfig, mapId: MapId, enableDev: boolean) => {
+  const handleCreateRoom = (
+    cfg: GhostConfig,
+    mapId: MapId,
+    enableDev: boolean,
+    durationSec: number,
+  ) => {
     audioRef.current?.unlock();
     isSoloRef.current = false;
     setIsSolo(false);
     setSelectedMapId(mapId);
+    setSelectedMatchDuration(durationSec);
     setDevModeEnabled(enableDev);
     setErrorMsg(null);
-    ensureNetConnected().createRoom(playerNameRef.current, cfg, mapId, enableDev);
+    ensureNetConnected().createRoom(playerNameRef.current, cfg, mapId, enableDev, durationSec);
   };
 
   const handleJoinRoom = (code: string) => {
@@ -1946,6 +1966,13 @@ export default function App() {
     screen === 'desk' || screen === 'solo_setup' || screen === 'multi_setup' || screen === 'lobby';
   const isSetupOverlayScreen =
     screen === 'solo_setup' || screen === 'multi_setup' || screen === 'lobby';
+  const isGameCanvasHidden = isDeskStage || screen === 'title';
+
+  // Suspend background gameplay WebGL loop whenever hidden behind title/desk screens
+  useEffect(() => {
+    engineRef.current?.setRenderingPaused(isGameCanvasHidden);
+  }, [isGameCanvasHidden]);
+
   const pendingSocialRequests = accountProfile
     ? cloudIncomingRequests.length
     : wsIncomingRequests.length;
@@ -1955,7 +1982,7 @@ export default function App() {
       {/* Isolated WebGL Canvas Mount for 3D gameplay engine (never re-mounted on HUD updates) */}
       <div
         ref={canvasMountRef}
-        className={`fixed inset-0 w-full h-full ${isDeskStage || screen === 'title' ? 'invisible pointer-events-none' : ''}`}
+        className={`fixed inset-0 w-full h-full ${isGameCanvasHidden ? 'invisible pointer-events-none' : ''}`}
       />
 
       {/* Minimal Login Cover Screen */}
@@ -2014,6 +2041,8 @@ export default function App() {
           onClearError={() => setErrorMsg(null)}
           selectedMapId={selectedMapId}
           onSelectMap={setSelectedMapId}
+          matchDuration={selectedMatchDuration}
+          onChangeMatchDuration={setSelectedMatchDuration}
           devModeEnabled={devModeEnabled}
           onToggleDevMode={setDevModeEnabled}
           onQuickSoloStart={handleQuickSoloStart}
@@ -2021,8 +2050,8 @@ export default function App() {
           onJoinRoom={handleJoinRoom}
           onRefreshRooms={() => ensureNetConnected().requestRoomList()}
           onReconnectNow={() => ensureNetConnected().reconnectNow()}
-          onUpdateConfig={(cfg, mapId, devMode) =>
-            netRef.current?.updateConfig(cfg, mapId, devMode)
+          onUpdateConfig={(cfg, mapId, devMode, durationSec) =>
+            netRef.current?.updateConfig(cfg, mapId, devMode, durationSec)
           }
           onSetRole={handleSetRole}
           onStartMatch={handleStartMatch}
@@ -2044,7 +2073,7 @@ export default function App() {
         />
       )}
 
-      {/* 「聯繫人」 Friends & 1-to-1 Text Chat Modal */}
+      {/* 「被害名冊」 Friends & 1-to-1 Text Chat Modal */}
       <ContactsChatModal
         isOpen={contactsModalOpen}
         myUid={playerUid}
@@ -2257,7 +2286,7 @@ export default function App() {
             const pending = pendingSoloStartRef.current;
             pendingSoloStartRef.current = null;
             if (pending) {
-              startSoloMatch(pending.cfg, pending.mapId, pending.enableDev);
+              startSoloMatch(pending.cfg, pending.mapId, pending.enableDev, pending.durationSec);
             }
           }}
           onClose={() => {
@@ -2289,6 +2318,7 @@ export default function App() {
                 matchGhostConfigRef.current,
                 matchMapIdRef.current,
                 matchDevModeRef.current,
+                matchDurationRef.current,
               );
             } else {
               netRef.current?.restartMatch();

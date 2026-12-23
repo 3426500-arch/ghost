@@ -59,14 +59,23 @@ export function setupFactoryEffects(
     }
   });
 
+  // Pre-parse lamp colors & tube material list for zero-allocation per-frame updates
+  const lampEntries = lamps.map((lamp) => ({
+    lamp,
+    color: new THREE.Color(lamp.color),
+    mats: tubes.get(lamp.name) ?? null,
+  }));
+
   // Fixed pool of lights, moved to the nearest lamps (keeps shader count and frame rate stable).
-  const pool = Array.from({ length: 6 }, () => {
+  const POOL_SIZE = 6;
+  const pool = Array.from({ length: POOL_SIZE }, () => {
     const light = new THREE.PointLight(0xffffff, 0, 13, 1.6);
     scene.add(light);
     return light;
   });
 
   let disableFlicker = initialDisableFlicker;
+  let staticTubesApplied = false;
 
   // Mostly steady and dim; now and then a short stutter or a brief blackout (unless flicker is disabled).
   const level = (t: number, phase: number): number => {
@@ -77,38 +86,79 @@ export function setupFactoryEffects(
     return 0.85 + Math.sin(t * 2 + phase) * 0.08;
   };
 
-  // Pre-allocated copy for zero-allocation per-frame sorting
-  const sortedLamps = lamps.slice();
+  // Pre-allocated nearest-6 selection buffers (re-evaluated only when viewer moves > 0.25m)
+  const nearestIndices = new Int32Array(POOL_SIZE).fill(-1);
+  const nearestDists = new Float64Array(POOL_SIZE);
+  let lastSelectX = Number.NaN;
+  let lastSelectY = Number.NaN;
+  let lastSelectZ = Number.NaN;
 
-  const update = (time: number, viewer: THREE.Vector3) => {
-    for (let i = 0; i < lamps.length; i++) {
-      const lamp = lamps[i];
-      const mats = tubes.get(lamp.name);
-      if (mats) {
-        const em = 1.4 * level(time, lamp.phase);
-        for (let m = 0; m < mats.length; m++) {
-          mats[m].emissiveIntensity = em;
-        }
+  const selectNearestLamps = (vx: number, vy: number, vz: number) => {
+    nearestIndices.fill(-1);
+    nearestDists.fill(Infinity);
+    for (let i = 0; i < lampEntries.length; i++) {
+      const l = lampEntries[i].lamp;
+      const dx = l.x - vx;
+      const dy = l.y - vy;
+      const dz = l.z - vz;
+      const dSq = dx * dx + dy * dy * 4 + dz * dz;
+      if (dSq >= nearestDists[POOL_SIZE - 1]) continue;
+      let pos = POOL_SIZE - 1;
+      while (pos > 0 && dSq < nearestDists[pos - 1]) {
+        nearestDists[pos] = nearestDists[pos - 1];
+        nearestIndices[pos] = nearestIndices[pos - 1];
+        pos--;
       }
+      nearestDists[pos] = dSq;
+      nearestIndices[pos] = i;
     }
-    sortedLamps.sort(
-      (a, b) =>
-        (a.x - viewer.x) ** 2 +
-        (a.y - viewer.y) ** 2 * 4 +
-        (a.z - viewer.z) ** 2 -
-        ((b.x - viewer.x) ** 2 + (b.y - viewer.y) ** 2 * 4 + (b.z - viewer.z) ** 2),
-    );
-    for (let i = 0; i < pool.length; i++) {
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const idx = nearestIndices[i];
       const light = pool[i];
-      const lamp = sortedLamps[i];
-      if (!lamp) {
+      if (idx < 0) {
         light.intensity = 0;
         continue;
       }
-      light.position.set(lamp.x, lamp.y, lamp.z);
-      light.color.set(lamp.color);
-      light.distance = lamp.distance;
-      light.intensity = lamp.intensity * level(time, lamp.phase);
+      const entry = lampEntries[idx];
+      light.position.set(entry.lamp.x, entry.lamp.y, entry.lamp.z);
+      light.color.copy(entry.color);
+      light.distance = entry.lamp.distance;
+    }
+  };
+
+  const update = (time: number, viewer: THREE.Vector3) => {
+    if (!disableFlicker || !staticTubesApplied) {
+      for (let i = 0; i < lampEntries.length; i++) {
+        const entry = lampEntries[i];
+        const mats = entry.mats;
+        if (mats) {
+          const em = 1.4 * level(time, entry.lamp.phase);
+          for (let m = 0; m < mats.length; m++) {
+            mats[m].emissiveIntensity = em;
+          }
+        }
+      }
+      staticTubesApplied = disableFlicker;
+    }
+
+    const movedSq =
+      Number.isNaN(lastSelectX)
+        ? Infinity
+        : (viewer.x - lastSelectX) ** 2 +
+          (viewer.y - lastSelectY) ** 2 +
+          (viewer.z - lastSelectZ) ** 2;
+    if (movedSq > 0.0625) {
+      lastSelectX = viewer.x;
+      lastSelectY = viewer.y;
+      lastSelectZ = viewer.z;
+      selectNearestLamps(viewer.x, viewer.y, viewer.z);
+    }
+
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const idx = nearestIndices[i];
+      if (idx < 0) continue;
+      const lamp = lampEntries[idx].lamp;
+      pool[i].intensity = lamp.intensity * level(time, lamp.phase);
     }
   };
 
@@ -128,6 +178,7 @@ export function setupFactoryEffects(
     update,
     setDisableFlicker: (disabled: boolean) => {
       disableFlicker = disabled;
+      staticTubesApplied = false;
     },
     dispose,
   };
