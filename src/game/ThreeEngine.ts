@@ -91,6 +91,7 @@ export interface EngineCallbacks {
   onTogglePause: () => void;
   onToggleMute: () => void;
   onToggleDevPanel?: () => void;
+  onToggleThirdPerson?: () => void;
   onFootstep: (sprinting: boolean) => void;
   onProximityUpdate: (
     nearestDangerDist: number,
@@ -114,6 +115,10 @@ export interface EngineCallbacks {
 
 const EYE_HEIGHT_STAND = 1.68;
 const EYE_HEIGHT_CROUCH = 1.15;
+const THIRD_PERSON_DIST_SURVIVOR = 4.2;
+const THIRD_PERSON_DIST_GHOST = 5.2;
+const NAMEPLATE_FULL_DIST = 6.0;
+const NAMEPLATE_FADE_END_DIST = 18.0;
 const PARTICLE_COUNT = 80;
 
 interface ParticleSlot {
@@ -189,6 +194,20 @@ export class ThreeGameEngine {
   private readonly _euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly _lookDir = new THREE.Vector3();
   private readonly _viewerPos = new THREE.Vector3();
+  private readonly _tpQuat = new THREE.Quaternion();
+  private readonly _tpOffset = new THREE.Vector3();
+  private readonly _tpPivot = new THREE.Vector3();
+
+  // Third-person developer camera & local avatar rigs
+  private thirdPersonMode = false;
+  private localPlayerRig: PlayerMeshRig | null = null;
+  private localGhostRig: GhostMeshRig | null = null;
+  private localGhostRigType: GhostType | null = null;
+  private localPlayerName = '';
+  private localPlayerColorIndex = 0;
+  private localPlayerLives = 2;
+  private localStride = 0;
+  private localGhostAnimState = { prevX: 0, prevZ: 0, prevCatchCd: 0 };
 
   // Ambient dust motes
   private dustPoints: THREE.Points;
@@ -750,7 +769,10 @@ export class ThreeGameEngine {
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
     const showLantern =
-      (this.mode === 'playing' || this.mode === 'paused') && !this.localIsGhost && this.localAlive;
+      (this.mode === 'playing' || this.mode === 'paused') &&
+      !this.localIsGhost &&
+      this.localAlive &&
+      !this.thirdPersonMode;
     if (showLantern) {
       this.renderer.clearDepth();
       this.renderer.render(this.viewmodelScene, this.viewmodelCamera);
@@ -866,6 +888,67 @@ export class ThreeGameEngine {
     }
   }
 
+  public setThirdPersonMode(enabled: boolean): void {
+    this.thirdPersonMode = enabled;
+    if (!enabled) {
+      if (this.localPlayerRig) this.localPlayerRig.group.visible = false;
+      if (this.localGhostRig) this.localGhostRig.group.visible = false;
+    }
+  }
+
+  public isThirdPersonMode(): boolean {
+    return this.thirdPersonMode;
+  }
+
+  private clearLocalAvatarRigs(): void {
+    if (this.localPlayerRig) {
+      this.scene.remove(this.localPlayerRig.group);
+      this.localPlayerRig = null;
+    }
+    if (this.localGhostRig) {
+      this.localGhostRig.disposeGlb?.();
+      this.scene.remove(this.localGhostRig.group);
+      this.localGhostRig = null;
+      this.localGhostRigType = null;
+    }
+  }
+
+  private ensureLocalAvatarRig(): void {
+    if (this.localIsGhost) {
+      if (!this.localGhostType) return;
+      if (!this.localGhostRig || this.localGhostRigType !== this.localGhostType) {
+        if (this.localGhostRig) {
+          this.localGhostRig.disposeGlb?.();
+          this.scene.remove(this.localGhostRig.group);
+        }
+        this.localGhostRig = createGhostMesh(this.localGhostType, this.textures.contactShadow);
+        this.localGhostRigType = this.localGhostType;
+        this.localGhostRig.group.position.set(this.localX, this.localY, this.localZ);
+        this.localGhostRig.group.rotation.y = this.localYaw;
+        this.localGhostAnimState = {
+          prevX: this.localX,
+          prevZ: this.localZ,
+          prevCatchCd: this.localGhostMotion.catchCooldown,
+        };
+        this.scene.add(this.localGhostRig.group);
+      }
+      if (this.localPlayerRig) this.localPlayerRig.group.visible = false;
+    } else if (this.localAlive) {
+      if (!this.localPlayerRig) {
+        this.localPlayerRig = createRemotePlayerMesh(
+          this.localPlayerName || '調查員',
+          this.localPlayerColorIndex,
+          this.textures.contactShadow,
+        );
+        this.localPlayerRig.labelSprite.visible = false;
+        this.localPlayerRig.group.position.set(this.localX, this.localY, this.localZ);
+        this.localPlayerRig.group.rotation.y = this.localYaw;
+        this.scene.add(this.localPlayerRig.group);
+      }
+      if (this.localGhostRig) this.localGhostRig.group.visible = false;
+    }
+  }
+
   public loadMatchState(match: GameMatchState, localPlayerId: string): void {
     this.localPlayerId = localPlayerId;
     this.clearDynamicEntities();
@@ -931,6 +1014,10 @@ export class ThreeGameEngine {
     } else if (me) {
       this.playerFlashlight.color.setHex(0xffe9c4);
       this.playerLanternLight.color.setHex(0xffc980);
+      this.localPlayerName = me.name;
+      this.localPlayerColorIndex = me.colorIndex;
+      this.localPlayerLives = me.lives;
+      this.localStride = 0;
       this.localX = me.x;
       this.localY = me.y ?? 0;
       this.localZ = me.z;
@@ -1135,6 +1222,9 @@ export class ThreeGameEngine {
 
     if (me) {
       this.localAlive = me.alive;
+      this.localPlayerName = me.name;
+      this.localPlayerColorIndex = me.colorIndex;
+      this.localPlayerLives = me.lives;
       this.localSpeedBoost = me.speedBoostTimer > 0 || Boolean(me.devSuperSpeed);
       this.localSlow = me.slowTimer > 0 && !me.devSuperSpeed;
       this.localMotion.speedBoostTimer = me.speedBoostTimer;
@@ -1535,6 +1625,7 @@ export class ThreeGameEngine {
     for (const rig of this.playerRigs.values()) this.scene.remove(rig.group);
     this.playerRigs.clear();
     this.remoteMotion.clear();
+    this.clearLocalAvatarRigs();
     for (const entry of this.itemMeshes.values()) this.scene.remove(entry.mesh);
     this.itemMeshes.clear();
     for (const entry of this.decoyMeshes.values()) this.scene.remove(entry.mesh);
@@ -1618,6 +1709,10 @@ export class ThreeGameEngine {
     if (this.mode !== 'playing') return;
 
     if (!e.repeat) {
+      if (e.code === 'KeyV') {
+        this.callbacks.onToggleThirdPerson?.();
+        return;
+      }
       if (this.localIsGhost) {
         if (e.code === 'KeyF' || e.code === 'KeyE' || e.code === 'Digit1') {
           this.callbacks.onInteract();
@@ -2005,10 +2100,73 @@ export class ThreeGameEngine {
       const shakePitch = (Math.random() * 2 - 1) * 0.06 * shake;
       this.trauma = Math.max(0, this.trauma - dt * 1.9);
 
-      const camY = this.localY + this.localEyeY + bobY;
-      this.camera.position.set(this.localX, camY, this.localZ);
+      const camY = this.localY + this.localEyeY + (this.thirdPersonMode ? 0 : bobY);
       this._euler.set(this.localPitch + shakePitch, this.localYaw + shakeYaw, 0, 'YXZ');
       this.camera.quaternion.setFromEuler(this._euler);
+
+      if (this.thirdPersonMode) {
+        const desiredDist = this.localIsGhost
+          ? THIRD_PERSON_DIST_GHOST
+          : THIRD_PERSON_DIST_SURVIVOR;
+        const pivotY = this.localY + (this.localIsGhost ? 1.85 : crouch ? 1.2 : 1.58);
+        this._tpPivot.set(this.localX, pivotY, this.localZ);
+        this._tpQuat.setFromEuler(this._euler);
+        this._tpOffset.set(0, 0.35, desiredDist).applyQuaternion(this._tpQuat);
+
+        let targetCamX = this._tpPivot.x + this._tpOffset.x;
+        let targetCamY = this._tpPivot.y + this._tpOffset.y;
+        let targetCamZ = this._tpPivot.z + this._tpOffset.z;
+
+        // Pull camera forward if a solid wall blocks sightline to the character
+        const pFloor = getFloorIndex(this.localY, this.currentMapId);
+        if (
+          !hasLineOfSight(
+            this._tpPivot.x,
+            this._tpPivot.z,
+            targetCamX,
+            targetCamZ,
+            effObs,
+            pFloor,
+            this.currentMapId,
+          )
+        ) {
+          let lo = 0.0;
+          let hi = 1.0;
+          for (let iter = 0; iter < 5; iter++) {
+            const mid = (lo + hi) * 0.5;
+            const testX = this._tpPivot.x + this._tpOffset.x * mid;
+            const testZ = this._tpPivot.z + this._tpOffset.z * mid;
+            if (
+              hasLineOfSight(
+                this._tpPivot.x,
+                this._tpPivot.z,
+                testX,
+                testZ,
+                effObs,
+                pFloor,
+                this.currentMapId,
+              )
+            ) {
+              lo = mid;
+            } else {
+              hi = mid;
+            }
+          }
+          const safeT = Math.max(0.18, lo * 0.85);
+          targetCamX = this._tpPivot.x + this._tpOffset.x * safeT;
+          targetCamY = this._tpPivot.y + this._tpOffset.y * safeT;
+          targetCamZ = this._tpPivot.z + this._tpOffset.z * safeT;
+        }
+
+        // Prevent clipping below ground or above factory roof ceiling
+        targetCamY = Math.max(this.localY + 0.45, targetCamY);
+        if (this.currentMapId === 'factory' && !isFlying) {
+          targetCamY = Math.min(11.2, targetCamY);
+        }
+        this.camera.position.set(targetCamX, targetCamY, targetCamZ);
+      } else {
+        this.camera.position.set(this.localX, camY, this.localZ);
+      }
 
       if (this.localIsGhost) {
         this.playerLanternLight.position.set(this.localX, this.localY + this.localEyeY + 0.15, this.localZ);
@@ -2019,7 +2177,11 @@ export class ThreeGameEngine {
           .addScaledVector(this._lookDir, 12);
       } else {
         // Omnidirectional handheld lantern centered on the player, brightness decaying smoothly outward
-        this.playerLanternLight.position.set(this.localX, camY - 0.05, this.localZ);
+        this.playerLanternLight.position.set(
+          this.localX,
+          this.thirdPersonMode ? this.localY + 1.48 : camY - 0.05,
+          this.localZ,
+        );
       }
     } else {
       // Spectator mode: smoothly orbit above a surviving teammate (or central hall)
@@ -2190,22 +2352,133 @@ export class ThreeGameEngine {
         statusMat.opacity = 0;
       }
 
-      // Keep survivor nameplates clearly readable at distance (especially for multiplayer player-ghosts)
-      const labelDist = Math.hypot(
-        nx - this.camera.position.x,
-        rig.group.position.y + 2.4 - this.camera.position.y,
-        nz - this.camera.position.z,
-      );
+      // Ghost players cannot see survivor nameplates; survivors see teammate nameplates fade out with distance
+      const labelMat = rig.labelSprite.material as THREE.SpriteMaterial;
       if (this.localIsGhost) {
-        const s = THREE.MathUtils.clamp(labelDist / 10, 1.0, 4.6);
-        rig.labelSprite.scale.set(2.3 * s, 0.58 * s, 1);
-        rig.labelSprite.position.y = 2.45 + (s - 1) * 0.26;
-        rig.labelSprite.visible = true;
+        labelMat.opacity = 0;
+        rig.labelSprite.visible = false;
       } else {
-        const s = THREE.MathUtils.clamp(labelDist / 16, 1.0, 2.4);
-        rig.labelSprite.scale.set(2.1 * s, 0.52 * s, 1);
-        rig.labelSprite.position.y = 2.42 + (s - 1) * 0.16;
+        const labelDist = Math.hypot(
+          nx - this.localX,
+          rig.group.position.y - this.localY,
+          nz - this.localZ,
+        );
+        if (labelDist >= NAMEPLATE_FADE_END_DIST) {
+          labelMat.opacity = 0;
+          rig.labelSprite.visible = false;
+        } else {
+          const t = THREE.MathUtils.clamp(
+            (labelDist - NAMEPLATE_FULL_DIST) / (NAMEPLATE_FADE_END_DIST - NAMEPLATE_FULL_DIST),
+            0,
+            1,
+          );
+          const opacity = 1 - t * t * (3 - 2 * t);
+          labelMat.opacity = opacity;
+          rig.labelSprite.visible = opacity > 0.01;
+          rig.labelSprite.scale.set(2.0, 0.5, 1);
+          rig.labelSprite.position.y = 2.42;
+        }
       }
+    }
+
+    // Update local player avatar rig when developer third-person camera is active
+    if (this.thirdPersonMode && (this.mode === 'playing' || this.mode === 'paused') && (this.localAlive || this.localIsGhost)) {
+      this.ensureLocalAvatarRig();
+      if (this.localIsGhost && this.localGhostRig) {
+        const gRig = this.localGhostRig;
+        gRig.group.visible = true;
+        gRig.group.position.set(this.localX, this.localY, this.localZ);
+        gRig.group.rotation.y = this.localYaw;
+        const isPaused = this.localGhostMotion.catchCooldown > 0 || this.localGhostMotion.stunTimer > 0;
+        const isSlowed = this.localGhostMotion.slowTimer > 0;
+        if (gRig.type === 'A' || gRig.type === 'B' || gRig.type === 'C') {
+          const moved = Math.hypot(
+            this.localX - this.localGhostAnimState.prevX,
+            this.localZ - this.localGhostAnimState.prevZ,
+          );
+          const justAttacked =
+            this.localGhostMotion.catchCooldown > 0.2 && this.localGhostAnimState.prevCatchCd <= 0.01;
+          this.localGhostAnimState.prevX = this.localX;
+          this.localGhostAnimState.prevZ = this.localZ;
+          this.localGhostAnimState.prevCatchCd = this.localGhostMotion.catchCooldown;
+          gRig.glbController?.update(dt, { isMoving: moved > 0.004, isPaused, justAttacked });
+        } else {
+          const floatY = isPaused ? -0.18 : Math.sin(elapsedSec * 3.4 + this.localX) * 0.16;
+          gRig.bodyMesh.position.y = floatY;
+          const sway = isPaused ? 0.08 : Math.sin(elapsedSec * 3.4) * 0.22;
+          if (gRig.armL) gRig.armL.rotation.x = -0.55 + sway;
+          if (gRig.armR) gRig.armR.rotation.x = -0.55 - sway;
+          if (gRig.headGroup) {
+            gRig.headGroup.position.y = 1.66 + floatY * 0.6;
+            gRig.headGroup.rotation.z = isPaused ? 0.22 : Math.sin(elapsedSec * 2.1 + this.localZ) * 0.09;
+          }
+          if (gRig.lanternPivot) gRig.lanternPivot.rotation.z = Math.sin(elapsedSec * 3.8) * 0.24;
+          if (gRig.shackleRing) gRig.shackleRing.rotation.y += dt * (this.localGhostMotion.berserk ? 3.5 : 1.1);
+          if (gRig.type === 'P') gRig.coreMesh.rotation.y += dt * 1.6;
+        }
+        const haloMat = gRig.cooldownHalo.material as THREE.MeshBasicMaterial;
+        if (this.localGhostMotion.catchCooldown > 0) {
+          haloMat.color.setHex(0xfacc15);
+          haloMat.opacity = 0.72;
+          gRig.cooldownHalo.rotation.z += dt * 1.4;
+        } else if (this.localGhostMotion.stunTimer > 0) {
+          haloMat.color.setHex(0xc084fc);
+          haloMat.opacity = 0.85;
+          gRig.cooldownHalo.rotation.z -= dt * 3.2;
+        } else {
+          haloMat.opacity = 0;
+        }
+        const slowMat = gRig.slowRing.material as THREE.MeshBasicMaterial;
+        if (isSlowed && !isPaused) {
+          slowMat.opacity = 0.62 + Math.sin(elapsedSec * 7) * 0.18;
+          gRig.slowRing.rotation.z -= dt * 2.2;
+        } else {
+          slowMat.opacity = 0;
+        }
+      } else if (!this.localIsGhost && this.localPlayerRig) {
+        const pRig = this.localPlayerRig;
+        pRig.group.visible = true;
+        pRig.labelSprite.visible = false;
+        pRig.group.position.set(this.localX, this.localY, this.localZ);
+        pRig.group.rotation.y = this.localYaw;
+        const moving = this.localMotion.isMoving;
+        if (moving) {
+          this.localStride += (this.localMotion.isSprinting ? 14 : 9.5) * dt;
+        } else {
+          this.localStride = THREE.MathUtils.damp(
+            this.localStride,
+            Math.round(this.localStride / Math.PI) * Math.PI,
+            8,
+            dt,
+          );
+        }
+        const swingAmp = moving ? (this.localMotion.isSprinting ? 0.62 : 0.42) : 0;
+        const s = Math.sin(this.localStride) * swingAmp;
+        pRig.legL.rotation.x = s;
+        pRig.legR.rotation.x = -s;
+        pRig.armL.rotation.x = -s * 0.7;
+        pRig.armR.rotation.x = s * 0.45 - 0.35;
+        pRig.bodyRoot.position.y = THREE.MathUtils.damp(
+          pRig.bodyRoot.position.y,
+          this.localMotion.isCrouching ? -0.26 : 0,
+          10,
+          dt,
+        );
+        pRig.lanternGlow.position.y = -0.55 + Math.sin(elapsedSec * 5 + this.localPlayerColorIndex) * 0.015;
+        const statusMat = pRig.statusRing.material as THREE.MeshBasicMaterial;
+        if (this.localMotion.cursedTimer > 0) {
+          statusMat.color.setHex(0xf43f5e);
+          statusMat.opacity = 0.72 + Math.sin(elapsedSec * 8) * 0.2;
+        } else if (this.localMotion.slowTimer > 0) {
+          statusMat.color.setHex(0xfb923c);
+          statusMat.opacity = 0.72;
+        } else {
+          statusMat.opacity = 0;
+        }
+      }
+    } else {
+      if (this.localPlayerRig) this.localPlayerRig.group.visible = false;
+      if (this.localGhostRig) this.localGhostRig.group.visible = false;
     }
 
     // Interpolate & animate Ghosts (A, B, C)
@@ -2659,6 +2932,7 @@ export class ThreeGameEngine {
     for (const rig of this.ghostRigs.values()) rig.disposeGlb?.();
     this.ghostRigs.clear();
     this.ghostAnimState.clear();
+    this.clearLocalAvatarRigs();
     for (const g of this.lanternGeometries) g.dispose();
     for (const m of this.lanternMaterials) m.dispose();
     this.lanternGeometries = [];

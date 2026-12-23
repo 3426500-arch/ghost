@@ -3,6 +3,7 @@ import {
   BookOpen,
   Camera,
   Compass,
+  Eye,
   Feather,
   Flame,
   HeartPulse,
@@ -98,7 +99,9 @@ interface GameHudProps {
   canUseDevTools: boolean;
   devPanelOpen: boolean;
   devFreezeGhosts: boolean;
+  thirdPersonMode: boolean;
   onToggleDevPanel: () => void;
+  onToggleThirdPerson: () => void;
   onSendDevCommand: (cmd: DevCommand) => void;
   onUseItem: (slotIndex: number) => void;
   onDropItem: (slotIndex: number) => void;
@@ -149,7 +152,9 @@ export function GameHud({
   canUseDevTools,
   devPanelOpen,
   devFreezeGhosts,
+  thirdPersonMode,
   onToggleDevPanel,
+  onToggleThirdPerson,
   onSendDevCommand,
   onUseItem,
   onDropItem,
@@ -614,7 +619,8 @@ export function GameHud({
       localPlayer?.devFlyMode ||
       localPlayer?.devUnlimitedItems ||
       localPlayer?.devSuperSpeed ||
-      devFreezeGhosts,
+      devFreezeGhosts ||
+      thirdPersonMode,
   );
 
   const aliveCount = players.filter((p) => p.alive).length;
@@ -899,6 +905,7 @@ export function GameHud({
               {localPlayer?.devUnlimitedItems && <span className="text-[#86efac]">無限道具</span>}
               {localPlayer?.devSuperSpeed && <span className="text-[#fdba74]">極速</span>}
               {devFreezeGhosts && <span className="text-[#c4b5fd]">鬼魂凍結</span>}
+              {thirdPersonMode && <span className="text-[#67e8f9]">第三人稱</span>}
             </div>
           )}
 
@@ -1136,6 +1143,43 @@ export function GameHud({
                 </button>
               );
             })}
+
+            {/* Client-side Third-Person Camera Toggle */}
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="dev-toggle-thirdPerson"
+              aria-pressed={thirdPersonMode}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleThirdPerson();
+              }}
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] border text-left transition-colors cursor-pointer ${
+                thirdPersonMode
+                  ? 'bg-[#250f16] border-[#e11d48]/65 text-[#fff1f2]'
+                  : 'bg-[#120b0e] border-[#7a585e]/28 text-[#d4c3c6] hover:bg-[#1c1015]'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Eye
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: thirdPersonMode ? '#22d3ee' : '#8e7d80' }}
+                />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold leading-tight">第三人稱視角</div>
+                  <div className="text-[10px] text-[#9b898c] truncate">從後方觀察角色（快捷鍵 V）</div>
+                </div>
+              </div>
+              <span
+                className={`font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded-[2px] shrink-0 ${
+                  thirdPersonMode
+                    ? 'bg-[#9f1239] text-[#ffe4e6]'
+                    : 'bg-[#1c1317] text-[#8d7d80]'
+                }`}
+              >
+                {thirdPersonMode ? 'ON' : 'OFF'}
+              </span>
+            </button>
           </div>
 
           {/* Quick Actions */}

@@ -307,6 +307,7 @@ export default function App() {
   const [devModeEnabled, setDevModeEnabled] = useState(false);
   const [devPanelOpen, setDevPanelOpen] = useState(false);
   const [devFreezeGhosts, setDevFreezeGhosts] = useState(false);
+  const [thirdPersonMode, setThirdPersonMode] = useState(false);
 
   const autoRoomParamRef = useRef<string | null>(null);
   const matchGhostConfigRef = useRef<GhostConfig>({ countA: 2, countB: 2, countC: 1 });
@@ -719,6 +720,8 @@ export default function App() {
       setActiveMapId(st.mapId);
       setDevFreezeGhosts(Boolean(st.devFreezeGhosts));
       setDevPanelOpen(Boolean(st.devModeEnabled));
+      setThirdPersonMode(false);
+      engineRef.current?.setThirdPersonMode(false);
       setFrozenResult(null);
       setObstacles(st.obstacles);
       setInteractables(st.interactables ?? []);
@@ -1529,6 +1532,15 @@ export default function App() {
             setDevPanelOpen((prev) => !prev);
           }
         },
+        onToggleThirdPerson: () => {
+          if (canUseDevToolsRef.current) {
+            setThirdPersonMode((prev) => {
+              const next = !prev;
+              engineRef.current?.setThirdPersonMode(next);
+              return next;
+            });
+          }
+        },
         onFootstep: (sprinting) => audioRef.current?.playFootstep(sprinting),
         onProximityUpdate: (dist, berserk, lx, ly, lz, lyaw, prop, breach, aimed) => {
           const roundedDist = Math.round(dist * 2) / 2;
@@ -2238,7 +2250,15 @@ export default function App() {
           canUseDevTools={canUseDevTools}
           devPanelOpen={devPanelOpen}
           devFreezeGhosts={devFreezeGhosts}
+          thirdPersonMode={thirdPersonMode}
           onToggleDevPanel={() => setDevPanelOpen((prev) => !prev)}
+          onToggleThirdPerson={() => {
+            setThirdPersonMode((prev) => {
+              const next = !prev;
+              engineRef.current?.setThirdPersonMode(next);
+              return next;
+            });
+          }}
           onSendDevCommand={handleSendDevCommand}
           onUseItem={handleUseItem}
           onDropItem={handleDropItem}

@@ -2252,7 +2252,7 @@ export function createRemotePlayerMesh(
 
   bodyRoot.add(legL, legR, torso, belt, buckle, collar, head, hood, scarf, pack, bedroll, armL, armR);
 
-  // Floating Name Sprite (fog-free & tone-mapping-independent so player-ghosts & teammates always see survivor nameplates clearly)
+  // Floating Name Sprite (visibility & distance fade controlled per-frame in ThreeEngine)
   const labelCanvas = document.createElement('canvas');
   labelCanvas.width = 384;
   labelCanvas.height = 96;
