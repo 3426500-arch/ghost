@@ -29,6 +29,7 @@ import {
 import {
   CEILING_Y,
   FACTORY_ESCAPE_RIFT,
+  FACTORY_RESPAWN_POLYGON,
   FLOOR_2_Y,
   PLAYER_SPAWN_ZONES,
   RAMP_ZONES,
@@ -43,6 +44,7 @@ import {
   getFloorIndex,
   getPlayerSpawnZones,
   isBreachLocationReachable,
+  isPointInPolygon,
   isPointOnAnyRamp,
   isPositionClear,
   resolveCircleObstacles,
@@ -1432,6 +1434,40 @@ test('Player-controlled ghost falling off Factory 2F takes the same gravity fall
   assert.equal(ghostAirTicks, humanAirTicks, 'Player ghost fall duration must match human player exactly');
   assert.equal(ghost.y, 0);
   assert.equal(ghost.vy, 0);
+});
+
+test('Factory player respawns stay strictly inside (75,-76), (-74,-76), (-77,76), (75,76)', () => {
+  let seed = 123456;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let trial = 0; trial < 80; trial++) {
+    const state = createMatchState({
+      seed: 1000 + trial,
+      mapId: 'factory',
+      ghostConfig: { countA: 1, countB: 0, countC: 0 },
+      players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
+    });
+    const ghost = state.ghosts[0];
+    const p1 = state.players[0];
+    p1.respawnInvulnTimer = 0;
+    p1.x = 0;
+    p1.y = 0;
+    p1.z = 14;
+    ghost.x = 0.5;
+    ghost.y = 0;
+    ghost.z = 14;
+    ghost.catchCooldown = 0;
+
+    stepMatchSimulation(state, { p1: idleInput() }, 0.1, rng);
+    assert.equal(p1.lives, 1);
+    assert.equal(
+      isPointInPolygon(p1.x, p1.z, FACTORY_RESPAWN_POLYGON),
+      true,
+      `Trial ${trial}: respawn (${p1.x}, ${p1.z}) must stay inside FACTORY_RESPAWN_POLYGON`,
+    );
+  }
 });
 
 

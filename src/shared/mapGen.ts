@@ -159,6 +159,31 @@ export const FACTORY_PLAYER_SPAWN_ZONES: Array<{ x: number; y: number; z: number
     yaw: sp.yaw,
   }));
 
+/**
+ * Interior polygon bounding player respawn points on the Factory map.
+ * Perimeter vertices: (75, -76), (-74, -76), (-77, 76), (75, 76).
+ */
+export const FACTORY_RESPAWN_POLYGON: ReadonlyArray<Point2D> = [
+  { x: 75, z: -76 },
+  { x: -74, z: -76 },
+  { x: -77, z: 76 },
+  { x: 75, z: 76 },
+];
+
+/** Exact point-in-polygon check (ray casting) on the horizontal (x, z) plane */
+export function isPointInPolygon(x: number, z: number, polygon: ReadonlyArray<Point2D>): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const zi = polygon[i].z;
+    const xj = polygon[j].x;
+    const zj = polygon[j].z;
+    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 // 16 starting zones for Ancient Village (kept unchanged)
 export const PLAYER_SPAWN_ZONES: Array<{ x: number; z: number; yaw: number }> = [
   { x: 0, z: 22, yaw: 0 },
@@ -1543,11 +1568,35 @@ export function findRandomClearPoint(
   radius: number,
   avoidPoints: Array<{ x: number; z: number; minDist: number }> = [],
   mapId: MapId = 'factory',
+  boundsPolygon?: ReadonlyArray<Point2D>,
 ): Point2D {
   const bound = getPlayableHalf(mapId) - radius - 2.5;
+  let minX = -bound;
+  let maxX = bound;
+  let minZ = -bound;
+  let maxZ = bound;
+  if (boundsPolygon && boundsPolygon.length >= 3) {
+    minX = Infinity;
+    maxX = -Infinity;
+    minZ = Infinity;
+    maxZ = -Infinity;
+    for (let i = 0; i < boundsPolygon.length; i++) {
+      const p = boundsPolygon[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+  }
+  const hasPolygon = Boolean(boundsPolygon && boundsPolygon.length >= 3);
+  const samplePoint = (): Point2D => ({
+    x: minX + rng() * (maxX - minX),
+    z: minZ + rng() * (maxZ - minZ),
+  });
+
   for (let attempt = 0; attempt < 260; attempt++) {
-    const x = (rng() * 2 - 1) * bound;
-    const z = (rng() * 2 - 1) * bound;
+    const { x, z } = samplePoint();
+    if (hasPolygon && !isPointInPolygon(x, z, boundsPolygon!)) continue;
     if (!isPositionClear(x, z, radius + 0.5, obstacles, 0, mapId)) continue;
     let safe = true;
     for (let i = 0; i < avoidPoints.length; i++) {
@@ -1560,8 +1609,8 @@ export function findRandomClearPoint(
     if (safe) return { x, z };
   }
   for (let attempt = 0; attempt < 150; attempt++) {
-    const x = (rng() * 2 - 1) * bound;
-    const z = (rng() * 2 - 1) * bound;
+    const { x, z } = samplePoint();
+    if (hasPolygon && !isPointInPolygon(x, z, boundsPolygon!)) continue;
     if (!isPositionClear(x, z, radius + 0.4, obstacles, 0, mapId)) continue;
     let safe = true;
     for (let i = 0; i < avoidPoints.length; i++) {
@@ -1572,6 +1621,19 @@ export function findRandomClearPoint(
       }
     }
     if (safe) return { x, z };
+  }
+  if (hasPolygon) {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const { x, z } = samplePoint();
+      if (!isPointInPolygon(x, z, boundsPolygon!)) continue;
+      if (isPositionClear(x, z, radius + 0.4, obstacles, 0, mapId)) {
+        return { x, z };
+      }
+    }
+    const spawn = getPlayerSpawnZones(mapId)[0];
+    if (spawn && isPointInPolygon(spawn.x, spawn.z, boundsPolygon!)) {
+      return { x: spawn.x, z: spawn.z };
+    }
   }
   return { x: 0, z: 22 };
 }

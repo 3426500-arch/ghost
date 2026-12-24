@@ -1,6 +1,7 @@
 import {
   FACTORY_ESCAPE_RIFT,
   FACTORY_ITEM_SPOTS,
+  FACTORY_RESPAWN_POLYGON,
   GHOST_RADIUS,
   PLAYER_RADIUS,
   VILLAGE_FLOOR_2_Y,
@@ -800,7 +801,14 @@ export function activatePlayerItem(
         { x: oldX, z: oldZ, minDist: 16 },
         ...state.ghosts.map((g) => ({ x: g.x, z: g.z, minDist: 18 })),
       ];
-      const tp = findRandomClearPoint(state.obstacles, Math.random, PLAYER_RADIUS, avoid, state.mapId);
+      const tp = findRandomClearPoint(
+        state.obstacles,
+        Math.random,
+        PLAYER_RADIUS,
+        avoid,
+        state.mapId,
+        state.mapId === 'factory' ? FACTORY_RESPAWN_POLYGON : undefined,
+      );
       player.x = tp.x;
       player.y = 0;
       player.vy = 0;
@@ -1975,6 +1983,7 @@ export function stepMatchSimulation(
               PLAYER_RADIUS,
               avoid,
               state.mapId,
+              state.mapId === 'factory' ? FACTORY_RESPAWN_POLYGON : undefined,
             );
             player.x = respawnPos.x;
             player.y = 0;
