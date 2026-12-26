@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import {
   Check,
   Copy,
-  KeyRound,
   MessageSquare,
   Search,
   Send,
@@ -12,13 +11,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  type CloudChatMessage,
-  type CloudFriendRequest,
-  type CloudFriendship,
-  type DirectoryUser,
-  sanitizeSearchUid,
-} from '../services/socialService';
 import type {
   FriendStatusInfo,
   WsChatMessage,
@@ -29,26 +21,15 @@ import { BrassCornerClasps, MEDIEVAL_CLOSE_BTN_CLASS } from './MedievalMotifs';
 
 type ContactsTab = 'friends' | 'search' | 'requests';
 
+function sanitizeSearchUid(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+}
+
 export interface ContactsChatModalProps {
   isOpen: boolean;
   myUid: string;
   myName: string;
-  myAuthUid: string | null;
-  isCloudLinked: boolean;
   activeRoomCode: string | null;
-  // Cloud Firestore social state (used when isCloudLinked)
-  cloudFriendships: CloudFriendship[];
-  cloudIncomingRequests: CloudFriendRequest[];
-  cloudOutgoingRequests: CloudFriendRequest[];
-  cloudActiveMessages: CloudChatMessage[];
-  activeCloudPairId: string | null;
-  onSelectCloudPair: (pairId: string | null) => void;
-  onCloudLookupUid: (uid: string) => Promise<DirectoryUser | null>;
-  onCloudSendRequest: (target: DirectoryUser) => Promise<void>;
-  onCloudRespondRequest: (req: CloudFriendRequest, accept: boolean) => Promise<void>;
-  onCloudRemoveFriendship: (pairId: string) => Promise<void>;
-  onCloudSendMessage: (pairId: string, text: string) => Promise<void>;
-  // WebSocket live relay fallback (used for nickname-only unlinked users)
   wsFriends: FriendStatusInfo[];
   wsIncomingRequests: WsFriendRequestItem[];
   wsOutgoingRequests: WsFriendRequestItem[];
@@ -60,9 +41,7 @@ export interface ContactsChatModalProps {
   onWsRemoveFriend: (targetUid: string) => void;
   onWsOpenChat: (targetUid: string) => void;
   onWsSendMessage: (targetUid: string, text: string) => void;
-  // Shared actions
   onInviteFriend: (targetUid: string) => void;
-  onOpenAccountModal: () => void;
   onClose: () => void;
 }
 
@@ -84,20 +63,7 @@ export function ContactsChatModal({
   isOpen,
   myUid,
   myName,
-  myAuthUid,
-  isCloudLinked,
   activeRoomCode,
-  cloudFriendships,
-  cloudIncomingRequests,
-  cloudOutgoingRequests,
-  cloudActiveMessages,
-  activeCloudPairId,
-  onSelectCloudPair,
-  onCloudLookupUid,
-  onCloudSendRequest,
-  onCloudRespondRequest,
-  onCloudRemoveFriendship,
-  onCloudSendMessage,
   wsFriends,
   wsIncomingRequests,
   wsOutgoingRequests,
@@ -110,26 +76,18 @@ export function ContactsChatModal({
   onWsOpenChat,
   onWsSendMessage,
   onInviteFriend,
-  onOpenAccountModal,
   onClose,
 }: ContactsChatModalProps) {
   const [tab, setTab] = useState<ContactsTab>('friends');
   const [copiedUid, setCopiedUid] = useState(false);
   const [searchInput, setSearchInput] = useState('');
-  const [searching, setSearching] = useState(false);
-  const [cloudSearchDone, setCloudSearchDone] = useState(false);
-  const [cloudSearchResult, setCloudSearchResult] = useState<DirectoryUser | null>(null);
   const [wsSearchDone, setWsSearchDone] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [activeWsFriendUid, setActiveWsFriendUid] = useState<string | null>(null);
   const [chatDraft, setChatDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const [busyReqId, setBusyReqId] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  const pendingCount = isCloudLinked
-    ? cloudIncomingRequests.length
-    : wsIncomingRequests.length;
+  const pendingCount = wsIncomingRequests.length;
 
   const wsFriendMap = useMemo(() => {
     const map = new Map<string, FriendStatusInfo>();
@@ -137,26 +95,12 @@ export function ContactsChatModal({
     return map;
   }, [wsFriends]);
 
-  const activeCloudFriendship = useMemo(
-    () => cloudFriendships.find((f) => f.pairId === activeCloudPairId) ?? null,
-    [cloudFriendships, activeCloudPairId],
-  );
-
   const activeWsFriend = useMemo(
     () => (activeWsFriendUid ? wsFriendMap.get(activeWsFriendUid) ?? null : null),
     [wsFriendMap, activeWsFriendUid],
   );
 
   const currentMessages = useMemo(() => {
-    if (isCloudLinked) {
-      return cloudActiveMessages.map((m) => ({
-        id: m.id,
-        mine: m.senderAuthUid === myAuthUid,
-        senderName: m.senderName,
-        text: m.text,
-        createdAtMs: m.createdAtMs,
-      }));
-    }
     if (!activeWsFriendUid) return [];
     return (wsChatMessagesByUid[activeWsFriendUid] ?? []).map((m) => ({
       id: m.id,
@@ -165,11 +109,11 @@ export function ContactsChatModal({
       text: m.text,
       createdAtMs: m.createdAt,
     }));
-  }, [isCloudLinked, cloudActiveMessages, myAuthUid, activeWsFriendUid, wsChatMessagesByUid, myUid]);
+  }, [activeWsFriendUid, wsChatMessagesByUid, myUid]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [currentMessages.length, activeCloudPairId, activeWsFriendUid]);
+  }, [currentMessages.length, activeWsFriendUid]);
 
   if (!isOpen) return null;
 
@@ -190,7 +134,7 @@ export function ContactsChatModal({
     }
   };
 
-  const handleSearch = async (e: FormEvent) => {
+  const handleSearch = (e: FormEvent) => {
     e.preventDefault();
     const cleaned = sanitizeSearchUid(searchInput);
     if (cleaned.length < 6) {
@@ -198,27 +142,8 @@ export function ContactsChatModal({
       return;
     }
     setNotice(null);
-    if (isCloudLinked) {
-      setSearching(true);
-      setCloudSearchDone(false);
-      try {
-        const res = await onCloudLookupUid(cleaned);
-        setCloudSearchResult(res);
-        setCloudSearchDone(true);
-      } catch (err) {
-        showNotice(err instanceof Error ? err.message : '搜尋失敗，請稍後再試', 'err');
-      } finally {
-        setSearching(false);
-      }
-    } else {
-      setWsSearchDone(true);
-      onWsLookupUid(cleaned);
-    }
-  };
-
-  const handleSelectCloudFriend = (pairId: string) => {
-    onSelectCloudPair(pairId);
-    setChatDraft('');
+    setWsSearchDone(true);
+    onWsLookupUid(cleaned);
   };
 
   const handleSelectWsFriend = (uid: string) => {
@@ -227,40 +152,18 @@ export function ContactsChatModal({
     onWsOpenChat(uid);
   };
 
-  const handleSendChat = async () => {
+  const handleSendChat = () => {
     const trimmed = chatDraft.trim();
-    if (!trimmed || sending) return;
-    if (isCloudLinked) {
-      if (!activeCloudPairId) return;
-      setSending(true);
-      try {
-        await onCloudSendMessage(activeCloudPairId, trimmed);
-        setChatDraft('');
-      } catch (err) {
-        showNotice(err instanceof Error ? err.message : '傳送訊息失敗', 'err');
-      } finally {
-        setSending(false);
-      }
-    } else {
-      if (!activeWsFriendUid) return;
-      onWsSendMessage(activeWsFriendUid, trimmed);
-      setChatDraft('');
-    }
+    if (!trimmed || !activeWsFriendUid) return;
+    onWsSendMessage(activeWsFriendUid, trimmed);
+    setChatDraft('');
   };
 
   const handleChatKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      void handleSendChat();
+      handleSendChat();
     }
-  };
-
-  const getCloudSearchRelation = (target: DirectoryUser) => {
-    if (target.ownerUid === myAuthUid || target.playerUid === myUid) return 'self';
-    if (cloudFriendships.some((f) => f.friendAuthUid === target.ownerUid)) return 'friend';
-    if (cloudOutgoingRequests.some((r) => r.toAuthUid === target.ownerUid)) return 'outgoing';
-    if (cloudIncomingRequests.some((r) => r.fromAuthUid === target.ownerUid)) return 'incoming';
-    return 'none';
   };
 
   const getWsSearchRelation = (target: WsLookupUserResult) => {
@@ -275,13 +178,9 @@ export function ContactsChatModal({
     return 'none';
   };
 
-  const hasActiveChat = isCloudLinked ? Boolean(activeCloudFriendship) : Boolean(activeWsFriend);
-  const activeChatTitle = isCloudLinked
-    ? activeCloudFriendship?.friendName ?? ''
-    : activeWsFriend?.name ?? '';
-  const activeChatUid = isCloudLinked
-    ? activeCloudFriendship?.friendPlayerUid ?? ''
-    : activeWsFriend?.uid ?? '';
+  const hasActiveChat = Boolean(activeWsFriend);
+  const activeChatTitle = activeWsFriend?.name ?? '';
+  const activeChatUid = activeWsFriend?.uid ?? '';
   const activeChatStatus: FriendStatusInfo['status'] = activeChatUid
     ? wsFriendMap.get(activeChatUid)?.status ?? 'offline'
     : 'offline';
@@ -350,23 +249,6 @@ export function ContactsChatModal({
           </div>
         </div>
 
-        {/* Cloud sync mode hint for nickname-only users */}
-        {!isCloudLinked && (
-          <div className="relative z-10 mx-2 mb-2 px-3.5 py-2 bg-[#2b1a0e]/85 border border-[#a07941]/45 rounded-[4px] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#e7cfa2] shrink-0">
-            <span>
-              目前為即時連線模式（雙方皆在線時可搜尋與聊天）。若要跨裝置永久保存好友與離線收信，請連結雲端帳號。
-            </span>
-            <button
-              type="button"
-              onClick={onOpenAccountModal}
-              className="medieval-leather-btn inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-[3px] cursor-pointer shrink-0"
-            >
-              <KeyRound className="w-3 h-3" />
-              連結雲端帳號
-            </button>
-          </div>
-        )}
-
         {/* Navigation Tabs on Leather */}
         <div className="relative z-10 flex items-center gap-1.5 px-2 pb-2 shrink-0">
           {(
@@ -427,77 +309,10 @@ export function ContactsChatModal({
               {/* Left Sidebar: Friends list */}
               <div className="border-b md:border-b-0 md:border-r border-[#8b663a]/35 flex flex-col min-h-0 bg-[#dfc899]/40">
                 <div className="px-4 py-2.5 text-[11px] font-display font-bold text-[#4a321b] border-b border-[#8b663a]/28 shrink-0">
-                  好友列表（{isCloudLinked ? cloudFriendships.length : wsFriends.length}）
+                  好友列表（{wsFriends.length}）
                 </div>
                 <div className="medieval-scroll flex-1 overflow-y-auto p-2 space-y-1.5">
-                  {isCloudLinked ? (
-                    cloudFriendships.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-[#694d30] space-y-2">
-                        <p>尚未有互加好友</p>
-                        <button
-                          type="button"
-                          onClick={() => setTab('search')}
-                          className="font-bold text-[#7a4211] underline cursor-pointer"
-                        >
-                          前往搜尋 UID 新增好友
-                        </button>
-                      </div>
-                    ) : (
-                      cloudFriendships.map((f) => {
-                        const selected = activeCloudPairId === f.pairId;
-                        const liveStatus = wsFriendMap.get(f.friendPlayerUid)?.status ?? 'offline';
-                        const dot = STATUS_DOT[liveStatus];
-                        return (
-                          <div
-                            key={f.pairId}
-                            className={`flex items-center gap-2 p-2.5 rounded-[4px] border transition-colors ${
-                              selected
-                                ? 'medieval-card-active'
-                                : 'bg-[#f1e3c4]/70 border-[#9a7648]/35 hover:bg-[#f4e8cd]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleSelectCloudFriend(f.pairId)}
-                              className="flex-1 min-w-0 text-left cursor-pointer"
-                            >
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: dot.color }}
-                                  title={dot.label}
-                                />
-                                <span className="text-xs font-display font-bold text-[#2b1c10] truncate">
-                                  {f.friendName}
-                                </span>
-                              </div>
-                              <div className="mt-0.5 text-[10px] font-mono-num text-[#6a4e32] truncate">
-                                {f.lastMessagePreview || `UID: ${f.friendPlayerUid}`}
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              title="移除好友"
-                              aria-label={`移除好友 ${f.friendName}`}
-                              onClick={() => {
-                                void onCloudRemoveFriendship(f.pairId)
-                                  .then(() => {
-                                    if (activeCloudPairId === f.pairId) onSelectCloudPair(null);
-                                    showNotice(`已移除好友「${f.friendName}」`);
-                                  })
-                                  .catch((err) =>
-                                    showNotice(err instanceof Error ? err.message : '移除失敗', 'err'),
-                                  );
-                              }}
-                              className="p-1 text-[#7a5b3b] hover:text-[#8b241b] cursor-pointer shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        );
-                      })
-                    )
-                  ) : wsFriends.length === 0 ? (
+                  {wsFriends.length === 0 ? (
                     <div className="p-4 text-center text-xs text-[#694d30] space-y-2">
                       <p>尚未有互加好友</p>
                       <button
@@ -648,8 +463,8 @@ export function ContactsChatModal({
                       <button
                         type="button"
                         data-testid="chat-send-btn"
-                        disabled={!chatDraft.trim() || sending}
-                        onClick={() => void handleSendChat()}
+                        disabled={!chatDraft.trim()}
+                        onClick={handleSendChat}
                         className="medieval-leather-btn px-3.5 py-2 flex items-center gap-1.5 text-xs font-display font-bold disabled:opacity-40 rounded-[4px] cursor-pointer shrink-0"
                       >
                         <BrassCornerClasps size="sm" />
@@ -666,7 +481,7 @@ export function ContactsChatModal({
           {/* TAB 2: UID SEARCH */}
           {tab === 'search' && (
             <div className="medieval-scroll flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
-              <form onSubmit={(e) => void handleSearch(e)} className="flex gap-2">
+              <form onSubmit={handleSearch} className="flex gap-2">
                 <input
                   type="text"
                   data-testid="contacts-search-input"
@@ -679,81 +494,15 @@ export function ContactsChatModal({
                 <button
                   type="submit"
                   data-testid="contacts-search-btn"
-                  disabled={searching}
-                  className="medieval-leather-btn px-5 py-2.5 flex items-center gap-1.5 text-xs sm:text-sm font-display font-bold disabled:opacity-50 rounded-[4px] cursor-pointer shrink-0"
+                  className="medieval-leather-btn px-5 py-2.5 flex items-center gap-1.5 text-xs sm:text-sm font-display font-bold rounded-[4px] cursor-pointer shrink-0"
                 >
                   <BrassCornerClasps size="sm" />
                   <Search className="w-4 h-4" />
-                  <span>{searching ? '搜尋中…' : '搜尋 UID'}</span>
+                  <span>搜尋 UID</span>
                 </button>
               </form>
 
-              {isCloudLinked ? (
-                cloudSearchDone &&
-                (cloudSearchResult ? (
-                  <div className="medieval-card-parchment p-4 rounded-[4px] flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="font-display text-base font-bold text-[#2b1c10]">
-                        {cloudSearchResult.displayName}
-                      </div>
-                      <div className="text-xs font-mono-num text-[#6e3f19]">
-                        UID: {cloudSearchResult.playerUid}
-                      </div>
-                    </div>
-                    {(() => {
-                      const rel = getCloudSearchRelation(cloudSearchResult);
-                      if (rel === 'self') {
-                        return <span className="text-xs font-semibold text-[#5a4027]">這是你自己的 UID</span>;
-                      }
-                      if (rel === 'friend') {
-                        return (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#1f5e3b]">
-                            <UserCheck className="w-4 h-4" /> 已是好友
-                          </span>
-                        );
-                      }
-                      if (rel === 'outgoing') {
-                        return <span className="text-xs font-semibold text-[#8a5210]">已送出申請，等待確認</span>;
-                      }
-                      if (rel === 'incoming') {
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => setTab('requests')}
-                            className="medieval-wax-badge px-3.5 py-2 text-xs font-bold rounded-[3px] cursor-pointer"
-                          >
-                            前往同意對方申請
-                          </button>
-                        );
-                      }
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void onCloudSendRequest(cloudSearchResult)
-                              .then(() =>
-                                showNotice(`已向「${cloudSearchResult.displayName}」送出好友申請`),
-                              )
-                              .catch((err) =>
-                                showNotice(err instanceof Error ? err.message : '送出失敗', 'err'),
-                              );
-                          }}
-                          className="medieval-leather-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-display font-bold rounded-[4px] cursor-pointer"
-                        >
-                          <BrassCornerClasps size="sm" />
-                          <UserPlus className="w-3.5 h-3.5" />
-                          <span>送出好友申請</span>
-                        </button>
-                      );
-                    })()}
-                  </div>
-                ) : (
-                  <div className="p-6 text-center text-xs text-[#694d30] border border-dashed border-[#8a663b]/45 rounded-[4px]">
-                    查無此 UID。請確認對方是否已連結雲端帳號並輸入正確的 UID。
-                  </div>
-                ))
-              ) : (
-                wsSearchDone &&
+              {wsSearchDone &&
                 wsLookupResult &&
                 (wsLookupResult.found ? (
                   <div className="medieval-card-parchment p-4 rounded-[4px] flex flex-wrap items-center justify-between gap-3">
@@ -809,10 +558,9 @@ export function ContactsChatModal({
                   </div>
                 ) : (
                   <div className="p-6 text-center text-xs text-[#694d30] border border-dashed border-[#8a663b]/45 rounded-[4px]">
-                    目前在線名單查無此 UID。未連結雲端帳號時，僅能搜尋目前或近期連線的玩家。
+                    目前在線名單查無此 UID，請確認對方是否已連線並輸入正確的 UID。
                   </div>
-                ))
-              )}
+                ))}
 
               <div className="p-4 bg-[#dfc899]/50 border border-[#9a7648]/40 rounded-[4px] text-xs text-[#4f3720] leading-relaxed">
                 將本視窗上方的 <strong className="text-[#7a4211]">UID</strong> 交給朋友，對方即可在此搜尋並提出好友申請。雙方確認互加後，即可在「好友與聊天」頁籤開啟即時文字聊天室。
@@ -827,68 +575,7 @@ export function ContactsChatModal({
                 <h3 className="font-display text-sm font-bold tracking-[0.12em] text-[#3e2915]">
                   收到的好友申請（{pendingCount}）
                 </h3>
-                {isCloudLinked ? (
-                  cloudIncomingRequests.length === 0 ? (
-                    <div className="p-4 text-xs text-[#694d30] border border-dashed border-[#8a663b]/45 rounded-[4px]">
-                      目前沒有待確認的好友申請。
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {cloudIncomingRequests.map((req) => (
-                        <div
-                          key={req.id}
-                          className="medieval-card-parchment p-3.5 rounded-[4px] flex flex-wrap items-center justify-between gap-3"
-                        >
-                          <div>
-                            <div className="text-sm font-display font-bold text-[#2b1c10]">
-                              {req.fromName}
-                            </div>
-                            <div className="text-[11px] font-mono-num text-[#6a4e32]">
-                              UID: {req.fromPlayerUid}
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={busyReqId === req.id}
-                              onClick={() => {
-                                setBusyReqId(req.id);
-                                void onCloudRespondRequest(req, false)
-                                  .then(() => showNotice('已拒絕申請'))
-                                  .catch((err) =>
-                                    showNotice(err instanceof Error ? err.message : '操作失敗', 'err'),
-                                  )
-                                  .finally(() => setBusyReqId(null));
-                              }}
-                              className="medieval-parchment-btn px-3 py-1.5 text-xs font-bold rounded-[3px] cursor-pointer"
-                            >
-                              拒絕
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyReqId === req.id}
-                              onClick={() => {
-                                setBusyReqId(req.id);
-                                void onCloudRespondRequest(req, true)
-                                  .then(() => {
-                                    showNotice(`已與「${req.fromName}」互加好友！`);
-                                    setTab('friends');
-                                  })
-                                  .catch((err) =>
-                                    showNotice(err instanceof Error ? err.message : '操作失敗', 'err'),
-                                  )
-                                  .finally(() => setBusyReqId(null));
-                              }}
-                              className="medieval-leather-btn px-3.5 py-1.5 text-xs font-display font-bold rounded-[3px] cursor-pointer"
-                            >
-                              同意互加
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                ) : wsIncomingRequests.length === 0 ? (
+                {wsIncomingRequests.length === 0 ? (
                   <div className="p-4 text-xs text-[#694d30] border border-dashed border-[#8a663b]/45 rounded-[4px]">
                     目前沒有待確認的好友申請。
                   </div>
@@ -935,33 +622,9 @@ export function ContactsChatModal({
 
               <section className="space-y-2.5">
                 <h3 className="font-display text-sm font-bold tracking-[0.12em] text-[#5a4027]">
-                  已送出的申請（
-                  {isCloudLinked ? cloudOutgoingRequests.length : wsOutgoingRequests.length}）
+                  已送出的申請（{wsOutgoingRequests.length}）
                 </h3>
-                {isCloudLinked ? (
-                  cloudOutgoingRequests.length === 0 ? (
-                    <div className="p-4 text-xs text-[#694d30] border border-dashed border-[#8a663b]/45 rounded-[4px]">
-                      沒有等待對方確認的申請。
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {cloudOutgoingRequests.map((req) => (
-                        <div
-                          key={req.id}
-                          className="medieval-card-parchment p-3 rounded-[4px] flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div>
-                            <span className="font-display font-bold text-[#2b1c10]">{req.toName}</span>
-                            <span className="ml-2 font-mono-num text-[#6a4e32]">
-                              UID: {req.toPlayerUid}
-                            </span>
-                          </div>
-                          <span className="font-semibold text-[#8a5210]">等待確認中</span>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                ) : wsOutgoingRequests.length === 0 ? (
+                {wsOutgoingRequests.length === 0 ? (
                   <div className="p-4 text-xs text-[#694d30] border border-dashed border-[#8a663b]/45 rounded-[4px]">
                     沒有等待對方確認的申請。
                   </div>

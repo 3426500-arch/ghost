@@ -13,6 +13,7 @@ import {
 import type { GhostType, InteractableProp, ItemType, MapId, Obstacle } from '../shared/types';
 import { instantiateBrideGhost, loadBrideGhostGltf } from './brideGhost';
 import { loadFactoryMap, type LoadedFactoryMap } from './factoryMap';
+import { buildNightVillage } from './villageMap';
 import {
   instantiateLanternSpirit,
   loadLanternSpiritGltf,
@@ -106,6 +107,7 @@ export interface MapEnvironmentHandle {
   group: THREE.Group | null;
   update?: (seconds: number, playerPosition: THREE.Vector3) => void;
   setDisableFlicker?: (disabled: boolean) => void;
+  setExitsOpen?: (open: boolean) => void;
   dispose: () => void;
 }
 
@@ -122,21 +124,7 @@ export function buildMapEnvironment(
   textures: ProceduralTexturePack,
   options?: BuildMapEnvironmentOptions,
 ): MapEnvironmentHandle {
-  if (mapId === 'ancient_village') {
-    const group = buildAncientVillageEnvironment(scene, obstacles, textures);
-    group.updateMatrixWorld(true);
-    const wispGroup = group.getObjectByName('wisps');
-    group.traverse((obj) => {
-      if (obj === wispGroup || (wispGroup && obj.parent === wispGroup)) return;
-      obj.matrixAutoUpdate = false;
-    });
-    return {
-      group,
-      dispose: () => {
-        scene.remove(group);
-      },
-    };
-  }
+  if (mapId === 'ancient_village') return buildNightVillage(scene);
 
   let disposed = false;
   let loaded: LoadedFactoryMap | null = null;

@@ -62,7 +62,7 @@ export function LoginCover({
       data-testid="login-cover"
       role="button"
       tabIndex={0}
-      aria-label="點擊任意空白處以登入繼續遊戲"
+      aria-label="點擊任意空白處繼續遊戲"
       onClick={handleCoverClick}
       onKeyDown={(e) => {
         if (showRegisterModal || isTransitioning) return;
@@ -135,16 +135,16 @@ export function LoginCover({
           className="text-xs sm:text-sm tracking-[0.22em] text-[#d8cbb5]/88 pl-[0.22em]"
           style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.95)' }}
         >
-          點擊任意空白處以登入繼續遊戲。
+          點擊任意空白處繼續遊戲。
         </p>
       </div>
 
-      {/* First-time Nickname Registration Dialog (Medieval Folio) */}
+      {/* First-time Nickname Registration Dialog (Medieval Folio, Local Only) */}
       {showRegisterModal && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="首次登入註冊暱稱"
+          aria-label="首次設定遊戲暱稱"
           data-testid="first-login-modal"
           onClick={(e) => e.stopPropagation()}
           className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#070504]/80 cursor-default"
@@ -159,7 +159,7 @@ export function LoginCover({
                   尋跡異度
                 </h2>
                 <p className="text-xs text-[#5c4228] leading-relaxed">
-                  初次進入異度檔案室，請先輸入你的遊戲暱稱以完成註冊。
+                  初次進入異度檔案室，請先輸入你的遊戲暱稱。
                 </p>
               </div>
 

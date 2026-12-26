@@ -46,13 +46,13 @@ export const DESK_ITEM_META: Record<DeskMenuItemId, DeskItemMeta> = {
   },
   cup: {
     id: 'cup',
-    title: '返回登入',
-    desc: '收起書桌檔案，退回「尋跡異度」登入主畫面',
+    title: '返回封面',
+    desc: '收起書桌檔案，退回「尋跡異度」主畫面',
   },
   pen: {
     id: 'pen',
     title: '帳號與戰績',
-    desc: '連結雲端帳號、編輯暱稱並檢視歷次對局紀錄',
+    desc: '編輯玩家暱稱、查看 UID 與檢視本機對局紀錄',
   },
   lamp: {
     id: 'lamp',
@@ -777,7 +777,7 @@ export function StudyDeskMenu({
     pgMesh.geometry.computeVertexNormals();
     addHitBox(paper, 'paper', 2.0, 0.35, 2.45, 0, 0.14, 0);
 
-    // 鵝毛筆與墨瓶（帳號與個人戰績）
+    // 鵝毛筆與墨瓶（帳號與戰績 · 本機暱稱與對局紀錄）
     const pen = addItem('pen', -0.45, 0.55);
     cyl(0.22, 0.27, 0.34, M({ color: 0x10141c, roughness: 0.15, metalness: 0.45 }), 0, 0.17, -0.65, pen);
     cyl(0.12, 0.12, 0.12, brass, 0, 0.4, -0.65, pen);

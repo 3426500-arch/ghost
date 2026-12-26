@@ -1,13 +1,9 @@
 import {
   BookOpen,
-  CloudCheck,
-  CloudOff,
-  Loader2,
   LogOut,
   Play,
   RotateCcw,
   SlidersHorizontal,
-  UserPlus,
 } from 'lucide-react';
 import { AFTERMATH_EPILOGUE } from '../shared/storyContent';
 import {
@@ -133,14 +129,9 @@ export interface FrozenResultSnapshot {
   ghostConfig: GhostConfig;
 }
 
-export type CloudSaveState = 'idle' | 'saving' | 'saved' | 'guest' | 'error';
-
 interface ResultModalProps {
   snapshot: FrozenResultSnapshot;
   isHost: boolean;
-  cloudSaveState: CloudSaveState;
-  onRetryCloudSave?: () => void;
-  onOpenAccountModal?: () => void;
   onPlayAgain: () => void;
   onReturnToTitle: () => void;
 }
@@ -155,9 +146,6 @@ function formatDuration(sec: number): string {
 export function ResultModal({
   snapshot,
   isHost,
-  cloudSaveState,
-  onRetryCloudSave,
-  onOpenAccountModal,
   onPlayAgain,
   onReturnToTitle,
 }: ResultModalProps) {
@@ -439,59 +427,7 @@ export function ResultModal({
           )}
         </div>
 
-        {/* Cloud Career Sync Status Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#0a1019] border border-[#d6c6ae]/16 rounded-lg text-xs">
-          {cloudSaveState === 'saving' && (
-            <span className="flex items-center gap-1.5 text-[#c7bda8]">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#e5a446]" />
-              正在將本局數據同步至永久帳號生涯統計…
-            </span>
-          )}
-          {cloudSaveState === 'saved' && (
-            <span className="flex items-center gap-1.5 text-[#86efac]">
-              <CloudCheck className="w-3.5 h-3.5" />
-              已自動累計至永久帳號生涯統計與對局紀錄
-            </span>
-          )}
-          {cloudSaveState === 'guest' && (
-            <>
-              <span className="flex items-center gap-1.5 text-[#b8ae99]">
-                <CloudOff className="w-3.5 h-3.5 text-[#9b917e]" />
-                目前為訪客模式，本局數據未寫入雲端生涯紀錄
-              </span>
-              {onOpenAccountModal && (
-                <button
-                  type="button"
-                  onClick={onOpenAccountModal}
-                  className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#14100a] bg-[#e5a446] hover:bg-[#f0b459] rounded whitespace-nowrap cursor-pointer"
-                >
-                  <UserPlus className="w-3 h-3" />
-                  登入 / 註冊永久保存
-                </button>
-              )}
-            </>
-          )}
-          {cloudSaveState === 'error' && (
-            <>
-              <span className="flex items-center gap-1.5 text-[#fda4af]">
-                <CloudOff className="w-3.5 h-3.5" />
-                雲端生涯紀錄寫入失敗，請檢查網路狀態
-              </span>
-              {onRetryCloudSave && (
-                <button
-                  type="button"
-                  onClick={onRetryCloudSave}
-                  className="px-2.5 py-1 text-[11px] font-semibold text-[#fff1f2] bg-[#881337] hover:bg-[#9f1239] rounded whitespace-nowrap cursor-pointer"
-                >
-                  重試同步
-                </button>
-              )}
-            </>
-          )}
-          {cloudSaveState === 'idle' && (
-            <span className="text-[#9b917e]">結算完成</span>
-          )}
-        </div>
+
 
         <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
           {isHost ? (

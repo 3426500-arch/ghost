@@ -4,8 +4,9 @@ import {
   FACTORY_RESPAWN_POLYGON,
   GHOST_RADIUS,
   PLAYER_RADIUS,
-  VILLAGE_FLOOR_2_Y,
-  VILLAGE_FLOOR_3_Y,
+  VILLAGE_EXITS,
+  VILLAGE_ITEM_SPOTS,
+  getVillageGroundHeight,
   areEntitiesSeparatedVertically,
   buildEffectiveObstacles,
   createRng,
@@ -380,16 +381,12 @@ export function createMatchState(params: {
   let itemIdx = 0;
 
   if (mapId === 'ancient_village') {
-    // Guaranteed tactical loot inside all 3 floors of the Grand Ancient Mansion!
-    const mansionLoot: Array<{ x: number; y: number; z: number; type: ItemType }> = [
-      { x: -11, y: 0, z: -55, type: 'speed' },
-      { x: 11, y: 0, z: -55, type: 'flash' },
-      { x: -10, y: VILLAGE_FLOOR_2_Y, z: -48, type: 'stealth' },
-      { x: 10, y: VILLAGE_FLOOR_2_Y, z: -48, type: 'decoy' },
-      { x: -7, y: VILLAGE_FLOOR_3_Y, z: -42, type: 'flash' },
-      { x: 7, y: VILLAGE_FLOOR_3_Y, z: -42, type: 'speed' },
-    ];
-    for (const ml of mansionLoot) {
+    // 古村固定道具點
+    const lootTypes: ItemType[] = ['speed', 'flash', 'stealth', 'decoy', 'flash', 'speed'];
+    const villageLoot = VILLAGE_ITEM_SPOTS.map((p, i) => ({
+      x: p.x, y: getVillageGroundHeight(p.x, p.z), z: p.z, type: lootTypes[i % lootTypes.length],
+    }));
+    for (const ml of villageLoot) {
       items.push({
         id: `item_${itemIdx++}`,
         type: ml.type,
@@ -445,7 +442,7 @@ export function createMatchState(params: {
   const initialEscapeRift =
     mapId === 'factory'
       ? { active: false, x: FACTORY_ESCAPE_RIFT.x, y: FACTORY_ESCAPE_RIFT.y, z: FACTORY_ESCAPE_RIFT.z }
-      : { active: false, x: 0, y: 0, z: 0 };
+      : { active: false, x: VILLAGE_EXITS[0].x, y: 0, z: VILLAGE_EXITS[0].z };
 
   return {
     seed: params.seed,
@@ -1043,9 +1040,9 @@ export function activateInteractableProp(
 
     const remainingUnsealed = state.maliceBreaches.filter((b) => !b.sealed).length;
     if (remainingUnsealed === 0) {
-      const rx = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.x : 0;
+      const rx = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.x : VILLAGE_EXITS[0].x;
       const ry = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.y : 0;
-      const rz = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.z : 0;
+      const rz = state.mapId === 'factory' ? FACTORY_ESCAPE_RIFT.z : VILLAGE_EXITS[0].z;
       state.escapeRift = { active: true, x: rx, y: ry, z: rz };
       state.storyAct = 4;
       events.push({
@@ -2118,7 +2115,9 @@ export function stepMatchSimulation(
       (p) =>
         p.alive &&
         Math.abs((p.y ?? 0) - state.escapeRift.y) <= 2.8 &&
-        Math.hypot(p.x - state.escapeRift.x, p.z - state.escapeRift.z) <= ESCAPE_RIFT_RADIUS,
+        (state.mapId === 'ancient_village' ? VILLAGE_EXITS : [state.escapeRift]).some(
+          (e) => Math.hypot(p.x - e.x, p.z - e.z) <= ESCAPE_RIFT_RADIUS,
+        ),
     );
     if (escaped) {
       state.phase = 'victory';

@@ -341,6 +341,7 @@ export class ThreeGameEngine {
   private crouchToggled = false;
   private pointerLocked = false;
   private pointerLockChangedAt = 0;
+  private pointerLockExitedAt = 0;
   private isMouseDragging = false;
   private lastDragX = 0;
   private lastDragY = 0;
@@ -1511,8 +1512,11 @@ export class ThreeGameEngine {
       }
     }
 
+    // 古村：裂隙開啟時三道大門敞開
+    this.envHandle?.setExitsOpen?.(Boolean(this.serverEscapeRift?.active));
+
     // Sync Act 4 Escape Rift (回歸現實之裂隙)
-    if (this.serverEscapeRift?.active) {
+    if (this.serverEscapeRift?.active && this.currentMapId !== 'ancient_village') {
       if (!this.escapeRiftMesh) {
         this.escapeRiftMesh = createEscapeRiftMesh();
         this.escapeRiftParts = {
@@ -1566,22 +1570,40 @@ export class ThreeGameEngine {
       requestPointerLock?: (options?: { unadjustedMovement?: boolean }) => Promise<void> | void;
     };
     if (!el.requestPointerLock) return;
+    if (document.pointerLockElement === el || this.pointerLocked) return;
+    // Respect browser cooldown (~1.25s) immediately after exiting pointer lock
+    if (this.pointerLockExitedAt > 0 && performance.now() - this.pointerLockExitedAt < 1300) {
+      return;
+    }
+
+    const requestBasicLock = () => {
+      try {
+        const res = el.requestPointerLock?.();
+        if (res && typeof (res as Promise<void>).catch === 'function') {
+          (res as Promise<void>).catch(() => {
+            // Fallback drag-look works if browser blocks pointer lock
+          });
+        }
+      } catch {
+        // Fallback drag-look works if browser blocks pointer lock
+      }
+    };
+
     try {
       const maybePromise = el.requestPointerLock({ unadjustedMovement: true });
       if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch(() => {
-          try {
-            el.requestPointerLock?.();
-          } catch {
-            // Fallback drag-look works if browser blocks pointer lock
+        maybePromise.catch((err: unknown) => {
+          const name = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
+          // Only retry without options when unadjustedMovement is unsupported
+          if (name === 'NotSupportedError') {
+            requestBasicLock();
           }
         });
       }
-    } catch {
-      try {
-        el.requestPointerLock();
-      } catch {
-        // Fallback drag-look works if browser blocks pointer lock
+    } catch (err: unknown) {
+      const name = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
+      if (name === 'TypeError' || name === 'NotSupportedError') {
+        requestBasicLock();
       }
     }
   }
@@ -1828,8 +1850,13 @@ export class ThreeGameEngine {
   };
 
   private onPointerLockChange = () => {
-    this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
-    this.pointerLockChangedAt = performance.now();
+    const locked = document.pointerLockElement === this.renderer.domElement;
+    const now = performance.now();
+    if (this.pointerLocked && !locked) {
+      this.pointerLockExitedAt = now;
+    }
+    this.pointerLocked = locked;
+    this.pointerLockChangedAt = now;
     this.isMouseDragging = false;
     this.targetYaw = this.localYaw;
     this.targetPitch = this.localPitch;

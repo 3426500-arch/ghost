@@ -1,4 +1,5 @@
 import factoryCollision from './factory_collision.json';
+import villageLayout from './village_layout.json';
 import type {
   ElevatedDeck,
   InteractableProp,
@@ -11,8 +12,10 @@ import type {
 
 export const ARENA_HALF = factoryCollision.playableHalf; // 88m playable half-extent from factory_collision.json
 export const PLAYABLE_HALF = factoryCollision.playableHalf;
-export const VILLAGE_ARENA_HALF = 240; // 480m x 480m expanded 2x ancient Chinese village!
-export const VILLAGE_PLAYABLE_HALF = 236.0;
+export const VILLAGE_ARENA_HALF = 224; // 永夜屠村地圖約 353m x 443m
+export const VILLAGE_PLAYABLE_HALF = 222.0;
+export const VILLAGE_EXITS: ReadonlyArray<{ id: string; x: number; z: number }> = villageLayout.exits;
+export const VILLAGE_ITEM_SPOTS: ReadonlyArray<{ x: number; z: number }> = villageLayout.items;
 export const FLOOR_2_Y = factoryCollision.floorHeight; // 5.4m Factory 2nd-floor surface height
 export const CEILING_Y = 12.6; // Factory enclosed indoor roof deck
 export const FACTORY_ESCAPE_RIFT = {
@@ -56,36 +59,13 @@ export const VILLAGE_MANSION_BOUNDS = {
 } as const;
 
 /** 4 Wide 3rd-Floor Open Windows players can jump straight out of to escape outdoors! */
-export const VILLAGE_3F_WINDOWS: MansionWindowDef[] = [
-  { id: 'win_3f_s', x: 0, z: -38.55, width: 5.4, side: 'south', yaw: 0 },
-  { id: 'win_3f_n', x: 0, z: -69.45, width: 5.4, side: 'north', yaw: Math.PI },
-  { id: 'win_3f_w', x: -21.45, z: -52.0, width: 4.8, side: 'west', yaw: -Math.PI / 2 },
-  { id: 'win_3f_e', x: 21.45, z: -52.0, width: 4.8, side: 'east', yaw: Math.PI / 2 },
-];
+export const VILLAGE_3F_WINDOWS: MansionWindowDef[] = []; // 新古村為平面地圖，沒有樓層
 
 /** 2F & 3F Walkable Wooden Floor Decks inside the 3-Story Mansion (with exact stairwell cutouts) */
-export const VILLAGE_ELEVATED_DECKS: ElevatedDeck[] = [
-  // 2F (y = 4.8m): omits West/East 1F->2F stairwell rectangles x in [-18.6,-14.4] & [14.4,18.6], z in [-60,-48]
-  { id: 'v2f_south', x: 0, z: -43.3, w: 42.8, d: 9.4, y: VILLAGE_FLOOR_2_Y, label: '古宅二樓南廊' },
-  { id: 'v2f_north', x: 0, z: -64.7, w: 42.8, d: 9.4, y: VILLAGE_FLOOR_2_Y, label: '古宅二樓北廳' },
-  { id: 'v2f_mid_center', x: 0, z: -54.0, w: 28.8, d: 12.0, y: VILLAGE_FLOOR_2_Y, label: '古宅二樓正殿' },
-  { id: 'v2f_mid_west', x: -20.0, z: -54.0, w: 2.8, d: 12.0, y: VILLAGE_FLOOR_2_Y, label: '古宅二樓西走廊' },
-  { id: 'v2f_mid_east', x: 20.0, z: -54.0, w: 2.8, d: 12.0, y: VILLAGE_FLOOR_2_Y, label: '古宅二樓東走廊' },
-  // 3F (y = 9.6m): omits NW/NE 2F->3F stairwell rectangles x in [-15,-4] & [4,15], z in [-66,-62]
-  { id: 'v3f_main', x: 0, z: -50.3, w: 42.8, d: 23.4, y: VILLAGE_FLOOR_3_Y, label: '古宅三樓藏經閣' },
-  { id: 'v3f_north_strip', x: 0, z: -67.7, w: 42.8, d: 3.4, y: VILLAGE_FLOOR_3_Y, label: '古宅三樓北窗廊' },
-  { id: 'v3f_bridge_center', x: 0, z: -64.0, w: 8.0, d: 4.0, y: VILLAGE_FLOOR_3_Y, label: '古宅三樓梯口平台' },
-  { id: 'v3f_bridge_west', x: -18.2, z: -64.0, w: 6.4, d: 4.0, y: VILLAGE_FLOOR_3_Y, label: '古宅三樓西翼' },
-  { id: 'v3f_bridge_east', x: 18.2, z: -64.0, w: 6.4, d: 4.0, y: VILLAGE_FLOOR_3_Y, label: '古宅三樓東翼' },
-];
+export const VILLAGE_ELEVATED_DECKS: ElevatedDeck[] = []; // 新古村為平面地圖，沒有樓層
 
 /** 4 Wide Interior Wooden Staircases inside the 3-Story Mansion (2x 1F<->2F, 2x 2F<->3F) */
-export const VILLAGE_RAMP_ZONES: RampZone[] = [
-  { id: 'v_stair_12_w', x: -16.5, z: -54.0, w: 4.2, d: 12.0, axis: 'z', dir: -1, yLow: 0, yHigh: VILLAGE_FLOOR_2_Y },
-  { id: 'v_stair_12_e', x: 16.5, z: -54.0, w: 4.2, d: 12.0, axis: 'z', dir: -1, yLow: 0, yHigh: VILLAGE_FLOOR_2_Y },
-  { id: 'v_stair_23_w', x: -9.5, z: -64.0, w: 11.0, d: 4.0, axis: 'x', dir: 1, yLow: VILLAGE_FLOOR_2_Y, yHigh: VILLAGE_FLOOR_3_Y },
-  { id: 'v_stair_23_e', x: 9.5, z: -64.0, w: 11.0, d: 4.0, axis: 'x', dir: -1, yLow: VILLAGE_FLOOR_2_Y, yHigh: VILLAGE_FLOOR_3_Y },
-];
+export const VILLAGE_RAMP_ZONES: RampZone[] = []; // 新古村為平面地圖，沒有樓層
 
 /** Deterministic Mulberry32 PRNG */
 export function createRng(seed: number): () => number {
@@ -185,24 +165,7 @@ export function isPointInPolygon(x: number, z: number, polygon: ReadonlyArray<Po
 }
 
 // 16 starting zones for Ancient Village (kept unchanged)
-export const PLAYER_SPAWN_ZONES: Array<{ x: number; z: number; yaw: number }> = [
-  { x: 0, z: 22, yaw: 0 },
-  { x: 0, z: -22, yaw: Math.PI },
-  { x: 22, z: 0, yaw: Math.PI / 2 },
-  { x: -22, z: 0, yaw: -Math.PI / 2 },
-  { x: 16, z: 16, yaw: Math.PI / 4 },
-  { x: -16, z: 16, yaw: -Math.PI / 4 },
-  { x: 16, z: -16, yaw: (3 * Math.PI) / 4 },
-  { x: -16, z: -16, yaw: (-3 * Math.PI) / 4 },
-  { x: 8, z: 24, yaw: 0.2 },
-  { x: -8, z: 24, yaw: -0.2 },
-  { x: 8, z: -24, yaw: Math.PI - 0.2 },
-  { x: -8, z: -24, yaw: -Math.PI + 0.2 },
-  { x: 24, z: 8, yaw: Math.PI / 2 - 0.2 },
-  { x: 24, z: -8, yaw: Math.PI / 2 + 0.2 },
-  { x: -24, z: 8, yaw: -Math.PI / 2 + 0.2 },
-  { x: -24, z: -8, yaw: -Math.PI / 2 - 0.2 },
-];
+export const PLAYER_SPAWN_ZONES: Array<{ x: number; z: number; yaw: number }> = villageLayout.spawns;
 
 export function getPlayerSpawnZones(
   mapId: MapId = 'factory',
@@ -226,24 +189,7 @@ export const GHOST_SPAWN_ANCHORS: Point2D[] = factoryCollision.ghostSpawns.map((
 }));
 
 // Ghost spawn anchors spread across the 2x expanded 480x480m ancient village (plus mid-ring patrols)
-export const VILLAGE_GHOST_SPAWN_ANCHORS: Point2D[] = [
-  { x: -160, z: -160 },
-  { x: 160, z: -160 },
-  { x: 160, z: 160 },
-  { x: -160, z: 160 },
-  { x: 0, z: -175 },
-  { x: 0, z: 175 },
-  { x: -175, z: 0 },
-  { x: 175, z: 0 },
-  { x: -96, z: -96 },
-  { x: 96, z: -96 },
-  { x: 96, z: 96 },
-  { x: -96, z: 96 },
-  { x: -140, z: 72 },
-  { x: 140, z: -72 },
-  { x: 72, z: 140 },
-  { x: -72, z: -140 },
-];
+export const VILLAGE_GHOST_SPAWN_ANCHORS: Point2D[] = villageLayout.ghosts;
 
 export function getGhostSpawnAnchors(mapId: MapId = 'factory'): Point2D[] {
   return mapId === 'ancient_village' ? VILLAGE_GHOST_SPAWN_ANCHORS : GHOST_SPAWN_ANCHORS;
@@ -332,8 +278,37 @@ export function isPointOnAnyRamp(x: number, z: number, currentY = 0, mapId: MapI
 }
 
 /** Compute authoritative ground elevation at (x, z) given current entity elevation */
+/** 古村地面高度：枯水溪河床、石橋與東門石台 */
+export function getVillageGroundHeight(x: number, z: number, currentY = 0): number {
+  if (currentY > -0.8) {
+    for (const [cx, cz, ux, uz, halfLen, halfW] of villageLayout.bridges) {
+      const along = (x - cx) * ux + (z - cz) * uz;
+      if (Math.abs(along) <= halfLen && Math.abs((x - cx) * -uz + (z - cz) * ux) <= halfW) {
+        return -0.02 + 0.75 * Math.sin(Math.PI * (along / (halfLen * 2) + 0.5));
+      }
+    }
+  }
+  const [dx, dz, ax, az, halfA, halfB] = villageLayout.deck;
+  if (Math.abs((x - dx) * ax + (z - dz) * az) <= halfA && Math.abs((x - dx) * -az + (z - dz) * ax) <= halfB) return 0;
+  const creek = villageLayout.creek;
+  let best = Infinity;
+  for (let i = 1; i < creek.length; i++) {
+    const [x1, z1] = creek[i - 1];
+    const [x2, z2] = creek[i];
+    if (Math.abs(x - x1) > 16 || Math.abs(z - z1) > 16) continue;
+    const vx = x2 - x1;
+    const vz = z2 - z1;
+    const t = Math.max(0, Math.min(1, ((x - x1) * vx + (z - z1) * vz) / (vx * vx + vz * vz || 1)));
+    best = Math.min(best, Math.hypot(x - x1 - vx * t, z - z1 - vz * t));
+  }
+  if (best >= 8.5) return 0;
+  const s = Math.max(0, Math.min(1, (best - 3.2) / 5.3));
+  return -2 + 2 * s * s * (3 - 2 * s);
+}
+
 export function getElevationAt(x: number, z: number, currentY = 0, mapId: MapId = 'factory'): number {
-  const ramps = mapId === 'ancient_village' ? VILLAGE_RAMP_ZONES : RAMP_ZONES;
+  if (mapId === 'ancient_village') return getVillageGroundHeight(x, z, currentY);
+  const ramps = RAMP_ZONES;
 
   // 1. Check ramps/staircases first — smooth linear interpolation from yLow to yHigh.
   //    Tight 0.78m upward engagement prevents entities walking underneath stairs from snapping upward through the slab.
@@ -344,18 +319,6 @@ export function getElevationAt(x: number, z: number, currentY = 0, mapId: MapId 
     }
   }
 
-  if (mapId === 'ancient_village') {
-    // 2. Check 3F deck first if entity is near 3F height
-    if (currentY >= VILLAGE_FLOOR_3_Y - 1.5 && isPointOnAnyDeck(x, z, 'ancient_village', VILLAGE_FLOOR_3_Y)) {
-      return VILLAGE_FLOOR_3_Y;
-    }
-    // 3. Check 2F deck if entity is near 2F height (or landing onto 2F inside mansion)
-    if (currentY >= VILLAGE_FLOOR_2_Y - 1.5 && isPointOnAnyDeck(x, z, 'ancient_village', VILLAGE_FLOOR_2_Y)) {
-      return VILLAGE_FLOOR_2_Y;
-    }
-    // 4. Otherwise outdoor ground / 1F mansion floor
-    return 0;
-  }
 
   // Factory 2F check
   if (currentY >= FLOOR_2_Y - 1.5 && isPointOnAnyDeck(x, z, 'factory', FLOOR_2_Y)) {
@@ -830,8 +793,8 @@ export function pickRandomNavigablePoint(
   mapId: MapId = 'factory',
   allowUpperFloors = true,
 ): { x: number; y: number; z: number } {
-  if (allowUpperFloors && rng() < 0.28) {
-    const decks = mapId === 'ancient_village' ? VILLAGE_ELEVATED_DECKS : ELEVATED_DECKS;
+  if (mapId !== 'ancient_village' && allowUpperFloors && rng() < 0.28) {
+    const decks = ELEVATED_DECKS;
     for (let attempt = 0; attempt < 24; attempt++) {
       const dk = decks[Math.floor(rng() * decks.length)];
       if (dk.w < 4.5 || dk.d < 4.5) continue;
@@ -879,360 +842,11 @@ export function generateMapObstacles(seed: number, mapId: MapId = 'factory'): Ob
  *   brick watchtowers, multi-wing courtyard dwellings, crumbling grey-brick walls, stone archways, ancient trees,
  *   bamboo groves, wells, earth-god shrines, graveyards & wooden ox-carts.
  */
-function generateAncientVillageObstacles(seed: number): Obstacle[] {
-  const rng = createRng(seed ^ 0x51a7c3);
-  const obstacles: Obstacle[] = [];
-  let idx = 0;
-
-  const pushObstacle = (
-    x: number,
-    z: number,
-    w: number,
-    d: number,
-    h: number,
-    kind: ObstacleKind,
-    variant = 0,
-    floor: 0 | 1 | 2 = 0,
-  ) => {
-    obstacles.push({ id: `v_obs_${idx++}`, x, z, w, d, h, kind, variant, floor });
-  };
-
-  // =========================================================================
-  // 1. HERO LANDMARK: ENTERABLE 3-STORY ANCIENT MANSION (x in [-22,22], z in [-70,-38])
-  //    Wall segments are placed per-floor (0=1F, 1=2F, 2=3F) so doorways & 3F jump windows stay open!
-  // =========================================================================
-  const T = 1.1; // Mansion exterior wall thickness
-  const H1 = VILLAGE_FLOOR_2_Y; // 4.8m
-  const H2 = VILLAGE_FLOOR_3_Y - VILLAGE_FLOOR_2_Y; // 4.8m
-  const H3 = VILLAGE_MANSION_ROOF_Y - VILLAGE_FLOOR_3_Y; // 4.8m
-
-  // --- 1F (floor: 0) Exterior Walls with 4 wide open doorways (South 8m, North 7m, West 7m, East 7m) ---
-  // South wall (z = -38.55): gap x in [-4, 4]
-  pushObstacle(-13.0, -38.55, 18.0, T, H1, 'mansion_wall', 0, 0);
-  pushObstacle(13.0, -38.55, 18.0, T, H1, 'mansion_wall', 0, 0);
-  // North wall (z = -69.45): gap x in [-3.5, 3.5]
-  pushObstacle(-12.75, -69.45, 18.5, T, H1, 'mansion_wall', 0, 0);
-  pushObstacle(12.75, -69.45, 18.5, T, H1, 'mansion_wall', 0, 0);
-  // West wall (x = -21.45): gap z in [-57.5, -50.5]
-  pushObstacle(-21.45, -44.25, T, 12.5, H1, 'mansion_wall', 1, 0);
-  pushObstacle(-21.45, -63.75, T, 12.5, H1, 'mansion_wall', 1, 0);
-  // East wall (x = 21.45): gap z in [-57.5, -50.5]
-  pushObstacle(21.45, -44.25, T, 12.5, H1, 'mansion_wall', 1, 0);
-  pushObstacle(21.45, -63.75, T, 12.5, H1, 'mansion_wall', 1, 0);
-
-  // --- 1F Interior Chase Loop Partitions & Vermilion Pillars (clear of 1F->2F stairs at x=±16.5, z=-60..-48) ---
-  // Central ancestral spirit screen (影壁) creating an instant entry split
-  pushObstacle(0, -45.5, 7.6, 1.0, 3.6, 'mansion_screen', 0, 0);
-  // Mid-hall room dividers with wide looping doorways
-  pushObstacle(-8.2, -52.5, 1.0, 9.0, 4.2, 'mansion_screen', 1, 0);
-  pushObstacle(8.2, -52.5, 1.0, 9.0, 4.2, 'mansion_screen', 1, 0);
-  pushObstacle(0, -60.5, 8.2, 1.0, 4.0, 'mansion_screen', 2, 0);
-  // Structural lacquer pillars inside 1F grand hall
-  const pillars1F: Array<[number, number]> = [
-    [-11.5, -43.5],
-    [11.5, -43.5],
-    [-11.5, -63.5],
-    [11.5, -63.5],
-    [-4.2, -53.0],
-    [4.2, -53.0],
-  ];
-  for (const [px, pz] of pillars1F) {
-    pushObstacle(px, pz, 1.1, 1.1, H1, 'mansion_pillar', 0, 0);
-  }
-
-  // --- 2F (floor: 1) Fully Enclosed Exterior Walls (with lattice window visuals, no fall-out on 2F) ---
-  pushObstacle(0, -38.55, 44.0, T, H2, 'mansion_wall', 2, 1);
-  pushObstacle(0, -69.45, 44.0, T, H2, 'mansion_wall', 2, 1);
-  pushObstacle(-21.45, -54.0, T, 31.8, H2, 'mansion_wall', 3, 1);
-  pushObstacle(21.45, -54.0, T, 31.8, H2, 'mansion_wall', 3, 1);
-
-  // 2F Stairwell Open-End Guard Rails (side containment is handled seamlessly by RampZone rail colliders,
-  // leaving the full 4.2m stair lane snag-free while preventing accidental drops off the South hole end on 2F!)
-  pushObstacle(-16.5, -47.55, 4.6, 0.45, 1.3, 'mansion_screen', 3, 1);
-  pushObstacle(16.5, -47.55, 4.6, 0.45, 1.3, 'mansion_screen', 3, 1);
-
-  // 2F Interior Banquet Hall Chase Screens & Pillars (clear of 2F->3F stairs at z=-66..-62)
-  pushObstacle(0, -54.5, 10.5, 1.0, 3.8, 'mansion_screen', 0, 1);
-  pushObstacle(-7.2, -45.5, 1.0, 6.2, 3.8, 'mansion_screen', 1, 1);
-  pushObstacle(7.2, -45.5, 1.0, 6.2, 3.8, 'mansion_screen', 1, 1);
-  pushObstacle(-5.5, -54.5, 1.1, 1.1, H2, 'mansion_pillar', 0, 1);
-  pushObstacle(5.5, -54.5, 1.1, 1.1, H2, 'mansion_pillar', 0, 1);
-  pushObstacle(0, -44.0, 1.1, 1.1, H2, 'mansion_pillar', 0, 1);
-
-  // --- 3F (floor: 2) Exterior Walls with 4 WIDE JUMP-OUT WINDOW OPENINGS matching VILLAGE_3F_WINDOWS! ---
-  // South wall (z = -38.55): open window gap x in [-2.7, +2.7] (width 5.4m)
-  pushObstacle(-12.35, -38.55, 19.3, T, H3, 'mansion_wall', 0, 2);
-  pushObstacle(12.35, -38.55, 19.3, T, H3, 'mansion_wall', 0, 2);
-  // North wall (z = -69.45): open window gap x in [-2.7, +2.7] (width 5.4m)
-  pushObstacle(-12.35, -69.45, 19.3, T, H3, 'mansion_wall', 0, 2);
-  pushObstacle(12.35, -69.45, 19.3, T, H3, 'mansion_wall', 0, 2);
-  // West wall (x = -21.45): open window gap z in [-54.4, -49.6] (width 4.8m)
-  pushObstacle(-21.45, -43.8, T, 11.6, H3, 'mansion_wall', 1, 2);
-  pushObstacle(-21.45, -62.2, T, 15.6, H3, 'mansion_wall', 1, 2);
-  // East wall (x = +21.45): open window gap z in [-54.4, -49.6] (width 4.8m)
-  pushObstacle(21.45, -43.8, T, 11.6, H3, 'mansion_wall', 1, 2);
-  pushObstacle(21.45, -62.2, T, 15.6, H3, 'mansion_wall', 1, 2);
-
-  // 3F Stairwell Open-End Guard Rails (outer dead-end caps only; side rails handled cleanly by RampZone colliders)
-  pushObstacle(-15.35, -64.0, 0.45, 4.4, 1.3, 'mansion_screen', 3, 2);
-  pushObstacle(15.35, -64.0, 0.45, 4.4, 1.3, 'mansion_screen', 3, 2);
-
-  // 3F Interior Attic Chase Screens & Pillars (clear lanes directly to all 4 jump-out windows!)
-  pushObstacle(-9.5, -47.5, 6.2, 1.0, 3.6, 'mansion_screen', 0, 2);
-  pushObstacle(9.5, -47.5, 6.2, 1.0, 3.6, 'mansion_screen', 0, 2);
-  pushObstacle(-11.0, -56.5, 1.0, 5.4, 3.6, 'mansion_screen', 1, 2);
-  pushObstacle(11.0, -56.5, 1.0, 5.4, 3.6, 'mansion_screen', 1, 2);
-  pushObstacle(-4.6, -52.0, 1.1, 1.1, H3, 'mansion_pillar', 0, 2);
-  pushObstacle(4.6, -52.0, 1.1, 1.1, H3, 'mansion_pillar', 0, 2);
-
-  // =========================================================================
-  // 2. CENTRAL PLAZA FRAMING & VILLAGE ARCHES
-  // =========================================================================
-  // Twin grand stone/vermilion entrance pillars flanking the approach to the 3-Story Mansion
-  pushObstacle(-10.5, -18, 2.4, 2.4, 5.8, 'village_arch', 0);
-  pushObstacle(10.5, -18, 2.4, 2.4, 5.8, 'village_arch', 1);
-  // Ancient mossy well & carved stone lantern at plaza corners (never blocking spawn!)
-  pushObstacle(-12.5, 7.0, 3.2, 3.2, 3.2, 'well', 0);
-  pushObstacle(12.5, 7.0, 2.6, 2.6, 3.4, 'statue', 0);
-  // Gnarled ancient willow/banyan trees framing the plaza edge
-  pushObstacle(-22, -22, 4.2, 4.2, 9.2, 'ancient_tree', 0);
-  pushObstacle(22, -22, 4.2, 4.2, 8.8, 'ancient_tree', 1);
-
-  // 3. Six Village Gate Barricade Arch Piers matching the 6 barricade interactables across the 480m village
-  const gateCenters: Point2D[] = [
-    { x: -46, z: -46 },
-    { x: 46, z: -46 },
-    { x: 46, z: 46 },
-    { x: -46, z: 46 },
-    { x: -120, z: -120 },
-    { x: 120, z: 120 },
-  ];
-  for (let q = 0; q < gateCenters.length; q++) {
-    const gc = gateCenters[q];
-    const horiz = q % 2 === 0;
-    if (horiz) {
-      pushObstacle(gc.x - 4.4, gc.z, 2.2, 2.4, 5.2, 'village_arch', q);
-      pushObstacle(gc.x + 4.4, gc.z, 2.2, 2.4, 5.2, 'village_arch', q);
-    } else {
-      pushObstacle(gc.x, gc.z - 4.4, 2.4, 2.2, 5.2, 'village_arch', q);
-      pushObstacle(gc.x, gc.z + 4.4, 2.4, 2.2, 5.2, 'village_arch', q);
-    }
-  }
-
-  // 4. Rich Curated Landmarks Across the Full 480m x 480m Village:
-  //    Courtyard compounds, Octagonal Pavilions (涼亭), Brick Watchtowers (碉樓), Secondary Ancestral Halls & Ancient Trees
-  const signatureCompounds: Array<[number, number, number, number, number, ObstacleKind, number]> = [
-    // Inner Village Ring flanking central crossroads (immediate architectural richness on spawn!)
-    [-27, 20, 13, 8.8, 5.4, 'village_house', 0],
-    [27, 20, 12.5, 8.8, 5.2, 'village_house', 1],
-    [-36, -18, 12.5, 8.8, 5.4, 'village_house', 2],
-    [36, -18, 13, 8.8, 5.5, 'village_house', 3],
-    // Inner courtyard garden walls
-    [-20, 36, 13, 1.5, 3.3, 'village_wall', 0],
-    [20, 36, 13, 1.5, 3.3, 'village_wall', 1],
-    [-40, 20, 1.5, 13, 3.3, 'village_wall', 2],
-    [40, -18, 1.5, 13, 3.3, 'village_wall', 3],
-    // 4 Octagonal Village Pavilions (荒村涼亭) in mid-quadrants
-    [-64, 34, 8.2, 8.2, 7.2, 'pavilion', 0],
-    [64, 34, 8.2, 8.2, 7.2, 'pavilion', 1],
-    [-72, -52, 8.2, 8.2, 7.4, 'pavilion', 2],
-    [72, -52, 8.2, 8.2, 7.4, 'pavilion', 3],
-    // 4 Towering Ruined Brick Watchtowers (殘破碉樓 / 更樓) giving long-range landmarks across 480m
-    [-112, -88, 9.5, 9.5, 11.8, 'watchtower', 0],
-    [112, -88, 9.5, 9.5, 11.8, 'watchtower', 1],
-    [112, 88, 9.5, 9.5, 11.8, 'watchtower', 2],
-    [-112, 88, 9.5, 9.5, 11.8, 'watchtower', 3],
-    // 2 Secondary Clan Ancestral Halls in East & West outer village districts
-    [-148, -28, 18, 10.5, 8.2, 'ancestral_hall', 0],
-    [148, 28, 18, 10.5, 8.2, 'ancestral_hall', 1],
-    // Outer Northern Temple Compound behind the 3-Story Mansion
-    [0, -138, 19, 11, 8.6, 'ancestral_hall', 2],
-    [-26, -124, 13, 9, 5.4, 'village_house', 0],
-    [26, -124, 13, 9, 5.4, 'village_house', 1],
-    // Southern Market Street Compounds
-    [-26, 94, 14, 9, 5.6, 'village_house', 2],
-    [26, 94, 14, 9, 5.6, 'village_house', 3],
-    [-28, 152, 15, 9.5, 5.8, 'village_house', 0],
-    [28, 152, 15, 9.5, 5.8, 'village_house', 1],
-    // Deep Quadrant Manor Compounds (making the 2x expanded map genuinely rich to explore!)
-    [-156, -148, 15.5, 10, 5.8, 'village_house', 0],
-    [-178, -126, 12, 8.5, 5.2, 'village_house', 2],
-    [156, -148, 15.5, 10, 5.8, 'village_house', 1],
-    [178, -126, 12, 8.5, 5.2, 'village_house', 3],
-    [156, 148, 15.5, 10, 5.8, 'village_house', 2],
-    [178, 126, 12, 8.5, 5.2, 'village_house', 0],
-    [-156, 148, 15.5, 10, 5.8, 'village_house', 3],
-    [-178, 126, 12, 8.5, 5.2, 'village_house', 1],
-    // Prominent Ancient Banyan / Weeping Willow Trees around village yards
-    [-52, -16, 4.4, 4.4, 9.8, 'ancient_tree', 2],
-    [52, -16, 4.4, 4.4, 9.5, 'ancient_tree', 3],
-    [-54, 72, 4.4, 4.4, 9.2, 'ancient_tree', 0],
-    [54, 72, 4.4, 4.4, 9.6, 'ancient_tree', 1],
-    [-130, 38, 4.6, 4.6, 10.2, 'ancient_tree', 2],
-    [130, -38, 4.6, 4.6, 10.0, 'ancient_tree', 3],
-    // Ancestral Graveyard Ruins & Earth-God Shrines
-    [-76, 18, 5.8, 4.6, 2.8, 'gravestone_cluster', 0],
-    [76, -18, 5.8, 4.6, 2.8, 'gravestone_cluster', 1],
-    [-136, -180, 6.0, 4.8, 2.9, 'gravestone_cluster', 2],
-    [136, 180, 6.0, 4.8, 2.9, 'gravestone_cluster', 3],
-    [22, -96, 4.4, 4.4, 4.2, 'shrine', 0],
-    [-22, 76, 4.4, 4.4, 4.2, 'shrine', 1],
-  ];
-  for (const [x, z, w, d, h, kind, variant] of signatureCompounds) {
-    pushObstacle(x, z, w, d, h, kind, variant);
-  }
-
-  // Keep village main crossroads, 3-story mansion exterior drop zones, spawns & interactables strictly clear
-  const propZones: Point2D[] = [
-    { x: -28, z: -28 },
-    { x: 28, z: -28 },
-    { x: 28, z: 28 },
-    { x: -28, z: 28 },
-    { x: -34, z: 4 },
-    { x: 34, z: -4 },
-    { x: 4, z: 34 },
-    { x: -4, z: -30 },
-    { x: -46, z: -46 },
-    { x: 46, z: -46 },
-    { x: 46, z: 46 },
-    { x: -46, z: 46 },
-    { x: -120, z: -120 },
-    { x: 120, z: 120 },
-    { x: -100, z: 100 },
-    { x: 100, z: -100 },
-  ];
-
-  const vPlayHalf = VILLAGE_PLAYABLE_HALF;
-  const mansionPadX = VILLAGE_MANSION_BOUNDS.w * 0.5 + 8.5; // Clear courtyard & safe 3F window landing pads around entire mansion!
-  const mansionPadZ = VILLAGE_MANSION_BOUNDS.d * 0.5 + 8.5;
-
-  const canPlaceVillage = (x: number, z: number, w: number, d: number): boolean => {
-    const marginFromBoundary = 8.0;
-    if (
-      Math.abs(x) + w * 0.5 > vPlayHalf - marginFromBoundary ||
-      Math.abs(z) + d * 0.5 > vPlayHalf - marginFromBoundary
-    ) {
-      return false;
-    }
-    // Keep 3-Story Mansion footprint & 8.5m perimeter drop-zone completely clear on 1F!
-    if (
-      Math.abs(x - VILLAGE_MANSION_BOUNDS.cx) < mansionPadX + w * 0.5 &&
-      Math.abs(z - VILLAGE_MANSION_BOUNDS.cz) < mansionPadZ + d * 0.5
-    ) {
-      return false;
-    }
-    // Keep central ancestral plaza & direct N-S/E-W village main road clear (width ~11m)
-    if (Math.abs(x) < 17 && Math.abs(z) < 17) return false;
-    if (Math.abs(x) - w * 0.5 < 5.8 && Math.abs(z) < vPlayHalf) return false;
-    if (Math.abs(z) - d * 0.5 < 5.8 && Math.abs(x) < vPlayHalf) return false;
-
-    for (const sp of PLAYER_SPAWN_ZONES) {
-      if (Math.hypot(x - sp.x, z - sp.z) < Math.max(w, d) * 0.5 + 5.5) return false;
-    }
-    for (const gp of VILLAGE_GHOST_SPAWN_ANCHORS) {
-      if (Math.hypot(x - gp.x, z - gp.z) < Math.max(w, d) * 0.5 + 5.0) return false;
-    }
-    for (const pz of propZones) {
-      if (Math.hypot(x - pz.x, z - pz.z) < Math.max(w, d) * 0.5 + 4.8) return false;
-    }
-    for (const existing of obstacles) {
-      if ((existing.floor ?? 0) !== 0) continue;
-      if (aabbOverlap(x, z, w, d, existing.x, existing.z, existing.w, existing.d, 4.2)) {
-        return false;
-      }
-    }
-    return true;
-  };
-
-  // 5. Dense Procedural Village Buildings, Walls, Ancient Trees, Pavilions, Bamboo Groves & Ruins across 480x480m
-  let attempts = 0;
-  let placed = 0;
-  const targetCount = 195;
-  while (placed < targetCount && attempts < 6200) {
-    attempts++;
-    const x = (rng() * 2 - 1) * (vPlayHalf - 10);
-    const z = (rng() * 2 - 1) * (vPlayHalf - 10);
-    const roll = rng();
-
-    let kind: ObstacleKind;
-    let w: number;
-    let d: number;
-    let h: number;
-
-    if (roll < 0.28) {
-      // Ruined Ancient Chinese Tile-Roofed Dwelling
-      kind = 'village_house';
-      const wide = rng() < 0.55;
-      const longSide = 9.0 + rng() * 5.8;
-      const shortSide = 6.4 + rng() * 2.8;
-      w = wide ? longSide : shortSide;
-      d = wide ? shortSide : longSide;
-      h = 4.6 + rng() * 1.6;
-    } else if (roll < 0.48) {
-      // Broken Grey-Brick Courtyard Wall with clay tile coping
-      kind = 'village_wall';
-      const horiz = rng() < 0.5;
-      const len = 7.0 + rng() * 9.5;
-      w = horiz ? len : 1.5;
-      d = horiz ? 1.5 : len;
-      h = 2.8 + rng() * 1.1;
-    } else if (roll < 0.63) {
-      // Lush Gnarled Ancient Village Tree (古樹 / 枯柳)
-      kind = 'ancient_tree';
-      w = 3.8 + rng() * 1.4;
-      d = 3.8 + rng() * 1.4;
-      h = 7.5 + rng() * 3.4;
-    } else if (roll < 0.75) {
-      // Dense Wild Bamboo Grove (荒竹林)
-      kind = 'bamboo_grove';
-      w = 4.2 + rng() * 2.8;
-      d = 4.2 + rng() * 2.8;
-      h = 5.6 + rng() * 2.6;
-    } else if (roll < 0.81) {
-      // Octagonal Garden Pavilion (荒村涼亭)
-      kind = 'pavilion';
-      w = 7.2 + rng() * 1.4;
-      d = w;
-      h = 6.8 + rng() * 0.8;
-    } else if (roll < 0.88) {
-      // Overgrown Village Graveyard Steles
-      kind = 'gravestone_cluster';
-      w = 4.2 + rng() * 2.0;
-      d = 3.4 + rng() * 1.6;
-      h = 2.2 + rng() * 0.9;
-    } else if (roll < 0.93) {
-      // Abandoned Wooden Ox-Cart & Supply Crates
-      kind = 'crates';
-      w = 3.4 + rng() * 2.0;
-      d = 2.8 + rng() * 1.6;
-      h = 2.0 + rng() * 0.8;
-    } else if (roll < 0.97) {
-      // Roadside Earth-God Mini Shrine (土地廟)
-      kind = 'shrine';
-      w = 3.6;
-      d = 3.4;
-      h = 3.6 + rng() * 0.6;
-    } else {
-      // Ancient Stone Well or Mossy Stone Lantern
-      kind = rng() < 0.5 ? 'well' : 'statue';
-      w = 2.9;
-      d = 2.9;
-      h = 3.0 + rng() * 0.8;
-    }
-
-    const rx = Math.round(x * 10) / 10;
-    const rz = Math.round(z * 10) / 10;
-    const rw = Math.round(w * 10) / 10;
-    const rd = Math.round(d * 10) / 10;
-    const rh = Math.round(h * 10) / 10;
-
-    if (canPlaceVillage(rx, rz, rw, rd)) {
-      pushObstacle(rx, rz, rw, rd, rh, kind, Math.floor(rng() * 4), 0);
-      placed++;
-    }
-  }
-
-  return obstacles;
+function generateAncientVillageObstacles(_seed: number): Obstacle[] {
+  // 由 3D 地圖實際的牆面與物件切面產生，看得到的牆就撞得到
+  return villageLayout.obstacles.map(([x, z, w, d], i) => ({
+    id: `v_obs_${i}`, x, z, w, d, h: 4.2, kind: 'village_wall' as const, variant: 0, floor: 0 as const,
+  }));
 }
 
 /** Generate interactive props tailored to the chosen map */
@@ -1241,78 +855,18 @@ export function generateMapInteractables(_seed: number, mapId: MapId = 'factory'
   let idx = 0;
 
   if (mapId === 'ancient_village') {
-    // 1. 6 Heavy Timber Village Gate Barricades matching the village archways
-    const gateCenters: Point2D[] = [
-      { x: -46, z: -46 },
-      { x: 46, z: -46 },
-      { x: 46, z: 46 },
-      { x: -46, z: 46 },
-      { x: -120, z: -120 },
-      { x: 120, z: 120 },
-    ];
-    gateCenters.forEach((gc, q) => {
-      const horiz = q % 2 === 0;
-      props.push({
-        id: `prop_${idx++}`,
-        kind: 'barricade',
-        x: gc.x,
-        z: gc.z,
-        w: horiz ? 6.4 : 1.4,
-        d: horiz ? 1.4 : 6.4,
-        yaw: horiz ? 0 : Math.PI / 2,
-        activeTimer: 0,
-        cooldownTimer: 0,
-        stunCharges: 0,
-        floor: 0,
-      });
+    villageLayout.barricades.forEach((b) => {
+      const horiz = b.w >= b.d;
+      props.push({ id: `prop_${idx++}`, kind: 'barricade', x: b.x, z: b.z, w: b.w, d: b.d, yaw: horiz ? 0 : Math.PI / 2,
+        activeTimer: 0, cooldownTimer: 0, stunCharges: 0, floor: 0 });
     });
-
-    // 2. 5 Ritual Fire Braziers (4 outer village junctions + 1 inside Mansion 2F!)
-    const braziers: Array<{ x: number; z: number; floor: 0 | 1 | 2 }> = [
-      { x: -28, z: -28, floor: 0 },
-      { x: 28, z: -28, floor: 0 },
-      { x: 28, z: 28, floor: 0 },
-      { x: -28, z: 28, floor: 0 },
-      { x: 0, z: -49.5, floor: 1 }, // Mansion 2F interior brazier
-    ];
-    braziers.forEach((b, i) => {
-      props.push({
-        id: `prop_${idx++}`,
-        kind: 'brazier',
-        x: b.x,
-        z: b.z,
-        w: 1.5,
-        d: 1.5,
-        yaw: (i * Math.PI) / 4,
-        activeTimer: 0,
-        cooldownTimer: 0,
-        stunCharges: 0,
-        floor: b.floor,
-      });
+    villageLayout.braziers.forEach((b, i) => {
+      props.push({ id: `prop_${idx++}`, kind: 'brazier', x: b.x, z: b.z, w: 1.5, d: 1.5, yaw: (i * Math.PI) / 4,
+        activeTimer: 0, cooldownTimer: 0, stunCharges: 0, floor: 0 });
     });
-
-    // 3. 5 Ancestral Temple Bronze Ward Gongs (3 roads + Mansion 1F + Mansion 3F!)
-    const gongs: Array<{ x: number; z: number; yaw: number; floor: 0 | 1 | 2 }> = [
-      { x: -34, z: 4, yaw: Math.PI / 2, floor: 0 },
-      { x: 34, z: -4, yaw: -Math.PI / 2, floor: 0 },
-      { x: 4, z: 34, yaw: 0, floor: 0 },
-      { x: 0, z: -53.0, yaw: 0, floor: 0 }, // Mansion 1F inner hall gong
-      { x: 0, z: -45.0, yaw: 0, floor: 2 }, // Mansion 3F attic gong near South escape window
-    ];
-    gongs.forEach((g) => {
-      props.push({
-        id: `prop_${idx++}`,
-        kind: 'ward_gong',
-        x: g.x,
-        z: g.z,
-        w: 1.6,
-        d: 1.2,
-        yaw: g.yaw,
-        activeTimer: 0,
-        cooldownTimer: 0,
-        stunCharges: 0,
-        floor: g.floor,
-      });
+    villageLayout.gongs.forEach((o, i) => {
+      props.push({ id: `prop_${idx++}`, kind: 'ward_gong', x: o.x, z: o.z, w: 1.6, d: 1.2, yaw: (i * Math.PI) / 2,
+        activeTimer: 0, cooldownTimer: 0, stunCharges: 0, floor: 0 });
     });
 
     return props;
@@ -1570,6 +1124,7 @@ export function findRandomClearPoint(
   mapId: MapId = 'factory',
   boundsPolygon?: ReadonlyArray<Point2D>,
 ): Point2D {
+  if (!boundsPolygon && mapId === 'ancient_village') boundsPolygon = villageLayout.boundary;
   const bound = getPlayableHalf(mapId) - radius - 2.5;
   let minX = -bound;
   let maxX = bound;
@@ -1597,6 +1152,7 @@ export function findRandomClearPoint(
   for (let attempt = 0; attempt < 260; attempt++) {
     const { x, z } = samplePoint();
     if (hasPolygon && !isPointInPolygon(x, z, boundsPolygon!)) continue;
+    if (mapId === 'ancient_village' && getVillageGroundHeight(x, z) < -0.2) continue;
     if (!isPositionClear(x, z, radius + 0.5, obstacles, 0, mapId)) continue;
     let safe = true;
     for (let i = 0; i < avoidPoints.length; i++) {
@@ -1721,14 +1277,14 @@ interface ReachabilityGrid {
  * Guarantees every point marked visited is physically reachable on foot by a normal human player (never on a roof or sealed behind obstacles).
  */
 function computeReachableFloorGrid(obstacles: Obstacle[], mapId: MapId): ReachabilityGrid {
-  const cellSize = mapId === 'factory' ? 2.0 : 4.0;
+  const cellSize = mapId === 'factory' ? 2.0 : 3.0;
   const playableHalf = getPlayableHalf(mapId);
   const halfExtent = Math.ceil(playableHalf / cellSize) * cellSize;
   const cols = Math.round((halfExtent * 2) / cellSize) + 1;
   const floors = mapId === 'ancient_village' ? 3 : 2;
   const layerSize = cols * cols;
   const visited = new Uint8Array(floors * layerSize);
-  const walkRadius = mapId === 'factory' ? PLAYER_RADIUS + 0.05 : PLAYER_RADIUS + 0.2;
+  const walkRadius = PLAYER_RADIUS + 0.05;
 
   const toGrid = (v: number) => Math.max(0, Math.min(cols - 1, Math.round((v + halfExtent) / cellSize)));
   const toWorld = (i: number) => i * cellSize - halfExtent;
@@ -1951,11 +1507,7 @@ export function generateMaliceBreaches(
   // Curated elevated candidate spots (strictly on walkable 2F/3F floor decks, NEVER on roofs!)
   const elevatedPool: Array<{ x: number; y: number; z: number; floor: 0 | 1 | 2 }> =
     mapId === 'ancient_village'
-      ? [
-          { x: 0, y: VILLAGE_FLOOR_2_Y, z: -43.2, floor: 1 },
-          { x: 0, y: VILLAGE_FLOOR_3_Y, z: -56.0, floor: 2 },
-          { x: -13.5, y: VILLAGE_FLOOR_3_Y, z: -43.5, floor: 2 },
-        ]
+      ? []
       : factoryCollision.breachElevated.map((b) => ({
           x: b.x,
           y: b.y,

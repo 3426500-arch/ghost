@@ -123,7 +123,7 @@ export function StoryOverlay({
                   <span>五分鐘內破局</span>
                 </div>
                 <p className="text-[11px] leading-relaxed text-[#4f3720]">
-                  清光缺口後中央廣場將開啟現實裂隙，限時內逃出即勝，超時即敗。
+                  清光缺口後出口開啟（古村為三道村門，工廠為現實裂隙），限時內逃出即勝，超時即敗。
                 </p>
               </div>
             </div>
@@ -401,7 +401,7 @@ export function StoryOverlay({
                     </div>
                     <div>
                       · 攜帶殘念靠近惡念缺口按 <strong className="text-[#7a4416]">F</strong>{' '}
-                      即可消解缺口；消解全部缺口後，中央廣場開啟「回歸現實裂隙」，在 5 分鐘結束前衝入裂隙即獲得勝利，超時未逃脫則判定失敗。
+                      即可消解缺口；消解全部缺口後，出口隨即開啟（古村為三道村門，工廠為「回歸現實裂隙」），在 5 分鐘結束前抵達出口即獲得勝利，超時未逃脫則判定失敗。
                     </div>
                   </div>
                 </div>

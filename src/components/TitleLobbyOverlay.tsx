@@ -8,18 +8,15 @@ import {
   Copy,
   DoorOpen,
   Ghost,
-  KeyRound,
   LogOut,
   Minus,
   Play,
   Plus,
   RefreshCw,
-  ShieldCheck,
   User,
   Users,
   Wrench,
 } from 'lucide-react';
-import type { UserAccountProfile } from '../services/accountService';
 import {
   MATCH_DURATION_STEP_SECONDS,
   MAX_AI_GHOST_PER_TYPE,
@@ -81,9 +78,6 @@ interface TitleLobbyOverlayProps {
   playerName: string;
   playerUid: string;
   onChangeName: (name: string) => void;
-  accountProfile: UserAccountProfile | null;
-  authLoading: boolean;
-  onOpenAccountModal: () => void;
   friends: FriendStatusInfo[];
   onAddFriend: (targetUid: string) => void;
   onRemoveFriend: (targetUid: string) => void;
@@ -386,9 +380,6 @@ export function TitleLobbyOverlay({
   playerName,
   playerUid,
   onChangeName,
-  accountProfile,
-  authLoading,
-  onOpenAccountModal,
   friends,
   onAddFriend,
   onRemoveFriend,
@@ -651,30 +642,7 @@ export function TitleLobbyOverlay({
         />
       )}
 
-      {/* Top-Right Persistent Account Trigger (hidden over desk since quill opens account modal) */}
-      {!deskOverlayMode && (
-        <div className="fixed top-4 right-4 z-30 pointer-events-auto">
-          <button
-            type="button"
-            data-testid="account-trigger-btn"
-            onClick={onOpenAccountModal}
-            className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[#f3e8d6] bg-[#120d0e]/92 hover:bg-[#1e1514] border border-[#b47432]/45 hover:border-[#e5a446]/70 rounded-[4px] shadow-lg transition-colors whitespace-nowrap cursor-pointer"
-          >
-            {accountProfile ? (
-              <>
-                <ShieldCheck className="w-3.5 h-3.5 text-[#86efac] shrink-0" />
-                <span className="max-w-[110px] truncate font-semibold">{accountProfile.displayName}</span>
-                <span className="font-mono-num text-[11px] text-[#e5a446]">{accountProfile.playerUid}</span>
-              </>
-            ) : (
-              <>
-                <KeyRound className="w-3.5 h-3.5 text-[#e5a446] shrink-0" />
-                <span>{authLoading ? '驗證帳號中…' : '訪客模式 · 登入 / 註冊'}</span>
-              </>
-            )}
-          </button>
-        </div>
-      )}
+
 
       {/* Main Content */}
       <div

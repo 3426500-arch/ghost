@@ -58,16 +58,15 @@ import {
   type WsFriendRequestItem,
   type WsLookupUserResult,
 } from './shared/types';
-import { AccountModal } from './components/AccountModal';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { ContactsChatModal } from './components/ContactsChatModal';
 import { GameHud } from './components/GameHud';
 import { ITEM_META } from './components/ItemIcons';
 import { LoginCover } from './components/LoginCover';
+import { ProfileStatsModal } from './components/ProfileStatsModal';
 import {
   PauseModal,
   ResultModal,
-  type CloudSaveState,
   type FrozenResultSnapshot,
 } from './components/StatusModals';
 import { StoryOverlay } from './components/StoryOverlay';
@@ -77,31 +76,11 @@ import {
   type LanternTransitionPhase,
 } from './components/TitleLobbyOverlay';
 import {
-  fetchRecentMatches,
-  loadOrInitUserProfile,
-  logoutAccount,
-  recordMatchToCloud,
-  saveCloudDisplayName,
-  saveCloudFriends,
-  subscribeAuthState,
-  type RecordMatchPayload,
-  type SavedMatchRecord,
-  type UserAccountProfile,
-} from './services/accountService';
-import {
-  lookupPlayerByUid,
-  removeCloudFriendship,
-  respondCloudFriendRequest,
-  sendCloudChatMessage,
-  sendCloudFriendRequest,
-  subscribeChatMessages,
-  subscribeCloudFriendships,
-  subscribeIncomingFriendRequests,
-  subscribeOutgoingFriendRequests,
-  type CloudChatMessage,
-  type CloudFriendRequest,
-  type CloudFriendship,
-} from './services/socialService';
+  clearLocalMatchHistory,
+  loadLocalMatchHistory,
+  saveLocalMatchRecord,
+  type LocalMatchRecord,
+} from './services/localStats';
 
 type AppScreenState =
   | 'title'
@@ -220,13 +199,7 @@ export default function App() {
   const [publicRooms, setPublicRooms] = useState<RoomSummary[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Persistent cloud account state (Email/Password + Guest fallback)
-  const [authLoading, setAuthLoading] = useState(true);
-  const [accountProfile, setAccountProfile] = useState<UserAccountProfile | null>(null);
-  const accountProfileRef = useRef<UserAccountProfile | null>(null);
-  const [recentMatches, setRecentMatches] = useState<SavedMatchRecord[]>([]);
-  const [matchesLoading, setMatchesLoading] = useState(false);
-  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [audioModalOpen, setAudioModalOpen] = useState(false);
   const [contactsModalOpen, setContactsModalOpen] = useState(false);
   const [audioPrefs, setAudioPrefs] = useState<AudioPreferences>(() => loadAudioPreferences());
@@ -237,25 +210,17 @@ export default function App() {
       return false;
     }
   });
+  const [recentMatches, setRecentMatches] = useState<LocalMatchRecord[]>(() =>
+    loadLocalMatchHistory(),
+  );
+  const matchRecordedRef = useRef(false);
   const [coverTransitioning, setCoverTransitioning] = useState(false);
 
-  // Cloud Firestore friends & chat state
-  const [cloudFriendships, setCloudFriendships] = useState<CloudFriendship[]>([]);
-  const [cloudIncomingRequests, setCloudIncomingRequests] = useState<CloudFriendRequest[]>([]);
-  const [cloudOutgoingRequests, setCloudOutgoingRequests] = useState<CloudFriendRequest[]>([]);
-  const [activeCloudPairId, setActiveCloudPairId] = useState<string | null>(null);
-  const [cloudActiveMessages, setCloudActiveMessages] = useState<CloudChatMessage[]>([]);
-
-  // WebSocket live relay fallback state for nickname-only unlinked players
+  // WebSocket live relay state for friends & chat
   const [wsLookupResult, setWsLookupResult] = useState<WsLookupUserResult | null>(null);
   const [wsIncomingRequests, setWsIncomingRequests] = useState<WsFriendRequestItem[]>([]);
   const [wsOutgoingRequests, setWsOutgoingRequests] = useState<WsFriendRequestItem[]>([]);
   const [wsChatMessagesByUid, setWsChatMessagesByUid] = useState<Record<string, WsChatMessage[]>>({});
-
-  const [cloudSaveState, setCloudSaveState] = useState<CloudSaveState>('idle');
-  const matchRecordedRef = useRef(false);
-  const lastMatchPayloadRef = useRef<RecordMatchPayload | null>(null);
-  const nameSaveTimerRef = useRef<number | null>(null);
 
   // Active match HUD state
   const [timeRemaining, setTimeRemaining] = useState(300);
@@ -358,97 +323,7 @@ export default function App() {
     lanternTimersRef.current = [];
   }, []);
 
-  const loadAccountHistory = useCallback(async (userId: string) => {
-    setMatchesLoading(true);
-    try {
-      const list = await fetchRecentMatches(userId);
-      setRecentMatches(list);
-    } catch (err) {
-      console.error('Failed to fetch recent matches:', err);
-    } finally {
-      setMatchesLoading(false);
-    }
-  }, []);
 
-  const persistMatchPayloadToCloud = useCallback(
-    async (userId: string, payload: RecordMatchPayload) => {
-      setCloudSaveState('saving');
-      try {
-        const saved = await recordMatchToCloud(userId, payload);
-        matchRecordedRef.current = true;
-        setCloudSaveState('saved');
-        setRecentMatches((prev) => [saved, ...prev.filter((m) => m.id !== saved.id)].slice(0, 20));
-        setAccountProfile((prev) => {
-          if (!prev || prev.uid !== userId) return prev;
-          const next: UserAccountProfile = {
-            ...prev,
-            careerStats: {
-              matchesPlayed: prev.careerStats.matchesPlayed + 1,
-              wins: prev.careerStats.wins + (payload.iWon ? 1 : 0),
-              losses: prev.careerStats.losses + (payload.iWon ? 0 : 1),
-              totalSurvivalTime: prev.careerStats.totalSurvivalTime + saved.survivalTime,
-              totalChasedTime: prev.careerStats.totalChasedTime + saved.chasedTime,
-              totalItemsUsed: prev.careerStats.totalItemsUsed + saved.itemsUsed,
-              totalPhotosTaken: prev.careerStats.totalPhotosTaken + saved.photosTaken,
-              totalBreachesSealed: prev.careerStats.totalBreachesSealed + saved.breachesSealed,
-              totalTimesCaught: prev.careerStats.totalTimesCaught + saved.timesCaught,
-              totalGhostCaptures: prev.careerStats.totalGhostCaptures + saved.ghostCaptures,
-              totalDistanceTraveled: prev.careerStats.totalDistanceTraveled + saved.distanceTraveled,
-            },
-          };
-          accountProfileRef.current = next;
-          return next;
-        });
-      } catch (err) {
-        console.error('Failed to record match to cloud:', err);
-        setCloudSaveState('error');
-      }
-    },
-    [],
-  );
-
-  const applySignedInProfile = useCallback(
-    (profile: UserAccountProfile) => {
-      accountProfileRef.current = profile;
-      setAccountProfile(profile);
-
-      playerUidRef.current = profile.playerUid;
-      setPlayerUid(profile.playerUid);
-      playerNameRef.current = profile.displayName;
-      setPlayerName(profile.displayName);
-      savedFriendsRef.current = profile.friends;
-      setSavedFriends(profile.friends);
-
-      setHasRegisteredNickname(true);
-      try {
-        localStorage.setItem(UID_STORAGE_KEY, profile.playerUid);
-        localStorage.setItem('phantom_corridor_name', profile.displayName);
-        localStorage.setItem(REGISTERED_FLAG_KEY, '1');
-      } catch {
-        // Ignore storage denial
-      }
-      persistFriends(profile.friends);
-
-      if (netRef.current) {
-        netRef.current.syncIdentity(profile.playerUid, profile.displayName);
-        if (profile.friends.length > 0) {
-          netRef.current.queryFriends(profile.friends.map((f) => f.uid));
-        }
-      }
-
-      void loadAccountHistory(profile.uid);
-
-      // If user just logged in from the post-match settlement modal, sync the completed match now
-      if (
-        screenRef.current === 'gameover' &&
-        !matchRecordedRef.current &&
-        lastMatchPayloadRef.current
-      ) {
-        void persistMatchPayloadToCloud(profile.uid, lastMatchPayloadRef.current);
-      }
-    },
-    [loadAccountHistory, persistMatchPayloadToCloud],
-  );
 
   const handleSimEvents = useCallback(
     (
@@ -667,9 +542,10 @@ export default function App() {
           });
 
           if (!matchRecordedRef.current) {
+            matchRecordedRef.current = true;
             const me = currentPlayers.find((p) => p.id === myId);
             const myGhost = currentGhosts.find((g) => g.controllerId === myId);
-            const payload: RecordMatchPayload = {
+            const updated = saveLocalMatchRecord({
               mapId: matchMapIdRef.current,
               mode: isSoloRef.current ? 'solo' : 'multi',
               role: myIsGhost ? 'ghost_P' : 'human',
@@ -689,21 +565,15 @@ export default function App() {
                 ? (myGhost?.distanceTraveled ?? 0)
                 : (me?.distanceTraveled ?? 0),
               ghostCaptures: myIsGhost ? (myGhost?.caughtCount ?? 0) : 0,
-            };
-            lastMatchPayloadRef.current = payload;
-            const activeProfile = accountProfileRef.current;
-            if (activeProfile) {
-              void persistMatchPayloadToCloud(activeProfile.uid, payload);
-            } else {
-              setCloudSaveState('guest');
-            }
+            });
+            setRecentMatches(updated);
           }
 
           syncScreen('gameover');
         }
       }
     },
-    [persistMatchPayloadToCloud, showBanner, stopSoloLoop, syncScreen],
+    [showBanner, stopSoloLoop, syncScreen],
   );
 
   const applyLocalMatchStart = useCallback(
@@ -713,8 +583,6 @@ export default function App() {
       matchDurationRef.current = st.matchDuration;
       matchDevModeRef.current = Boolean(st.devModeEnabled);
       matchRecordedRef.current = false;
-      lastMatchPayloadRef.current = null;
-      setCloudSaveState('idle');
       playerIdRef.current = myId;
       setPlayerId(myId);
       setActiveMapId(st.mapId);
@@ -941,9 +809,6 @@ export default function App() {
             : [{ uid: info.uid, name: info.name, addedAt: Date.now() }, ...prev];
           savedFriendsRef.current = next;
           persistFriends(next);
-          if (accountProfileRef.current) {
-            void saveCloudFriends(accountProfileRef.current.uid, next).catch(() => {});
-          }
           return next;
         });
         setFriendStatuses((prev) => ({ ...prev, [info.uid]: info }));
@@ -1390,74 +1255,6 @@ export default function App() {
     [handleSimEvents, showBanner],
   );
 
-  // Subscribe to Firebase Auth state for persistent cross-version accounts
-  useEffect(() => {
-    let active = true;
-    const unsubscribe = subscribeAuthState((user) => {
-      if (!active) return;
-      if (!user) {
-        accountProfileRef.current = null;
-        setAccountProfile(null);
-        setRecentMatches([]);
-        setAuthLoading(false);
-        return;
-      }
-      setAuthLoading(true);
-      void loadOrInitUserProfile(user, {
-        displayName: playerNameRef.current,
-        playerUid: playerUidRef.current,
-        friends: savedFriendsRef.current,
-      })
-        .then((profile) => {
-          if (!active) return;
-          applySignedInProfile(profile);
-        })
-        .catch((err) => {
-          console.error('Failed to load cloud account profile:', err);
-        })
-        .finally(() => {
-          if (active) setAuthLoading(false);
-        });
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-      if (nameSaveTimerRef.current !== null) {
-        clearTimeout(nameSaveTimerRef.current);
-      }
-    };
-  }, [applySignedInProfile]);
-
-  // Subscribe to Cloud Firestore friends & requests when linked account is signed in
-  useEffect(() => {
-    const authUid = accountProfile?.uid;
-    if (!authUid) {
-      setCloudFriendships([]);
-      setCloudIncomingRequests([]);
-      setCloudOutgoingRequests([]);
-      setActiveCloudPairId(null);
-      setCloudActiveMessages([]);
-      return;
-    }
-    const unsubIncoming = subscribeIncomingFriendRequests(authUid, setCloudIncomingRequests);
-    const unsubOutgoing = subscribeOutgoingFriendRequests(authUid, setCloudOutgoingRequests);
-    const unsubFriends = subscribeCloudFriendships(authUid, setCloudFriendships);
-    return () => {
-      unsubIncoming();
-      unsubOutgoing();
-      unsubFriends();
-    };
-  }, [accountProfile?.uid]);
-
-  // Subscribe to active 1-to-1 Cloud Firestore chat thread
-  useEffect(() => {
-    if (!accountProfile?.uid || !activeCloudPairId) {
-      setCloudActiveMessages([]);
-      return;
-    }
-    return subscribeChatMessages(activeCloudPairId, setCloudActiveMessages);
-  }, [accountProfile?.uid, activeCloudPairId]);
-
   // Escape key closes open desk modal back to the 3D Study Desk menu
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1468,15 +1265,15 @@ export default function App() {
         setContactsModalOpen(false);
       } else if (storyModalMode === 'dossier' && screenRef.current !== 'playing' && screenRef.current !== 'paused') {
         setStoryModalMode(null);
-      } else if (accountModalOpen) {
-        setAccountModalOpen(false);
+      } else if (profileModalOpen) {
+        setProfileModalOpen(false);
       } else if (screenRef.current === 'solo_setup' || screenRef.current === 'multi_setup') {
         syncScreen('desk');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [accountModalOpen, audioModalOpen, contactsModalOpen, storyModalMode, syncScreen]);
+  }, [audioModalOpen, contactsModalOpen, profileModalOpen, storyModalMode, syncScreen]);
 
   // Prevent accidental browser tab close / reload while playing or paused
   useEffect(() => {
@@ -1695,53 +1492,6 @@ export default function App() {
     } catch {
       // Ignore
     }
-    const activeProfile = accountProfileRef.current;
-    if (activeProfile && val.trim().length > 0) {
-      if (nameSaveTimerRef.current !== null) clearTimeout(nameSaveTimerRef.current);
-      const userId = activeProfile.uid;
-      const nextName = val.trim().slice(0, 14);
-      nameSaveTimerRef.current = window.setTimeout(() => {
-        void saveCloudDisplayName(userId, nextName)
-          .then((saved) => {
-            setAccountProfile((prev) => {
-              if (!prev || prev.uid !== userId) return prev;
-              const updated = { ...prev, displayName: saved };
-              accountProfileRef.current = updated;
-              return updated;
-            });
-          })
-          .catch(() => {});
-      }, 650);
-    }
-  };
-
-  const handleUpdateCloudName = async (nextName: string) => {
-    const activeProfile = accountProfileRef.current;
-    if (!activeProfile) return;
-    const saved = await saveCloudDisplayName(activeProfile.uid, nextName);
-    setPlayerName(saved);
-    playerNameRef.current = saved;
-    if (netRef.current) {
-      netRef.current.updateName(saved);
-    }
-    try {
-      localStorage.setItem('phantom_corridor_name', saved);
-    } catch {
-      // Ignore
-    }
-    setAccountProfile((prev) => {
-      if (!prev || prev.uid !== activeProfile.uid) return prev;
-      const updated = { ...prev, displayName: saved };
-      accountProfileRef.current = updated;
-      return updated;
-    });
-  };
-
-  const handleLogoutAccount = async () => {
-    await logoutAccount();
-    accountProfileRef.current = null;
-    setAccountProfile(null);
-    setRecentMatches([]);
   };
 
   const handleAddFriend = (targetUid: string) => {
@@ -1766,9 +1516,6 @@ export default function App() {
       savedFriendsRef.current = next;
       persistFriends(next);
       netRef.current?.queryFriends(next.map((f) => f.uid));
-      if (accountProfileRef.current) {
-        void saveCloudFriends(accountProfileRef.current.uid, next).catch(() => {});
-      }
       return next;
     });
   };
@@ -1908,7 +1655,7 @@ export default function App() {
         setAudioModalOpen(false);
         setContactsModalOpen(false);
         setStoryModalMode(null);
-        setAccountModalOpen(false);
+        setProfileModalOpen(false);
         syncScreen('title');
         return;
       }
@@ -1954,7 +1701,7 @@ export default function App() {
       }
       if (id === 'pen') {
         audioRef.current?.playPaperRustle();
-        setAccountModalOpen(true);
+        setProfileModalOpen(true);
       }
     },
     [ensureNetConnected, stopSoloLoop, syncScreen],
@@ -1964,7 +1711,7 @@ export default function App() {
     ? 'ears'
     : contactsModalOpen
       ? 'phone'
-      : accountModalOpen
+      : profileModalOpen
         ? 'pen'
         : storyModalMode === 'dossier'
           ? 'case'
@@ -1985,9 +1732,7 @@ export default function App() {
     engineRef.current?.setRenderingPaused(isGameCanvasHidden);
   }, [isGameCanvasHidden]);
 
-  const pendingSocialRequests = accountProfile
-    ? cloudIncomingRequests.length
-    : wsIncomingRequests.length;
+  const pendingSocialRequests = wsIncomingRequests.length;
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#0b0f16]">
@@ -1997,10 +1742,10 @@ export default function App() {
         className={`fixed inset-0 w-full h-full ${isGameCanvasHidden ? 'invisible pointer-events-none' : ''}`}
       />
 
-      {/* Minimal Login Cover Screen */}
+      {/* Cover Screen with First-Time Local Nickname Dialog */}
       {screen === 'title' && (
         <LoginCover
-          isRegistered={hasRegisteredNickname || Boolean(accountProfile)}
+          isRegistered={hasRegisteredNickname}
           defaultNickname={playerName}
           isTransitioning={coverTransitioning}
           onEnterDesk={() => enterDeskFromCover()}
@@ -2038,9 +1783,6 @@ export default function App() {
           playerName={playerName}
           playerUid={playerUid}
           onChangeName={handleChangeName}
-          accountProfile={accountProfile}
-          authLoading={authLoading}
-          onOpenAccountModal={() => setAccountModalOpen(true)}
           friends={mergedFriends}
           onAddFriend={handleAddFriend}
           onRemoveFriend={handleRemoveFriend}
@@ -2090,46 +1832,7 @@ export default function App() {
         isOpen={contactsModalOpen}
         myUid={playerUid}
         myName={playerName}
-        myAuthUid={accountProfile?.uid ?? null}
-        isCloudLinked={Boolean(accountProfile)}
         activeRoomCode={room?.code ?? null}
-        cloudFriendships={cloudFriendships}
-        cloudIncomingRequests={cloudIncomingRequests}
-        cloudOutgoingRequests={cloudOutgoingRequests}
-        cloudActiveMessages={cloudActiveMessages}
-        activeCloudPairId={activeCloudPairId}
-        onSelectCloudPair={setActiveCloudPairId}
-        onCloudLookupUid={lookupPlayerByUid}
-        onCloudSendRequest={async (target) => {
-          if (!accountProfile) throw new Error('請先連結雲端帳號');
-          await sendCloudFriendRequest({
-            fromAuthUid: accountProfile.uid,
-            fromPlayerUid: accountProfile.playerUid,
-            fromName: playerNameRef.current,
-            target,
-          });
-        }}
-        onCloudRespondRequest={async (req, accept) => {
-          if (!accountProfile) throw new Error('請先連結雲端帳號');
-          await respondCloudFriendRequest({
-            request: req,
-            accept,
-            myAuthUid: accountProfile.uid,
-            myName: playerNameRef.current,
-          });
-        }}
-        onCloudRemoveFriendship={async (pairId) => {
-          await removeCloudFriendship(pairId);
-        }}
-        onCloudSendMessage={async (pairId, text) => {
-          if (!accountProfile) throw new Error('請先連結雲端帳號');
-          await sendCloudChatMessage({
-            pairId,
-            senderAuthUid: accountProfile.uid,
-            senderName: playerNameRef.current,
-            text,
-          });
-        }}
         wsFriends={mergedFriends}
         wsIncomingRequests={wsIncomingRequests}
         wsOutgoingRequests={wsOutgoingRequests}
@@ -2144,10 +1847,6 @@ export default function App() {
         onWsOpenChat={(targetUid) => ensureNetConnected().requestChatHistory(targetUid)}
         onWsSendMessage={(targetUid, text) => ensureNetConnected().sendChatMessage(targetUid, text)}
         onInviteFriend={handleInviteFriend}
-        onOpenAccountModal={() => {
-          setContactsModalOpen(false);
-          setAccountModalOpen(true);
-        }}
         onClose={() => setContactsModalOpen(false)}
       />
 
@@ -2321,16 +2020,6 @@ export default function App() {
         <ResultModal
           snapshot={frozenResult}
           isHost={isSolo || (room ? room.hostId === playerId : true)}
-          cloudSaveState={cloudSaveState}
-          onRetryCloudSave={() => {
-            if (accountProfileRef.current && lastMatchPayloadRef.current) {
-              void persistMatchPayloadToCloud(
-                accountProfileRef.current.uid,
-                lastMatchPayloadRef.current,
-              );
-            }
-          }}
-          onOpenAccountModal={() => setAccountModalOpen(true)}
           onPlayAgain={() => {
             audioRef.current?.unlock();
             if (isSolo) {
@@ -2348,25 +2037,25 @@ export default function App() {
         />
       )}
 
-      {/* Persistent Account Login / Register / Career Profile Modal */}
-      <AccountModal
-        isOpen={accountModalOpen}
-        onClose={() => setAccountModalOpen(false)}
-        authLoading={authLoading}
-        profile={accountProfile}
+      {/* Local-Only Profile & Match Stats Modal (no login/cloud account) */}
+      <ProfileStatsModal
+        isOpen={profileModalOpen}
+        playerUid={playerUid}
+        playerName={playerName}
         recentMatches={recentMatches}
-        matchesLoading={matchesLoading}
-        guestUid={playerUid}
-        guestName={playerName}
-        guestFriends={savedFriends}
-        onAuthSuccess={(profile) => applySignedInProfile(profile)}
-        onLogout={handleLogoutAccount}
-        onUpdateCloudName={handleUpdateCloudName}
-        onRefreshHistory={async () => {
-          if (accountProfileRef.current) {
-            await loadAccountHistory(accountProfileRef.current.uid);
+        onSaveName={(nextName) => {
+          handleChangeName(nextName);
+          setHasRegisteredNickname(true);
+          try {
+            localStorage.setItem(REGISTERED_FLAG_KEY, '1');
+          } catch {
+            // Ignore storage denial
           }
         }}
+        onClearHistory={() => {
+          setRecentMatches(clearLocalMatchHistory());
+        }}
+        onClose={() => setProfileModalOpen(false)}
       />
     </main>
   );

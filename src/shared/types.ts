@@ -23,9 +23,9 @@ export const MAP_CATALOG: Record<MapId, MapMeta> = {
   ancient_village: {
     id: 'ancient_village',
     name: '荒村古宅',
-    subtitle: '超大型破敗古村 · 三層古樓',
-    desc: '兩倍幅員的月夜破敗古村，遍布荒草古樹、亭台祠堂與可進入的三層陰宅大樓（三樓窗戶可直接跳出戶外）。',
-    tags: ['兩倍超大圖', '三層可入古宅', '三樓跳窗逃生'],
+    subtitle: '永夜屠村 · 三門逃生',
+    desc: '多年前全村一夜遭屠，至今無人居住。祠堂、神木與枯水溪籠罩在永夜之中，只有三道村門能逃出。',
+    tags: ['兇案現場', '可入屋繞行', '三門逃生'],
     isOutdoor: true,
     maxFlyY: 42,
   },

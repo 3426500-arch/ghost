@@ -48,6 +48,8 @@ import {
   isPointOnAnyRamp,
   isPositionClear,
   resolveCircleObstacles,
+  VILLAGE_EXITS,
+  generateMapObstacles,
 } from './mapGen';
 import { OPENING_PROLOGUE_LINES } from './storyContent';
 import type { PlayerInput } from './types';
@@ -458,138 +460,6 @@ test('Interactive terrain props (barricade, brazier, ward_gong) delay/block ghos
   assert.equal(clone.stamina, serverTarget.stamina);
 });
 
-test('ancient_village map is 2x larger with rich buildings, trees, and 3-story mansion across 3 floors', () => {
-  const m1 = createMatchState({
-    seed: 8888,
-    mapId: 'ancient_village',
-    ghostConfig: { countA: 1, countB: 1, countC: 1 },
-    players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
-  });
-  const m2 = createMatchState({
-    seed: 8888,
-    mapId: 'ancient_village',
-    ghostConfig: { countA: 1, countB: 1, countC: 1 },
-    players: [{ id: 'p1', name: 'P1', colorIndex: 0 }],
-  });
-
-  assert.equal(m1.mapId, 'ancient_village');
-  assert.equal(m1.arenaHalf, VILLAGE_ARENA_HALF);
-  assert.equal(m1.arenaHalf, 240, 'Ancient village must be 2x larger (480m x 480m)');
-  assert.equal(m1.obstacles.length, m2.obstacles.length);
-  assert.ok(m1.obstacles.length >= 200, 'Expanded 2x ancient village must have rich buildings & foliage');
-  assert.ok(m1.obstacles.some((o) => o.kind === 'ancestral_hall'));
-  assert.ok(m1.obstacles.some((o) => o.kind === 'village_house'));
-  assert.ok(m1.obstacles.some((o) => o.kind === 'pavilion'));
-  assert.ok(m1.obstacles.some((o) => o.kind === 'watchtower'));
-  assert.ok(m1.obstacles.some((o) => o.kind === 'ancient_tree'));
-  assert.ok(m1.obstacles.some((o) => o.kind === 'mansion_wall' && (o.floor ?? 0) === 0));
-  assert.ok(m1.obstacles.some((o) => o.kind === 'mansion_wall' && o.floor === 1));
-  assert.ok(m1.obstacles.some((o) => o.kind === 'mansion_wall' && o.floor === 2));
-  assert.equal(getElevationAt(0, -14, 0, 'ancient_village'), 0);
-  assert.equal(getElevationAt(0, -46, VILLAGE_FLOOR_2_Y, 'ancient_village'), VILLAGE_FLOOR_2_Y);
-  assert.equal(getElevationAt(0, -46, VILLAGE_FLOOR_3_Y, 'ancient_village'), VILLAGE_FLOOR_3_Y);
-  assert.equal(m1.interactables.length, 16);
-  for (const sp of PLAYER_SPAWN_ZONES) {
-    assert.equal(isPositionClear(sp.x, sp.z, 1.0, m1.obstacles, 0, 'ancient_village'), true);
-  }
-});
-
-test('ancient_village 3-story mansion supports 1F->2F->3F stair climbing and jumping out 3F windows to outdoors', () => {
-  const state = createMatchState({
-    seed: 4242,
-    mapId: 'ancient_village',
-    ghostConfig: { countA: 0, countB: 0, countC: 0 },
-    players: [{ id: 'p1', name: 'Runner', colorIndex: 0 }],
-  });
-  const p = state.players[0];
-
-  // 1. Main 1F South entrance doorway into the 3-story mansion is unobstructed
-  assert.equal(isPositionClear(0, -38.55, 0.55, state.obstacles, 0, 'ancient_village'), true);
-
-  // 2. Climb West 1F -> 2F staircase (x = -16.5, z = -47.5 -> -60.5, facing North yaw = 0)
-  p.x = -16.5;
-  p.y = 0;
-  p.vy = 0;
-  p.z = -47.5;
-  for (let i = 0; i < 80; i++) {
-    stepSinglePlayerMotion(
-      p,
-      { moveForward: 1, moveRight: 0, yaw: 0, pitch: 0, sprint: true, crouch: false },
-      FIXED_SIM_DT,
-      state.obstacles,
-      'ancient_village',
-    );
-  }
-  assert.ok(
-    Math.abs(p.y - VILLAGE_FLOOR_2_Y) < 0.25,
-    `Climbing 1F->2F stair should reach y=${VILLAGE_FLOOR_2_Y} (got y=${p.y.toFixed(2)}, z=${p.z.toFixed(2)})`,
-  );
-  assert.equal(getFloorIndex(p.y, 'ancient_village'), 1);
-
-  // 3. Climb West 2F -> 3F staircase (z = -64, x = -15.2 -> -2.5, facing East yaw = -PI/2)
-  p.x = -15.2;
-  p.y = VILLAGE_FLOOR_2_Y;
-  p.vy = 0;
-  p.z = -64;
-  for (let i = 0; i < 60 && p.x < -2.2; i++) {
-    stepSinglePlayerMotion(
-      p,
-      { moveForward: 1, moveRight: 0, yaw: -Math.PI / 2, pitch: 0, sprint: true, crouch: false },
-      FIXED_SIM_DT,
-      state.obstacles,
-      'ancient_village',
-    );
-  }
-  assert.ok(
-    Math.abs(p.y - VILLAGE_FLOOR_3_Y) < 0.25,
-    `Climbing 2F->3F stair should reach y=${VILLAGE_FLOOR_3_Y} (got y=${p.y.toFixed(2)}, x=${p.x.toFixed(2)})`,
-  );
-  assert.equal(getFloorIndex(p.y, 'ancient_village'), 2);
-
-  // 4. All four 3F jump-out window openings are completely clear on floor 2
-  for (const win of VILLAGE_3F_WINDOWS) {
-    assert.equal(
-      isPositionClear(win.x, win.z, 0.52, state.obstacles, 2, 'ancient_village'),
-      true,
-      `3F window ${win.id} must be open to jump out`,
-    );
-  }
-
-  // 5. Jump out the South 3F window (x = 0, z = -40 -> South yaw = PI) and fall cleanly outdoors to y = 0!
-  p.x = 0;
-  p.y = VILLAGE_FLOOR_3_Y;
-  p.vy = 0;
-  p.z = -40.2;
-  let airborneTicks = 0;
-  for (let i = 0; i < 95; i++) {
-    stepSinglePlayerMotion(
-      p,
-      {
-        moveForward: i < 28 ? 1 : 0,
-        moveRight: 0,
-        yaw: Math.PI,
-        pitch: 0,
-        sprint: true,
-        crouch: false,
-        jump: i < 4,
-      },
-      FIXED_SIM_DT,
-      state.obstacles,
-      'ancient_village',
-    );
-    if (p.z > -37.8 && p.y > 0.5 && p.y < VILLAGE_FLOOR_3_Y) {
-      airborneTicks++;
-    }
-  }
-  assert.ok(p.z > -36.5, `Player should exit outdoors past South 3F window (got z=${p.z.toFixed(2)})`);
-  assert.ok(
-    airborneTicks >= 12,
-    `Falling from 3F (9.6m) must take realistic airborne time (got ${airborneTicks} ticks)`,
-  );
-  assert.equal(p.y, 0, 'Player must land cleanly on outdoor village ground y = 0');
-  assert.equal(p.lives, 2, 'Jumping out 3F window should not harm player');
-});
-
 test('Developer mode provides godMode, 3D flyMode with noclip/safe landing, unlimitedItems, and freezeGhosts', () => {
   const state = createMatchState({
     seed: 909,
@@ -898,7 +768,7 @@ test('Jump falls back faster than it ascends on flat ground', () => {
   );
 });
 
-test('Players can pass underneath the tall open half of stairs in factory and ancient_village', () => {
+test('Players can pass underneath the tall open half of stairs in factory', () => {
   // Factory z-axis ramp underside (t = 0.85 where stair slab is well overhead)
   const fRamp = RAMP_ZONES[0];
   const fHighZ = fRamp.z + fRamp.dir * (fRamp.d * 0.35);
@@ -909,15 +779,6 @@ test('Players can pass underneath the tall open half of stairs in factory and an
   assert.ok(Math.abs(fSide.x - (fRamp.x + fRamp.w * 0.5)) < 0.01);
   assert.equal(getElevationAt(fRamp.x, fHighZ, 0, 'factory'), 0);
 
-  // Ancient village x-axis ramp (2F->3F stairs) underside on 2F
-  const vXRamp = VILLAGE_RAMP_ZONES.find((r) => r.axis === 'x');
-  assert.ok(vXRamp, 'Expected an x-axis staircase in ancient_village');
-  const vHighX = vXRamp.x + vXRamp.dir * (vXRamp.w * 0.35);
-  const vRes = resolveCircleObstacles(vHighX, vXRamp.z, 0.48, [], false, vXRamp.yLow, 'ancient_village');
-  assert.ok(Math.abs(vRes.x - vHighX) < 0.01 && Math.abs(vRes.z - vXRamp.z) < 0.01);
-  const vSide = resolveCircleObstacles(vHighX, vXRamp.z + vXRamp.d * 0.5, 0.48, [], false, vXRamp.yLow, 'ancient_village');
-  assert.ok(Math.abs(vSide.z - (vXRamp.z + vXRamp.d * 0.5)) < 0.01);
-  assert.equal(getElevationAt(vHighX, vXRamp.z, vXRamp.yLow, 'ancient_village'), vXRamp.yLow);
 });
 
 test('Exhausted stamina requires stopping continuously for 2 seconds before recovering', () => {
@@ -1200,38 +1061,6 @@ test('AI ghosts climb stairs onto Factory 2F and navigate via Dijkstra nav graph
   );
 });
 
-test('AI Ghost A enters Ancient Village mansion from outdoors and climbs 1F -> 2F -> 3F', () => {
-  const state = createMatchState({
-    seed: 1303,
-    mapId: 'ancient_village',
-    ghostConfig: { countA: 1, countB: 0, countC: 0 },
-    players: [{ id: 'p1', name: 'MansionRunner', colorIndex: 0 }],
-  });
-  state.ghosts = state.ghosts.filter((g) => g.type === 'A').slice(0, 1);
-  const ghost = state.ghosts[0];
-  const p = state.players[0];
-  p.devGodMode = true;
-  // Player walks on 3F of the mansion
-  p.x = 0;
-  p.y = VILLAGE_FLOOR_3_Y;
-  p.z = -48;
-  // Ghost starts outside south of the mansion on 1F
-  ghost.x = 4;
-  ghost.y = 0;
-  ghost.z = -28;
-
-  for (let i = 0; i < 620; i++) {
-    p.x = Math.sin(i * 0.06) * 2.5;
-    p.y = VILLAGE_FLOOR_3_Y;
-    p.z = -48;
-    stepMatchSimulation(state, { p1: walkForwardInput(0) }, 0.05, () => 0.5);
-  }
-  assert.ok(
-    (ghost.y ?? 0) >= VILLAGE_FLOOR_3_Y - 0.2,
-    `Ghost A must enter mansion and climb 1F->2F->3F (got y=${(ghost.y ?? 0).toFixed(2)}, x=${ghost.x.toFixed(1)}, z=${ghost.z.toFixed(1)})`,
-  );
-});
-
 test('Ghost underneath stairs cannot snap through slab, see through slab, or catch a player descending from 2F to 1F', () => {
   const state = createMatchState({
     seed: 1404,
@@ -1470,5 +1299,12 @@ test('Factory player respawns stay strictly inside (75,-76), (-74,-76), (-77,76)
   }
 });
 
-
-
+test('night village: flat ground, sunken creek, spawns inside walls, three gate exits', () => {
+  assert.equal(VILLAGE_EXITS.length, 3);
+  const obstacles = generateMapObstacles(1, 'ancient_village');
+  assert.ok(obstacles.length > 50);
+  assert.equal(getElevationAt(PLAYER_SPAWN_ZONES[0].x, PLAYER_SPAWN_ZONES[0].z, 0, 'ancient_village'), 0);
+  for (const sp of PLAYER_SPAWN_ZONES) {
+    assert.ok(isPositionClear(sp.x, sp.z, 0.45, obstacles, 0, 'ancient_village'), `spawn blocked at ${sp.x},${sp.z}`);
+  }
+});
