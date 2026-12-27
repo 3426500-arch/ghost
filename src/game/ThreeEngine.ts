@@ -57,6 +57,7 @@ import {
 } from './models';
 import { loadBrideGhostGltf } from './brideGhost';
 import { loadLanternSpiritGltf } from './lanternSpirit';
+import { loadShroudGhostGltf } from './shroudGhost';
 import { loadWraithGltf } from './wraith';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
 
@@ -358,10 +359,11 @@ export class ThreeGameEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    // Preload GLB ghost models so Ghost A, B & C appear immediately when spawned
+    // Preload GLB ghost models so Ghost A, B, C & P appear immediately when spawned
     void loadBrideGhostGltf().catch(() => {});
     void loadLanternSpiritGltf().catch(() => {});
     void loadWraithGltf().catch(() => {});
+    void loadShroudGhostGltf().catch(() => {});
 
     // Detect software WebGL (SwiftShader/llvmpipe) strictly from renderer string
     this.isSoftwareGl = (() => {
@@ -2418,7 +2420,7 @@ export class ThreeGameEngine {
         gRig.group.rotation.y = this.localYaw;
         const isPaused = this.localGhostMotion.catchCooldown > 0 || this.localGhostMotion.stunTimer > 0;
         const isSlowed = this.localGhostMotion.slowTimer > 0;
-        if (gRig.type === 'A' || gRig.type === 'B' || gRig.type === 'C') {
+        if (gRig.type === 'A' || gRig.type === 'B' || gRig.type === 'C' || gRig.type === 'P') {
           const moved = Math.hypot(
             this.localX - this.localGhostAnimState.prevX,
             this.localZ - this.localGhostAnimState.prevZ,
@@ -2441,7 +2443,6 @@ export class ThreeGameEngine {
           }
           if (gRig.lanternPivot) gRig.lanternPivot.rotation.z = Math.sin(elapsedSec * 3.8) * 0.24;
           if (gRig.shackleRing) gRig.shackleRing.rotation.y += dt * (this.localGhostMotion.berserk ? 3.5 : 1.1);
-          if (gRig.type === 'P') gRig.coreMesh.rotation.y += dt * 1.6;
         }
         const haloMat = gRig.cooldownHalo.material as THREE.MeshBasicMaterial;
         if (this.localGhostMotion.catchCooldown > 0) {
@@ -2519,7 +2520,7 @@ export class ThreeGameEngine {
 
       const isPaused = g.catchCooldown > 0 || g.stunTimer > 0;
       const isSlowed = g.slowTimer > 0;
-      if (rig.type === 'A' || rig.type === 'B' || rig.type === 'C') {
+      if (rig.type === 'A' || rig.type === 'B' || rig.type === 'C' || rig.type === 'P') {
         const anim = this.ghostAnimState.get(g.id) ?? {
           prevX: rig.group.position.x,
           prevZ: rig.group.position.z,
@@ -2606,15 +2607,13 @@ export class ThreeGameEngine {
                 ? 2.86 * 1.5
                 : rig.type === 'C'
                   ? 2.75 * 1.5
-                  : 2.86;
+                  : rig.type === 'P'
+                    ? 2.65 * 1.5
+                    : 2.86;
           rig.remnantAura.position.y = auraBaseY + Math.sin(elapsedSec * 4 + g.x) * 0.1;
           const auraMat = rig.remnantAura.material as THREE.MeshBasicMaterial;
           auraMat.opacity = 0.62 + Math.sin(elapsedSec * 5.2) * 0.22;
         }
-      }
-
-      if (rig.type === 'P') {
-        rig.coreMesh.rotation.y += dt * 1.6;
       }
     }
 

@@ -19,6 +19,7 @@ import {
   loadLanternSpiritGltf,
   type LanternSpiritController,
 } from './lanternSpirit';
+import { instantiateShroudGhost, loadShroudGhostGltf } from './shroudGhost';
 import { instantiateWraith, loadWraithGltf } from './wraith';
 import type { ProceduralTexturePack } from './textures';
 
@@ -1837,6 +1838,7 @@ function buildVillageObstacleGroup(
  * - Ghost A (聽音鬼): Unmodified bride_ghost.glb animated wraith (Idle / Move / Attack, 1.5x scale)
  * - Ghost B (凝視鬼): Unmodified lantern_spirit.glb animated wraith (Idle / Move / Attack, 1.5x scale)
  * - Ghost C (穿牆狂暴鬼): Unmodified wraith.glb animated phantom (Idle / Move / Attack, 1.5x scale)
+ * - Ghost P (玩家操控鬼): Unmodified shroud_ghost.glb animated phantom (Idle / Move / Attack, 1.5x scale)
  */
 export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture): GhostMeshRig {
   const group = new THREE.Group();
@@ -1883,12 +1885,6 @@ export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture)
   remnantAura.rotation.x = Math.PI / 2;
   remnantAura.position.y = 2.88;
   group.add(remnantAura);
-
-  const boneMat = new THREE.MeshStandardMaterial({
-    color: 0xd8d0c2,
-    roughness: 0.65,
-    metalness: 0.08,
-  });
 
   if (type === 'A') {
     // 鬼A (聽音鬼): Unmodified bride_ghost.glb model & animations scaled 1.5x from bride_ghost_demo.html
@@ -1973,100 +1969,44 @@ export function createGhostMesh(type: GhostType, shadowTex: THREE.CanvasTexture)
   }
 
   if (type === 'P') {
-    // 第四種玩家專屬遊魂 (異度遊魂): Pale ash-slate shroud, cracked porcelain mask & hollow eyes, no special aura
-    const cloakPts = [
-      new THREE.Vector2(0.72, 0.12),
-      new THREE.Vector2(0.54, 0.66),
-      new THREE.Vector2(0.38, 1.24),
-      new THREE.Vector2(0.44, 1.54),
-      new THREE.Vector2(0.24, 1.66),
-      new THREE.Vector2(0.0, 1.72),
-    ];
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x333a45,
-      emissive: 0x1e242d,
-      emissiveIntensity: 0.45,
-      roughness: 0.84,
-      metalness: 0.08,
-    });
-    const bodyMesh = new THREE.Mesh(new THREE.LatheGeometry(cloakPts, 18), bodyMat);
-    bodyMesh.castShadow = true;
+    // 第四種玩家專屬遊魂 (異度遊魂): Unmodified shroud_ghost.glb model & animations scaled 1.5x from shroud_ghost_demo.html
+    const bodyMesh = new THREE.Mesh();
+    bodyMesh.visible = false;
+    const coreMesh = new THREE.Mesh();
+    coreMesh.visible = false;
 
-    const mantleMat = new THREE.MeshStandardMaterial({
-      color: 0x1e232b,
-      roughness: 0.9,
-      metalness: 0.06,
-    });
-    const mantle = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.56, 0.28, 12), mantleMat);
-    mantle.position.y = 1.46;
-    bodyMesh.add(mantle);
-
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      emissive: 0x94a3b8,
-      emissiveIntensity: 1.35,
-      roughness: 0.3,
-    });
-    const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 1), coreMat);
-    coreMesh.position.set(0, 1.26, 0.36);
-
-    // Cracked pale porcelain blank mask with hollow eye sockets
-    const headGroup = new THREE.Group();
-    headGroup.position.set(0, 1.66, 0.08);
-    const hood = new THREE.Mesh(
-      new THREE.SphereGeometry(0.3, 14, 14),
-      mantleMat,
-    );
-    hood.scale.set(0.98, 1.15, 1.02);
-    const maskMat = new THREE.MeshStandardMaterial({
-      color: 0xe5e0d5,
-      emissive: 0x64748b,
-      emissiveIntensity: 0.22,
-      roughness: 0.42,
-      metalness: 0.06,
-    });
-    const mask = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 14), maskMat);
-    mask.scale.set(0.86, 1.14, 0.48);
-    mask.position.set(0, 0.0, 0.2);
-
-    const hollowMat = new THREE.MeshBasicMaterial({ color: 0x07090d });
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), hollowMat);
-    eyeL.scale.set(1.25, 0.72, 0.6);
-    eyeL.position.set(-0.085, 0.03, 0.3);
-    const eyeR = eyeL.clone();
-    eyeR.position.x = 0.085;
-    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.025, 0.04), hollowMat);
-    mouth.position.set(0, -0.11, 0.3);
-    headGroup.add(hood, mask, eyeL, eyeR, mouth);
-
-    const makePaleArm = (side: number) => {
-      const arm = new THREE.Group();
-      arm.position.set(side * 0.46, 1.48, 0.04);
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.11, 0.56, 8), bodyMat);
-      sleeve.position.set(side * 0.04, -0.22, 0.16);
-      sleeve.rotation.set(-0.55, 0, side * -0.1);
-      const hand = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.035, 0.44, 8), boneMat);
-      hand.position.set(side * 0.05, -0.38, 0.46);
-      hand.rotation.set(-1.12, 0, 0);
-      arm.add(sleeve, hand);
-      return arm;
-    };
-    const armL = makePaleArm(-1);
-    const armR = makePaleArm(1);
-
-    group.add(bodyMesh, headGroup, armL, armR, coreMesh);
-    return {
+    const rig: GhostMeshRig = {
       group,
       type,
       bodyMesh,
       coreMesh,
-      headGroup,
-      armL,
-      armR,
       cooldownHalo,
       slowRing,
       remnantAura,
     };
+
+    let disposed = false;
+    rig.disposeGlb = () => {
+      disposed = true;
+      if (rig.glbController) {
+        rig.glbController.dispose();
+        rig.group.remove(rig.glbController.root);
+        rig.glbController = undefined;
+      }
+    };
+
+    loadShroudGhostGltf()
+      .then((gltf) => {
+        if (disposed) return;
+        const controller = instantiateShroudGhost(gltf);
+        rig.glbController = controller;
+        rig.group.add(controller.root);
+      })
+      .catch((err) => {
+        console.error('Failed to load shroud_ghost.glb for Ghost P:', err);
+      });
+
+    return rig;
   }
 
   // 鬼C (穿牆狂暴鬼): Unmodified wraith.glb model & animations scaled 1.5x from wraith_demo.html
