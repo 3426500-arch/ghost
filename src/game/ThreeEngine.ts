@@ -927,7 +927,7 @@ export class ThreeGameEngine {
         this.localGhostRig = createGhostMesh(this.localGhostType, this.textures.contactShadow);
         this.localGhostRigType = this.localGhostType;
         this.localGhostRig.group.position.set(this.localX, this.localY, this.localZ);
-        this.localGhostRig.group.rotation.y = this.localYaw;
+        this.localGhostRig.group.rotation.y = this.localYaw + Math.PI;
         this.localGhostAnimState = {
           prevX: this.localX,
           prevZ: this.localZ,
@@ -2417,7 +2417,7 @@ export class ThreeGameEngine {
         const gRig = this.localGhostRig;
         gRig.group.visible = true;
         gRig.group.position.set(this.localX, this.localY, this.localZ);
-        gRig.group.rotation.y = this.localYaw;
+        gRig.group.rotation.y = this.localYaw + Math.PI;
         const isPaused = this.localGhostMotion.catchCooldown > 0 || this.localGhostMotion.stunTimer > 0;
         const isSlowed = this.localGhostMotion.slowTimer > 0;
         if (gRig.type === 'A' || gRig.type === 'B' || gRig.type === 'C' || gRig.type === 'P') {
@@ -2516,7 +2516,7 @@ export class ThreeGameEngine {
       rig.group.position.x = THREE.MathUtils.damp(rig.group.position.x, g.x, smoothK, dt);
       rig.group.position.y = THREE.MathUtils.damp(rig.group.position.y, g.y ?? 0, smoothK, dt);
       rig.group.position.z = THREE.MathUtils.damp(rig.group.position.z, g.z, smoothK, dt);
-      rig.group.rotation.y = g.yaw;
+      rig.group.rotation.y = g.controllerId ? g.yaw + Math.PI : g.yaw;
 
       const isPaused = g.catchCooldown > 0 || g.stunTimer > 0;
       const isSlowed = g.slowTimer > 0;
